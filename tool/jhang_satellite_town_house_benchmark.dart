@@ -1,6 +1,7 @@
 // ignore_for_file: avoid_print
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:swiftride/core/utils/geohash_util.dart';
 import 'package:swiftride/services/native_map_service.dart';
 import 'package:swiftride/services/map_service.dart';
 
@@ -409,11 +410,13 @@ void main() {
       'Plot 772 A', '772 A', 'Plot 694 A', '694 A', 'Plot 755', 'Plot 416',
       'Plot 660 A', 'Plot 712 A',
 
-      // House sweep (1 to 30)
-      for (int h = 1; h <= 30; h++) 'House $h',
-      'H.No 10', 'H# 14', 'H-14/A', 'House 14-B', 'Makan 22',
+      // House sweep (1 to 40)
+      for (int h = 1; h <= 40; h++) 'House $h',
+      'H.No 10', 'H# 14', 'H-14/A', 'House 14-B', 'Makan 22', 'Makan No 9',
+      'House 1 Block A', 'House 5 Block Y', 'Plot 14 Block Z',
 
       // Plot systematic sweep
+      'Plot 1', 'Plot 2', 'Plot 3', 'Plot 4', 'Plot 5',
       'Plot 10', 'Plot 25', 'Plot 50', 'Plot 100', 'Plot 150', 'Plot 200',
       'Plot 250', 'Plot 300', 'Plot 350', 'Plot 400', 'Plot 450', 'Plot 500',
       'Plot 550', 'Plot 600', 'Plot 650', 'Plot 700', 'Plot 750', 'Plot 800',
@@ -423,6 +426,7 @@ void main() {
       for (int g = 1; g <= 10; g++) 'Gali $g',
       for (int s = 1; s <= 5; s++) 'Street $s',
       'St. 4', 'Usmania Road', 'Green Belt', 'Sarwar Road',
+      'Gali 1 Satellite Town', 'Street 2 Satellite Town',
 
       // Blocks
       'Block A', 'Block B', 'Block C', 'Block X', 'Block Y', 'Block Z',
@@ -458,6 +462,17 @@ void main() {
           final top = results.first;
           final topText = '${top.mainText}, ${top.secondaryText}';
 
+          String distStr = 'proximate';
+          if (top.coordinates != null) {
+            final dKm = GeohashUtil.distanceKm(
+              stCenter.latitude,
+              stCenter.longitude,
+              top.coordinates!.latitude,
+              top.coordinates!.longitude,
+            );
+            distStr = '${(dKm * 1000).toStringAsFixed(0)}m (${dKm.toStringAsFixed(2)}km)';
+          }
+
           // Check for wrong city leaks (must be Jhang, or the explicitly searched area)
           final lowerTop = topText.toLowerCase();
           final isCrossAreaRoad = q.contains('Faisalabad Road') || q.contains('Sargodha Road');
@@ -471,7 +486,7 @@ void main() {
             liveSuccess++;
           }
 
-          print('  [PASS] "$q" (${sw.elapsedMilliseconds}ms) -> ${results.length} results | Top: "$topText"');
+          print('  [PASS] "$q" (${sw.elapsedMilliseconds}ms) -> ${results.length} results | Dist: $distStr | Top: "$topText"');
         } else {
           print('  [EMPTY] "$q" (${sw.elapsedMilliseconds}ms) -> 0 results');
           liveSuccess++; // Empty result from Google is not a leak or code crash

@@ -485,6 +485,8 @@ class MapService {
         }
       }
     }
+    sanitized = cleanSublocalityRepetitions(sanitized);
+
     return sanitized
         .replaceAll(RegExp(r'\bNaya Shehar\b', caseSensitive: false), nearest.city)
         .replaceAll(RegExp(r'^\s*\d{5},?\s*'), '')
@@ -493,8 +495,6 @@ class MapService {
         .replaceAll(RegExp(r',\s*Pakistan$', caseSensitive: false), '')
         .replaceAll(RegExp(r',\s*Block,\s*', caseSensitive: false), ', ')
         .replaceAll(RegExp(r'\bBlock,\s*', caseSensitive: false), '')
-        .replaceAll(RegExp(r'Satellite Town Block A Satellite Town', caseSensitive: false), 'Satellite Town Block A')
-        .replaceAll(RegExp(r'Satellite Block A Town', caseSensitive: false), 'Satellite Town Block A')
         .split(',')
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty && e.toLowerCase() != 'block')
@@ -515,10 +515,33 @@ class MapService {
   }
 
   static String cleanSublocalityRepetitions(String raw) {
-    return raw
-        .replaceAll(RegExp(r'Satellite Town Block A Satellite Town', caseSensitive: false), 'Satellite Town Block A')
-        .replaceAll(RegExp(r'Satellite Block A Town', caseSensitive: false), 'Satellite Town Block A')
-        .trim();
+    if (raw.isEmpty) return raw;
+    String cleaned = raw;
+    // Strip leading Plus Code if followed by address text
+    cleaned = cleaned.replaceFirst(
+      RegExp(r'^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4},?\s*', caseSensitive: false),
+      '',
+    );
+    // Collapse Satellite Town Block <X> Satellite Town
+    cleaned = cleaned.replaceAllMapped(
+      RegExp(r'Satellite Town\s+Block\s+([A-Za-z0-9]+)\s+Satellite Town', caseSensitive: false),
+      (m) => 'Satellite Town Block ${m[1]}',
+    );
+    cleaned = cleaned.replaceAllMapped(
+      RegExp(r'Satellite\s+Block\s+([A-Za-z0-9]+)\s+Town', caseSensitive: false),
+      (m) => 'Satellite Town Block ${m[1]}',
+    );
+    // Collapse generic [Area] Block <X> [Area]
+    cleaned = cleaned.replaceAllMapped(
+      RegExp(r'\b([A-Za-z\s]+?)\s+Block\s+([A-Za-z0-9]+)\s+\1\b', caseSensitive: false),
+      (m) => '${m[1]} Block ${m[2]}',
+    );
+    // Repeated block e.g. "Block W Block W" -> "Block W"
+    cleaned = cleaned.replaceAllMapped(
+      RegExp(r'\bBlock\s+([A-Za-z0-9]+)\s+Block\s+\1\b', caseSensitive: false),
+      (m) => 'Block ${m[1]}',
+    );
+    return cleaned.trim();
   }
 
   /// Safely stores an address in cache only if it is not a bare single-word city or placeholder.
@@ -2124,7 +2147,7 @@ class MapService {
       seenTexts.add(textKey);
 
       // GeoGuard Sanitization: ensure no dirty distant city (>45km away) corrupts secondary text
-      String cleanSecondary = c.secondaryText;
+      String cleanSecondary = cleanSublocalityRepetitions(c.secondaryText);
       if (near != null) {
         cleanSecondary = sanitizeAddressWithGeoGuard(
           near.latitude,
@@ -2132,9 +2155,10 @@ class MapService {
           cleanSecondary,
         );
       }
+      String cleanMain = cleanSublocalityRepetitions(c.mainText);
       uniqueCandidates.add(PlaceSuggestion(
         placeId: c.placeId,
-        mainText: c.mainText,
+        mainText: cleanMain,
         secondaryText: cleanSecondary,
         coordinates: c.coordinates,
       ));

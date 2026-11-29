@@ -53,6 +53,21 @@ const PAKISTAN_CITIES: Record<string, { lat: number; lng: number }> = {
   skardu: { lat: 35.2971, lng: 75.6333 },
 };
 
+function cleanDisplayAddress(text: string): string {
+  if (!text) return '';
+  let cleaned = text;
+  // 1. Strip leading Plus Code tokens (e.g. ^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4},?\s*)
+  cleaned = cleaned.replace(/^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4},?\s*/i, '');
+  // 2. Collapse Satellite Town Block <X> Satellite Town
+  cleaned = cleaned.replace(/Satellite Town\s+Block\s+([A-Za-z0-9]+)\s+Satellite Town/gi, 'Satellite Town Block $1');
+  cleaned = cleaned.replace(/Satellite\s+Block\s+([A-Za-z0-9]+)\s+Town/gi, 'Satellite Town Block $1');
+  // 3. Collapse generic [Area] Block <X> [Area]
+  cleaned = cleaned.replace(/\b([A-Za-z\s]+?)\s+Block\s+([A-Za-z0-9]+)\s+\1\b/gi, '$1 Block $2');
+  // 4. Repeated block e.g. Block W Block W -> Block W
+  cleaned = cleaned.replace(/\bBlock\s+([A-Za-z0-9]+)\s+Block\s+\1\b/gi, 'Block $1');
+  return cleaned.trim();
+}
+
 export const getAutocomplete = onCall(
   { region: APP_CONSTANTS.REGION, enforceAppCheck: false, cors: true, secrets: [mapsKey] },
   async (request) => {
@@ -256,9 +271,9 @@ export const getAutocomplete = onCall(
               if (!p) return null;
               return {
                 placeId: p.placeId || (p.place ? p.place.replace(/^places\//, '') : ''),
-                description: p.text?.text || '',
-                mainText: p.structuredFormat?.mainText?.text || p.text?.text || '',
-                secondaryText: p.structuredFormat?.secondaryText?.text || '',
+                description: cleanDisplayAddress(p.text?.text || ''),
+                mainText: cleanDisplayAddress(p.structuredFormat?.mainText?.text || p.text?.text || ''),
+                secondaryText: cleanDisplayAddress(p.structuredFormat?.secondaryText?.text || ''),
               };
             })
             .filter((p: any) => p && p.placeId);
@@ -299,9 +314,9 @@ export const getAutocomplete = onCall(
 
       const legacyPreds = (json.predictions || []).map((p: any) => ({
         placeId: p.place_id,
-        description: p.description,
-        mainText: p.structured_formatting?.main_text || p.description,
-        secondaryText: p.structured_formatting?.secondary_text || '',
+        description: cleanDisplayAddress(p.description || ''),
+        mainText: cleanDisplayAddress(p.structured_formatting?.main_text || p.description || ''),
+        secondaryText: cleanDisplayAddress(p.structured_formatting?.secondary_text || ''),
       }));
 
       return {

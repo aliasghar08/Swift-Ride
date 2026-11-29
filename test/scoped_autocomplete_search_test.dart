@@ -307,5 +307,16 @@ void main() {
       expect(sanitized.contains('Sargodha'), isFalse);
       expect(sanitized.contains('Jhang'), isTrue);
     });
+
+    test('Collapses generalized sub-block repetitions and strips leading Plus Code', () {
+      const input = '7975+P2G, 5 Z, Satellite Town Block Z Satellite Town, Jhang';
+      final sanitized = MapService.sanitizeAddressWithGeoGuard(
+        31.2632,
+        72.3518,
+        input,
+      );
+
+      expect(sanitized, '5 Z, Satellite Town Block Z, Jhang');
+    });
   });
 }

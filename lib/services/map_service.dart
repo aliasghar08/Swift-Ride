@@ -1761,44 +1761,57 @@ class MapService {
         : '';
 
     // Check for Pakistani house / plot / street number pattern
-    // e.g. "Plot 757 A", "757 A", "757-A", "757/A", "House 14", "House no 14", "H.No 14", "P-757", "Street 4", "Gali 3"
+    // e.g. "Plot 757 A", "757 A", "757-A", "757/A", "House 14", "House no 14", "H# 14", "H.No 14",
+    //      "H-14/A", "P-757", "Makan 22", "Kothi 7", "Quarter 14", "Chak 214", "Street 4", "Gali 3"
     final isHouseOrPlotQuery = RegExp(
-          r'^(?:plot|house|h\.?no\.?|house\s*no\.?|p[\s\.-]*|flat|shop|office|gali|st\.?|street)[\s:#-]*[a-z0-9/-]+'
+          r'^(?:plot|house|h\.?no\.?|house\s*no\.?|h#|p#|p[\s\.-]*|h-?\d+|makan|makan\s*no\.?|kothi|quarter|chak|flat|shop|office|gali|st\.?|street)[\s:#-]*[a-z0-9/-]+'
           r'|^\d+[a-z0-9/-]*\s+[a-z0-9/-]+'
           r'|\b\d{1,4}[-/]?[a-z]\b'
-          r'|\b(plot|house|h\.?no\.?|p-)\s*[-#:]?\s*\d+[a-z0-9/-]*\b',
+          r'|\bh-\d+[a-z0-9/-]*\b'
+          r'|\b(plot|house|h\.?no\.?|h#|p#|p-|h-|makan|kothi|quarter|chak)\s*[-#:]?\s*\d+[a-z0-9/-]*\b',
           caseSensitive: false,
         ).hasMatch(lower) ||
         RegExp(r'^\d+[a-z/-]*\b', caseSensitive: false).hasMatch(lower);
 
-    // Check if query mentions an area/neighborhood/sector keyword
+    // Check if query mentions an area/neighborhood/sector keyword or common area patterns
     final hasAreaKeyword = RegExp(
-      r'\b(town|block|sector|phase|colony|mohalla|mohallah|lines|sadar|saddar|bazar|bazaar|chowk|road|scheme|society|garden|abad|pura|nagar|cantt|city|market)\b',
+      r'\b(town|block|sector|phase|colony|mohalla|mohallah|lines|sadar|saddar|bazar|bazaar|chowk|road|scheme|society|garden|view|lalazar|canal|dha|sector\s+h-\d+|h-\d+/[1-4]|[efgi]-\d+|abad|pura|nagar|cantt|city|market)\b',
+      caseSensitive: false,
+    ).hasMatch(lower);
+
+    // Check if the query is a road/junction format
+    final isAnyRoadPattern = RegExp(
+      r'\b(?:road|rd|bypass|chowk|morr|mor|highway|link)\b',
       caseSensitive: false,
     ).hasMatch(lower);
 
     // Check if user explicitly mentioned a known city or alias other than current city
+    // Sort aliases by length descending so multi-word cities ("toba tek singh") are checked before single-word ("toba")
+    final sortedAliases = _pakistanCityAliases.entries.toList()
+      ..sort((a, b) => b.key.length.compareTo(a.key.length));
+
     String? detectedExternalCity;
-    for (final entry in _pakistanCityAliases.entries) {
+    for (final entry in sortedAliases) {
       final alias = entry.key;
       final fullCity = entry.value;
 
       final cityPattern = RegExp(r'\b' + RegExp.escape(alias) + r'\b', caseSensitive: false);
       if (cityPattern.hasMatch(lower)) {
-        // Disambiguate local roads named after cities (e.g. "Faisalabad Road", "Sargodha Road Jhang")
-        // Unless prefixed by "to ", "in ", or followed by ", <city>"
-        final isLocalRoad = RegExp(
-          r'\b' + RegExp.escape(alias) + r'\s+(?:road|rd|bypass|chowk|highway|link)\b',
+        // Disambiguate local roads/junctions named after cities
+        // e.g. "Faisalabad Road", "Toba Tek Singh Road", "Sargodha Chowk", "Lahore Morr", "Multan Bypass"
+        final isRoadDirectlyNamedAfterCity = RegExp(
+          r'\b' + RegExp.escape(alias) + r'[\s\w-]*?\s+(?:road|rd|bypass|chowk|morr|mor|highway|link)\b',
           caseSensitive: false,
         ).hasMatch(lower);
 
         final isExplicitDestination = RegExp(
-          r'\b(?:to|in|at)\s+' + RegExp.escape(alias) + r'\b|,\s*' + RegExp.escape(alias) + r'\b',
+          r'\b(?:to|in|at)\s+' + RegExp.escape(alias) + r'\b|,\s*' + RegExp.escape(alias) + r'\b|' +
+          r'(?:road|rd|street|avenue|mall|bazaar|market|colony|town|phase|block)\s+' + RegExp.escape(alias) + r'\b',
           caseSensitive: false,
         ).hasMatch(lower);
 
-        if (isLocalRoad && !isExplicitDestination) {
-          // Treated as a local road inside current city!
+        if ((isRoadDirectlyNamedAfterCity || isAnyRoadPattern) && !isExplicitDestination) {
+          // Treated as a local road or intersection inside current city!
           continue;
         }
 

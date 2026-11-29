@@ -75,21 +75,24 @@ export const getAutocomplete = onCall(
     let targetCenter: { lat: number; lng: number } | null = null;
     let targetRadiusMeters = 15000;
 
+    // Check if the entire query is a local road format with city names (e.g. "Toba Tek Singh Road", "Jhang - Faisalabad Road", "Sargodha Rd Jhang")
+    const isAnyRoadPattern = /\b(?:road|rd|bypass|chowk|morr|mor|highway|link)\b/i.test(lowerQuery);
+
     for (const [cityName, coords] of Object.entries(PAKISTAN_CITIES)) {
       const cityRegex = new RegExp(`\\b${cityName}\\b`, 'i');
       if (cityRegex.test(lowerQuery)) {
-        // Disambiguate local roads named after cities (e.g. "Faisalabad Road", "Sargodha Road Jhang")
-        const isLocalRoad = new RegExp(
-          `\\b${cityName}\\s+(?:road|rd|bypass|chowk|highway|link)\\b`,
+        // Disambiguate local roads named after cities (e.g. "Faisalabad Road", "Sargodha Chowk", "Lahore Morr")
+        const isLocalRoadOrMorr = new RegExp(
+          `\\b${cityName}[\\s\\w-]*?\\s+(?:road|rd|bypass|chowk|morr|mor|highway|link)\\b`,
           'i'
         ).test(lowerQuery);
 
         const isExplicitDestination = new RegExp(
-          `\\b(?:to|in|at)\\s+${cityName}\\b|,\\s*${cityName}\\b`,
+          `\\b(?:to|in|at)\\s+${cityName}\\b|,\\s*${cityName}\\b|(?:road|rd|street|avenue|mall|bazaar|market|colony|town|phase|block)\\s+${cityName}\\b`,
           'i'
         ).test(lowerQuery);
 
-        if (isLocalRoad && !isExplicitDestination && !lowerQuery.includes(effectiveCity.toLowerCase())) {
+        if ((isLocalRoadOrMorr || isAnyRoadPattern) && !isExplicitDestination) {
           // Keep anchored in current city
           continue;
         }
@@ -108,14 +111,14 @@ export const getAutocomplete = onCall(
 
     // Check for house/plot/unit pattern and area/sector keywords
     const isHouseOrPlotQuery =
-      /^(?:plot|house|h\.?no\.?|house\s*no\.?|p[\s\.-]*|flat|shop|office|gali|st\.?|street)[\s:#-]*[a-z0-9/-]+/i.test(lowerQuery) ||
+      /^(?:plot|house|h\.?no\.?|house\s*no\.?|h#|p#|p[\s\.-]*|h-|makan|makan\s*no\.?|kothi|quarter|chak|flat|shop|office|gali|st\.?|street)[\s:#-]*[a-z0-9/-]+/i.test(lowerQuery) ||
       /^\d+[a-z0-9/-]*\s+[a-z0-9/-]+/i.test(lowerQuery) ||
       /\b\d{1,4}[-/]?[a-z]\b/i.test(lowerQuery) ||
-      /\b(plot|house|h\.?no\.?|p-)\s*[-#:]?\s*\d+[a-z0-9/-]*\b/i.test(lowerQuery) ||
+      /\b(plot|house|h\.?no\.?|h#|p#|p-|h-|makan|kothi|quarter|chak)\s*[-#:]?\s*\d+[a-z0-9/-]*\b/i.test(lowerQuery) ||
       /^\d+[a-z/-]*\b/i.test(lowerQuery);
 
     const hasAreaKeyword =
-      /\b(town|block|sector|phase|colony|mohalla|mohallah|lines|sadar|saddar|bazar|bazaar|chowk|road|scheme|society|garden|abad|pura|nagar|cantt|city|market)\b/i.test(lowerQuery);
+      /\b(town|block|sector|phase|colony|mohalla|mohallah|lines|sadar|saddar|bazar|bazaar|chowk|road|scheme|society|garden|view|lalazar|canal|dha|sector\s+h-\d+|h-\d+\/[1-4]|[efgi]-\d+|abad|pura|nagar|cantt|city|market)\b/i.test(lowerQuery);
 
     let scopedTextQuery = data.query;
     if (!detectedExternalCity) {

@@ -125,15 +125,13 @@ class LocationProvider extends ChangeNotifier {
     return 'Jhang';
   }
 
-  /// Resolved area or neighborhood of current location.
+  /// Resolved area or verified neighborhood of current location.
+  /// Never falls back to street names (e.g. "Green Belt", "Usmania Road")
+  /// to prevent street-pollution in location scoping.
   String get currentArea {
     final neighborhood = _detailedAddress?.neighborhood.trim();
     if (neighborhood != null && neighborhood.isNotEmpty) {
       return neighborhood;
-    }
-    final street = _detailedAddress?.street.trim();
-    if (street != null && street.isNotEmpty) {
-      return street;
     }
     return '';
   }

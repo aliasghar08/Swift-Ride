@@ -289,11 +289,19 @@ class _AddressSearchScreenState extends State<AddressSearchScreen> {
     final finalCoords = coords;
     if (finalCoords == null) return;
 
+    // Apply GeoGuard city sanity check so dirty metadata from distant cities (>45km away)
+    // is quarantined and sanitized before returning the selected point.
+    final sanitizedAddress = MapService.sanitizeAddressWithGeoGuard(
+      finalCoords.latitude,
+      finalCoords.longitude,
+      address,
+    );
+
     Navigator.of(context).pop(
       LocationPoint(
         latitude: finalCoords.latitude,
         longitude: finalCoords.longitude,
-        address: address,
+        address: sanitizedAddress,
       ),
     );
   }

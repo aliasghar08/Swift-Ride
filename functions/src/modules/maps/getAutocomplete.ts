@@ -68,16 +68,32 @@ export const getAutocomplete = onCall(
     // 1. Context Scoping & Query Intent Detection
     const effectiveCity = data.currentCity?.trim() || 'Jhang';
     const effectiveArea = data.currentArea?.trim() || '';
-    const lowerQuery = data.query.toLowerCase();
+    const lowerQuery = data.query.toLowerCase().trim();
 
-    // Check if user explicitly mentioned a known Pakistani city
+    // Check if user explicitly mentioned a known Pakistani city or alias
     let detectedExternalCity: string | null = null;
     let targetCenter: { lat: number; lng: number } | null = null;
     let targetRadiusMeters = 15000;
 
     for (const [cityName, coords] of Object.entries(PAKISTAN_CITIES)) {
-      const regex = new RegExp(`\\b${cityName}\\b`, 'i');
-      if (regex.test(lowerQuery)) {
+      const cityRegex = new RegExp(`\\b${cityName}\\b`, 'i');
+      if (cityRegex.test(lowerQuery)) {
+        // Disambiguate local roads named after cities (e.g. "Faisalabad Road", "Sargodha Road Jhang")
+        const isLocalRoad = new RegExp(
+          `\\b${cityName}\\s+(?:road|rd|bypass|chowk|highway|link)\\b`,
+          'i'
+        ).test(lowerQuery);
+
+        const isExplicitDestination = new RegExp(
+          `\\b(?:to|in|at)\\s+${cityName}\\b|,\\s*${cityName}\\b`,
+          'i'
+        ).test(lowerQuery);
+
+        if (isLocalRoad && !isExplicitDestination && !lowerQuery.includes(effectiveCity.toLowerCase())) {
+          // Keep anchored in current city
+          continue;
+        }
+
         if (cityName.toLowerCase() !== effectiveCity.toLowerCase()) {
           detectedExternalCity = cityName;
           targetCenter = coords;
@@ -92,28 +108,29 @@ export const getAutocomplete = onCall(
 
     // Check for house/plot/unit pattern and area/sector keywords
     const isHouseOrPlotQuery =
-      /\b(house|plot|flat|shop|office|street|st|gali|h|p|#)\s*[-#:]?\s*\d+[a-z0-9/-]*\b/i.test(lowerQuery) ||
+      /^(?:plot|house|h\.?no\.?|house\s*no\.?|p[\s\.-]*|flat|shop|office|gali|st\.?|street)[\s:#-]*[a-z0-9/-]+/i.test(lowerQuery) ||
+      /^\d+[a-z0-9/-]*\s+[a-z0-9/-]+/i.test(lowerQuery) ||
+      /\b\d{1,4}[-/]?[a-z]\b/i.test(lowerQuery) ||
+      /\b(plot|house|h\.?no\.?|p-)\s*[-#:]?\s*\d+[a-z0-9/-]*\b/i.test(lowerQuery) ||
       /^\d+[a-z/-]*\b/i.test(lowerQuery);
 
     const hasAreaKeyword =
       /\b(town|block|sector|phase|colony|mohalla|mohallah|lines|sadar|saddar|bazar|bazaar|chowk|road|scheme|society|garden|abad|pura|nagar|cantt|city|market)\b/i.test(lowerQuery);
 
-    let queryInput = data.query;
+    let scopedTextQuery = data.query;
     if (!detectedExternalCity) {
       if (isHouseOrPlotQuery) {
         if (!hasAreaKeyword && effectiveArea) {
-          // Tight neighborhood lock: House/Plot query without area -> append current neighborhood and city
-          queryInput = `${data.query}, ${effectiveArea}, ${effectiveCity}`;
-          targetRadiusMeters = 2500;
+          scopedTextQuery = `${data.query}, ${effectiveArea}, ${effectiveCity}`;
+          targetRadiusMeters = 3500;
         } else {
-          queryInput = lowerQuery.includes(effectiveCity.toLowerCase())
+          scopedTextQuery = lowerQuery.includes(effectiveCity.toLowerCase())
             ? data.query
             : `${data.query}, ${effectiveCity}`;
-          targetRadiusMeters = 15000;
+          targetRadiusMeters = 10000;
         }
       } else {
-        // General query locked to city
-        queryInput = lowerQuery.includes(effectiveCity.toLowerCase())
+        scopedTextQuery = lowerQuery.includes(effectiveCity.toLowerCase())
           ? data.query
           : `${data.query}, ${effectiveCity}`;
         targetRadiusMeters = 15000;
@@ -160,15 +177,15 @@ export const getAutocomplete = onCall(
       }
     }
 
-    // 3. Try Places API (New) Autocomplete with Pakistan region filter & hard location restriction
+    // 3. Try Places API (New) Autocomplete with Pakistan region filter & location bias/restriction
     try {
       const newPlacesBody: Record<string, any> = {
-        input: queryInput,
+        input: data.query,
         includedRegionCodes: ['pk'],
       };
 
       if (targetCenter) {
-        newPlacesBody.locationRestriction = {
+        newPlacesBody.locationBias = {
           circle: {
             center: {
               latitude: targetCenter.lat,
@@ -176,6 +193,10 @@ export const getAutocomplete = onCall(
             },
             radius: Math.min(targetRadiusMeters, 50000.0),
           },
+        };
+        newPlacesBody.origin = {
+          latitude: targetCenter.lat,
+          longitude: targetCenter.lng,
         };
       }
 

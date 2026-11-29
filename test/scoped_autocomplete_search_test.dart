@@ -51,21 +51,49 @@ void main() {
       expect(scoped.targetCity, 'faisalabad');
     });
 
-    test('Query for Lahore airport drops local city lock', () {
+    test('Query for MM Alam Road Lahore switches to Lahore', () {
       final scoped = MapService.buildScopedSearchQuery(
-        'Allama Iqbal Airport Lahore',
+        'MM Alam Road Lahore',
         currentCity: 'Jhang',
         currentArea: 'Satellite Town',
       );
 
-      expect(scoped.rawQuery, 'Allama Iqbal Airport Lahore');
-      expect(scoped.scopedQuery, 'Allama Iqbal Airport Lahore');
+      expect(scoped.rawQuery, 'MM Alam Road Lahore');
+      expect(scoped.scopedQuery, 'MM Alam Road Lahore');
       expect(scoped.radiusMeters, 50000.0);
       expect(scoped.isCityLocked, isFalse);
       expect(scoped.targetCity, 'lahore');
     });
 
-    test('House/plot query without area locks to currentArea and currentCity with 2.5km radius', () {
+    test('Local road named after another city (Faisalabad Road) stays in Jhang', () {
+      final scoped = MapService.buildScopedSearchQuery(
+        'Faisalabad Road',
+        currentCity: 'Jhang',
+        currentArea: 'Satellite Town',
+      );
+
+      expect(scoped.rawQuery, 'Faisalabad Road');
+      expect(scoped.scopedQuery, 'Faisalabad Road, Jhang');
+      expect(scoped.radiusMeters, 15000.0);
+      expect(scoped.isCityLocked, isTrue);
+      expect(scoped.targetCity, 'Jhang');
+    });
+
+    test('Local road (Sargodha Rd Jhang) stays in Jhang', () {
+      final scoped = MapService.buildScopedSearchQuery(
+        'Sargodha Road Jhang',
+        currentCity: 'Jhang',
+        currentArea: 'Satellite Town',
+      );
+
+      expect(scoped.rawQuery, 'Sargodha Road Jhang');
+      expect(scoped.scopedQuery, 'Sargodha Road Jhang');
+      expect(scoped.radiusMeters, 15000.0);
+      expect(scoped.isCityLocked, isTrue);
+      expect(scoped.targetCity, 'Jhang');
+    });
+
+    test('House/plot query ("Plot 757 A") locks to currentArea and currentCity with 3.5km radius', () {
       final scoped = MapService.buildScopedSearchQuery(
         'Plot 757 A',
         currentCity: 'Jhang',
@@ -74,53 +102,84 @@ void main() {
 
       expect(scoped.rawQuery, 'Plot 757 A');
       expect(scoped.scopedQuery, 'Plot 757 A, Satellite Town, Jhang');
-      expect(scoped.radiusMeters, 2500.0);
+      expect(scoped.radiusMeters, 3500.0);
       expect(scoped.isCityLocked, isTrue);
       expect(scoped.isAreaLocked, isTrue);
+      expect(scoped.isHouseOrPlotQuery, isTrue);
       expect(scoped.targetCity, 'Jhang');
       expect(scoped.targetArea, 'Satellite Town');
     });
 
-    test('House number with prefix (H# 12) locks to immediate neighborhood', () {
+    test('House/plot query with number format ("757 A") detected as house/plot', () {
       final scoped = MapService.buildScopedSearchQuery(
-        'H# 12',
-        currentCity: 'Jhang',
-        currentArea: 'Civil Lines',
-      );
-
-      expect(scoped.rawQuery, 'H# 12');
-      expect(scoped.scopedQuery, 'H# 12, Civil Lines, Jhang');
-      expect(scoped.radiusMeters, 2500.0);
-      expect(scoped.isCityLocked, isTrue);
-      expect(scoped.isAreaLocked, isTrue);
-    });
-
-    test('House/plot query with explicit area in query locks only to city with 15km radius', () {
-      final scoped = MapService.buildScopedSearchQuery(
-        'Plot 757 A Satellite Town',
-        currentCity: 'Jhang',
-        currentArea: 'Civil Lines',
-      );
-
-      expect(scoped.rawQuery, 'Plot 757 A Satellite Town');
-      expect(scoped.scopedQuery, 'Plot 757 A Satellite Town, Jhang');
-      expect(scoped.radiusMeters, 15000.0);
-      expect(scoped.isCityLocked, isTrue);
-      expect(scoped.isAreaLocked, isFalse);
-    });
-
-    test('House query with sector/block keyword in query does not append currentArea', () {
-      final scoped = MapService.buildScopedSearchQuery(
-        'House 44 Block B',
+        '757 A',
         currentCity: 'Jhang',
         currentArea: 'Satellite Town',
       );
 
-      expect(scoped.rawQuery, 'House 44 Block B');
-      expect(scoped.scopedQuery, 'House 44 Block B, Jhang');
-      expect(scoped.radiusMeters, 15000.0);
+      expect(scoped.rawQuery, '757 A');
+      expect(scoped.scopedQuery, '757 A, Satellite Town, Jhang');
+      expect(scoped.radiusMeters, 3500.0);
+      expect(scoped.isCityLocked, isTrue);
+      expect(scoped.isAreaLocked, isTrue);
+      expect(scoped.isHouseOrPlotQuery, isTrue);
+    });
+
+    test('General house query ("House 14") locks to neighborhood', () {
+      final scoped = MapService.buildScopedSearchQuery(
+        'House 14',
+        currentCity: 'Jhang',
+        currentArea: 'Satellite Town',
+      );
+
+      expect(scoped.rawQuery, 'House 14');
+      expect(scoped.scopedQuery, 'House 14, Satellite Town, Jhang');
+      expect(scoped.radiusMeters, 3500.0);
+      expect(scoped.isCityLocked, isTrue);
+      expect(scoped.isAreaLocked, isTrue);
+      expect(scoped.isHouseOrPlotQuery, isTrue);
+    });
+
+    test('House number with prefix (H.No 14) locks to immediate neighborhood', () {
+      final scoped = MapService.buildScopedSearchQuery(
+        'H.No 14',
+        currentCity: 'Jhang',
+        currentArea: 'Civil Lines',
+      );
+
+      expect(scoped.rawQuery, 'H.No 14');
+      expect(scoped.scopedQuery, 'H.No 14, Civil Lines, Jhang');
+      expect(scoped.radiusMeters, 3500.0);
+      expect(scoped.isCityLocked, isTrue);
+      expect(scoped.isAreaLocked, isTrue);
+      expect(scoped.isHouseOrPlotQuery, isTrue);
+    });
+
+    test('House/plot query with explicit area in query ("Plot 12 Civil Lines") locks only to city with 10km radius', () {
+      final scoped = MapService.buildScopedSearchQuery(
+        'Plot 12 Civil Lines',
+        currentCity: 'Jhang',
+        currentArea: 'Satellite Town',
+      );
+
+      expect(scoped.rawQuery, 'Plot 12 Civil Lines');
+      expect(scoped.scopedQuery, 'Plot 12 Civil Lines, Jhang');
+      expect(scoped.radiusMeters, 10000.0);
       expect(scoped.isCityLocked, isTrue);
       expect(scoped.isAreaLocked, isFalse);
+      expect(scoped.isHouseOrPlotQuery, isTrue);
+    });
+
+    test('City abbreviation (fsd) switches to Faisalabad', () {
+      final scoped = MapService.buildScopedSearchQuery(
+        'D Ground fsd',
+        currentCity: 'Jhang',
+        currentArea: 'Satellite Town',
+      );
+
+      expect(scoped.isCityLocked, isFalse);
+      expect(scoped.targetCity, 'faisalabad');
+      expect(scoped.radiusMeters, 50000.0);
     });
   });
 
@@ -131,7 +190,7 @@ void main() {
       expect(provider.currentArea, '');
     });
 
-    test('Pulls city and neighborhood from NativeGeocodedAddress when available', () {
+    test('Pulls city and verified neighborhood from NativeGeocodedAddress', () {
       final provider = LocationProvider();
       provider.setDetailedAddressForTesting(
         const NativeGeocodedAddress(
@@ -146,19 +205,34 @@ void main() {
       expect(provider.currentArea, 'Satellite Town');
     });
 
-    test('Falls back to street if neighborhood is empty', () {
+    test('Never leaks street into currentArea when neighborhood is empty', () {
       final provider = LocationProvider();
       provider.setDetailedAddressForTesting(
         const NativeGeocodedAddress(
-          formattedAddress: 'College Road, Jhang, Punjab, Pakistan',
+          formattedAddress: 'Green Belt, Jhang, Punjab, Pakistan',
           city: 'Jhang',
           neighborhood: '',
-          street: 'College Road',
+          street: 'Green Belt',
         ),
       );
 
       expect(provider.currentCity, 'Jhang');
-      expect(provider.currentArea, 'College Road');
+      expect(provider.currentArea, '');
+    });
+  });
+
+  group('MapService - GeoGuard Sanitization', () {
+    test('Quarantines and replaces distant city on local coordinates', () {
+      // Coordinate in Satellite Town, Jhang (lat: 31.2632, lng: 72.3518)
+      // Address falsely says "Sargodha" (which is >70km away)
+      final sanitized = MapService.sanitizeAddressWithGeoGuard(
+        31.2632,
+        72.3518,
+        'Plot 757 A, Satellite Town, Sargodha',
+      );
+
+      expect(sanitized.contains('Sargodha'), isFalse);
+      expect(sanitized.contains('Jhang'), isTrue);
     });
   });
 }

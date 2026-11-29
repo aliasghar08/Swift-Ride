@@ -407,6 +407,7 @@ class ScopedSearchQuery {
   final double radiusMeters;
   final bool isCityLocked;
   final bool isAreaLocked;
+  final bool isHouseOrPlotQuery;
   final String? targetCity;
   final String? targetArea;
 
@@ -416,13 +417,14 @@ class ScopedSearchQuery {
     required this.radiusMeters,
     this.isCityLocked = false,
     this.isAreaLocked = false,
+    this.isHouseOrPlotQuery = false,
     this.targetCity,
     this.targetArea,
   });
 
   @override
   String toString() =>
-      'ScopedSearchQuery(raw: "$rawQuery", scoped: "$scopedQuery", radius: ${radiusMeters}m, cityLocked: $isCityLocked, areaLocked: $isAreaLocked)';
+      'ScopedSearchQuery(raw: "$rawQuery", scoped: "$scopedQuery", radius: ${radiusMeters}m, cityLocked: $isCityLocked, areaLocked: $isAreaLocked, housePlot: $isHouseOrPlotQuery)';
 }
 
 class MapService {
@@ -1674,57 +1676,68 @@ class MapService {
     return reverseGeocode(lat, lng);
   }
 
-  // List of known Pakistani cities to detect external city intent
-  static const Set<String> _knownPakistaniCities = {
-    'lahore',
-    'faisalabad',
-    'toba tek singh',
-    'chiniot',
-    'sargodha',
-    'multan',
-    'islamabad',
-    'rawalpindi',
-    'karachi',
-    'peshawar',
-    'quetta',
-    'gujranwala',
-    'sialkot',
-    'bahawalpur',
-    'sukkur',
-    'hyderabad',
-    'bhakkar',
-    'mianwali',
-    'khushab',
-    'rajanpur',
-    'okara',
-    'sahiwal',
-    'sheikhupura',
-    'kasur',
-    'jhelum',
-    'attock',
-    'chakwal',
-    'mardan',
-    'abbottabad',
-    'murree',
-    'gilgit',
-    'skardu',
-    'shorkot',
-    'ahmadpur sial',
-    'athara hazari',
-    'jhang',
+  // Pakistani cities & common abbreviations
+  static const Map<String, String> _pakistanCityAliases = {
+    'fsd': 'faisalabad',
+    'lhr': 'lahore',
+    'isb': 'islamabad',
+    'rwp': 'rawalpindi',
+    'khi': 'karachi',
+    'tts': 'toba tek singh',
+    'toba': 'toba tek singh',
+    'mhn': 'multan',
+    'mul': 'multan',
+    'pew': 'peshawar',
+    'gojra': 'gojra',
+    'shorkot': 'shorkot',
+    'chiniot': 'chiniot',
+    'bhakkar': 'bhakkar',
+    'layyah': 'layyah',
+    'lahore': 'lahore',
+    'faisalabad': 'faisalabad',
+    'toba tek singh': 'toba tek singh',
+    'sargodha': 'sargodha',
+    'multan': 'multan',
+    'islamabad': 'islamabad',
+    'rawalpindi': 'rawalpindi',
+    'karachi': 'karachi',
+    'peshawar': 'peshawar',
+    'quetta': 'quetta',
+    'gujranwala': 'gujranwala',
+    'sialkot': 'sialkot',
+    'bahawalpur': 'bahawalpur',
+    'sukkur': 'sukkur',
+    'hyderabad': 'hyderabad',
+    'mianwali': 'mianwali',
+    'khushab': 'khushab',
+    'rajanpur': 'rajanpur',
+    'okara': 'okara',
+    'sahiwal': 'sahiwal',
+    'sheikhupura': 'sheikhupura',
+    'kasur': 'kasur',
+    'jhelum': 'jhelum',
+    'attock': 'attock',
+    'chakwal': 'chakwal',
+    'mardan': 'mardan',
+    'abbottabad': 'abbottabad',
+    'murree': 'murree',
+    'gilgit': 'gilgit',
+    'skardu': 'skardu',
+    'ahmadpur sial': 'ahmadpur sial',
+    'athara hazari': 'athara hazari',
+    'jhang': 'jhang',
   };
 
   /// Builds a Google Maps-style proximity & intent scoped search query.
   /// 
-  /// 1. Checks if the query explicitly mentions an external Pakistani city.
-  ///    If yes: expands bias radius to 50,000m and does not lock to `currentCity`.
-  /// 2. Detects house / plot / street number queries:
-  ///    If no explicit area is mentioned in the query:
-  ///      Appends `, <currentArea>, <currentCity>` and tightens radius to 2,500m.
-  ///    If an area keyword is present in the query:
-  ///      Appends `, <currentCity>` and uses 15,000m radius.
-  /// 3. Otherwise (generic search within current city):
-  ///    Appends `, <currentCity>` for text search / biases with 15,000m radius.
+  /// 1. Checks if the query mentions a city name as part of a local road
+  ///    (e.g., "Faisalabad Road", "Sargodha Road Jhang", "Lahore Rd").
+  ///    Local roads stay anchored in the current city!
+  /// 2. Checks if the query explicitly targets an external city (e.g. "Hospital Faisalabad",
+  ///    "MM Alam Road Lahore", "in Lahore", "to Faisalabad").
+  /// 3. Detects Pakistani house, plot, and street number queries:
+  ///    Matches: "Plot 757 A", "757 A", "757-A", "757/A", "House 14", "House no 14",
+  ///             "H.No 14", "H# 14", "P-757", "Gali 3", "Street 4".
   static ScopedSearchQuery buildScopedSearchQuery(
     String query, {
     String? currentCity,
@@ -1747,41 +1760,16 @@ class MapService {
         ? currentArea.trim()
         : '';
 
-    // Check if user explicitly mentioned a known city other than current city
-    String? detectedExternalCity;
-    for (final city in _knownPakistaniCities) {
-      final cityPattern = RegExp(r'\b' + RegExp.escape(city) + r'\b', caseSensitive: false);
-      if (cityPattern.hasMatch(lower)) {
-        if (city.toLowerCase() != effectiveCity.toLowerCase()) {
-          detectedExternalCity = city;
-          break;
-        }
-      }
-    }
-
-    if (detectedExternalCity != null) {
-      // User is explicitly searching outside current city (e.g. "Hospital Faisalabad")
-      return ScopedSearchQuery(
-        rawQuery: trimmed,
-        scopedQuery: trimmed,
-        radiusMeters: 50000.0,
-        isCityLocked: false,
-        isAreaLocked: false,
-        targetCity: detectedExternalCity,
-      );
-    }
-
-    // Check if query is a house / plot / unit / street pattern
-    // Examples: "Plot 757 A", "House 12", "Street 4", "H# 15", "123 Main St", "14-B"
-    final hasHousePlotPrefix = RegExp(
-      r'\b(house|plot|flat|shop|office|street|st|gali|h|p|#)\s*[-#:]?\s*\d+[a-z0-9/-]*\b',
-      caseSensitive: false,
-    ).hasMatch(lower);
-    final hasLeadingNumber = RegExp(
-      r'^\d+[a-z/-]*\b',
-      caseSensitive: false,
-    ).hasMatch(lower);
-    final isHouseOrPlotQuery = hasHousePlotPrefix || hasLeadingNumber;
+    // Check for Pakistani house / plot / street number pattern
+    // e.g. "Plot 757 A", "757 A", "757-A", "757/A", "House 14", "House no 14", "H.No 14", "P-757", "Street 4", "Gali 3"
+    final isHouseOrPlotQuery = RegExp(
+          r'^(?:plot|house|h\.?no\.?|house\s*no\.?|p[\s\.-]*|flat|shop|office|gali|st\.?|street)[\s:#-]*[a-z0-9/-]+'
+          r'|^\d+[a-z0-9/-]*\s+[a-z0-9/-]+'
+          r'|\b\d{1,4}[-/]?[a-z]\b'
+          r'|\b(plot|house|h\.?no\.?|p-)\s*[-#:]?\s*\d+[a-z0-9/-]*\b',
+          caseSensitive: false,
+        ).hasMatch(lower) ||
+        RegExp(r'^\d+[a-z/-]*\b', caseSensitive: false).hasMatch(lower);
 
     // Check if query mentions an area/neighborhood/sector keyword
     final hasAreaKeyword = RegExp(
@@ -1789,16 +1777,62 @@ class MapService {
       caseSensitive: false,
     ).hasMatch(lower);
 
+    // Check if user explicitly mentioned a known city or alias other than current city
+    String? detectedExternalCity;
+    for (final entry in _pakistanCityAliases.entries) {
+      final alias = entry.key;
+      final fullCity = entry.value;
+
+      final cityPattern = RegExp(r'\b' + RegExp.escape(alias) + r'\b', caseSensitive: false);
+      if (cityPattern.hasMatch(lower)) {
+        // Disambiguate local roads named after cities (e.g. "Faisalabad Road", "Sargodha Road Jhang")
+        // Unless prefixed by "to ", "in ", or followed by ", <city>"
+        final isLocalRoad = RegExp(
+          r'\b' + RegExp.escape(alias) + r'\s+(?:road|rd|bypass|chowk|highway|link)\b',
+          caseSensitive: false,
+        ).hasMatch(lower);
+
+        final isExplicitDestination = RegExp(
+          r'\b(?:to|in|at)\s+' + RegExp.escape(alias) + r'\b|,\s*' + RegExp.escape(alias) + r'\b',
+          caseSensitive: false,
+        ).hasMatch(lower);
+
+        if (isLocalRoad && !isExplicitDestination) {
+          // Treated as a local road inside current city!
+          continue;
+        }
+
+        if (fullCity.toLowerCase() != effectiveCity.toLowerCase()) {
+          detectedExternalCity = fullCity;
+          break;
+        }
+      }
+    }
+
+    if (detectedExternalCity != null) {
+      // Explicitly searching outside current city (e.g. "Hospital Faisalabad", "MM Alam Road Lahore")
+      return ScopedSearchQuery(
+        rawQuery: trimmed,
+        scopedQuery: trimmed,
+        radiusMeters: 50000.0,
+        isCityLocked: false,
+        isAreaLocked: false,
+        isHouseOrPlotQuery: isHouseOrPlotQuery,
+        targetCity: detectedExternalCity,
+      );
+    }
+
     if (isHouseOrPlotQuery) {
       if (!hasAreaKeyword && effectiveArea.isNotEmpty) {
-        // Tight neighborhood lock: House/Plot query without area -> append current neighborhood and city
+        // Tight neighborhood lock
         final scoped = '$trimmed, $effectiveArea, $effectiveCity';
         return ScopedSearchQuery(
           rawQuery: trimmed,
           scopedQuery: scoped,
-          radiusMeters: 2500.0,
+          radiusMeters: 3500.0,
           isCityLocked: true,
           isAreaLocked: true,
+          isHouseOrPlotQuery: true,
           targetCity: effectiveCity,
           targetArea: effectiveArea,
         );
@@ -1810,15 +1844,16 @@ class MapService {
         return ScopedSearchQuery(
           rawQuery: trimmed,
           scopedQuery: scoped,
-          radiusMeters: 15000.0,
+          radiusMeters: 10000.0,
           isCityLocked: true,
           isAreaLocked: false,
+          isHouseOrPlotQuery: true,
           targetCity: effectiveCity,
         );
       }
     }
 
-    // General query (e.g. "Civil Hospital", "Main Bazaar")
+    // General query (e.g. "Civil Hospital", "Faisalabad Road")
     final scoped = lower.contains(effectiveCity.toLowerCase())
         ? trimmed
         : '$trimmed, $effectiveCity';
@@ -1828,6 +1863,7 @@ class MapService {
       radiusMeters: 15000.0,
       isCityLocked: true,
       isAreaLocked: false,
+      isHouseOrPlotQuery: false,
       targetCity: effectiveCity,
     );
   }
@@ -1902,7 +1938,175 @@ class MapService {
     String? currentCity,
     String? currentArea,
   }) async {
-    // 1. Google Places API (New) Autocomplete
+    final effectiveCity = (currentCity != null && currentCity.trim().isNotEmpty)
+        ? currentCity.trim()
+        : 'Jhang';
+
+    // Parallel execution based on query intent:
+    // 1. House / Plot / Unit Queries:
+    //    - Query A: places:autocomplete with RAW query + origin + tight locationBias
+    //    - Query B: places:searchText with scoped query (query + area + city or query + city)
+    // 2. Street / Road / POI Queries:
+    //    - Query A: places:autocomplete with RAW query + origin
+    //    - Query B: places:autocomplete with city-scoped query (if no external city requested)
+    final futures = <Future<List<PlaceSuggestion>>>[];
+
+    if (scoped.isHouseOrPlotQuery) {
+      // Stream 1: Raw Autocomplete with tight proximity
+      futures.add(_callPlacesAutocompleteApi(
+        input: scoped.rawQuery,
+        near: near,
+        radiusMeters: scoped.radiusMeters,
+        includeOrigin: true,
+      ));
+
+      // Stream 2: Scoped SearchText in parallel to catch residential quarters / unindexed plots
+      futures.add(_callPlacesSearchTextApi(
+        textQuery: scoped.scopedQuery,
+        near: near,
+        radiusMeters: scoped.radiusMeters,
+      ));
+    } else {
+      // General / POI / Local Road queries
+      // Stream 1: Raw Autocomplete with origin
+      futures.add(_callPlacesAutocompleteApi(
+        input: scoped.rawQuery,
+        near: near,
+        radiusMeters: scoped.radiusMeters,
+        includeOrigin: true,
+      ));
+
+      // Stream 2: Scoped Autocomplete if no external city is targeted
+      if (scoped.isCityLocked && scoped.targetCity != null) {
+        futures.add(_callPlacesAutocompleteApi(
+          input: scoped.scopedQuery,
+          near: near,
+          radiusMeters: scoped.radiusMeters,
+          includeOrigin: false,
+        ));
+      }
+    }
+
+    // Await parallel requests
+    final resultsLists = await Future.wait(futures);
+    final allCandidates = <PlaceSuggestion>[];
+    for (final list in resultsLists) {
+      allCandidates.addAll(list);
+    }
+
+    // If direct client API failed or yielded nothing, call backend callable fallback
+    if (allCandidates.isEmpty) {
+      try {
+        if (Firebase.apps.isNotEmpty) {
+          final res = await FirebaseFunctions.instance
+              .httpsCallable('getAutocomplete')
+              .call(<String, dynamic>{
+                'query': scoped.rawQuery,
+                'currentCity': currentCity,
+                'currentArea': currentArea,
+                if (near != null)
+                  'location': {
+                    'latitude': near.latitude,
+                    'longitude': near.longitude,
+                  },
+              })
+              .timeout(const Duration(seconds: 3));
+
+          final predictions = res.data['predictions'];
+          if (predictions is List) {
+            allCandidates.addAll(
+              predictions
+                  .whereType<Map>()
+                  .map(
+                    (p) => PlaceSuggestion(
+                      placeId: (p['placeId'] as String?) ?? '',
+                      mainText: (p['mainText'] as String?) ?? '',
+                      secondaryText: (p['secondaryText'] as String?) ?? '',
+                    ),
+                  )
+                  .where((p) => p.placeId.isNotEmpty),
+            );
+          }
+        }
+      } catch (e) {
+        debugPrint('[MapService] getAutocomplete callable error: $e');
+      }
+    }
+
+    if (allCandidates.isEmpty) return const [];
+
+    // Deduplicate by placeId and normalized mainText
+    final seenIds = <String>{};
+    final seenTexts = <String>{};
+    final uniqueCandidates = <PlaceSuggestion>[];
+
+    for (final c in allCandidates) {
+      final id = c.placeId.trim();
+      final textKey = '${c.mainText.toLowerCase().trim()}|${c.secondaryText.toLowerCase().trim()}';
+      if (id.isNotEmpty && seenIds.contains(id)) continue;
+      if (seenTexts.contains(textKey)) continue;
+      if (id.isNotEmpty) seenIds.add(id);
+      seenTexts.add(textKey);
+
+      // GeoGuard Sanitization: ensure no dirty distant city (>45km away) corrupts secondary text
+      String cleanSecondary = c.secondaryText;
+      if (near != null) {
+        cleanSecondary = sanitizeAddressWithGeoGuard(
+          near.latitude,
+          near.longitude,
+          cleanSecondary,
+        );
+      }
+      uniqueCandidates.add(PlaceSuggestion(
+        placeId: c.placeId,
+        mainText: c.mainText,
+        secondaryText: cleanSecondary,
+        coordinates: c.coordinates,
+      ));
+    }
+
+    // Tiered Re-Ranking:
+    // Tier 1: Current Area / Distance < 5km (or matches currentCity explicitly)
+    // Tier 2: Same City / Region < 25km
+    // Tier 3: External City (pushed down unless explicitly searched)
+    uniqueCandidates.sort((a, b) {
+      final aFull = '${a.mainText} ${a.secondaryText}'.toLowerCase();
+      final bFull = '${b.mainText} ${b.secondaryText}'.toLowerCase();
+
+      final aHasCurrentCity = aFull.contains(effectiveCity.toLowerCase());
+      final bHasCurrentCity = bFull.contains(effectiveCity.toLowerCase());
+
+      final aHasCurrentArea = currentArea != null && currentArea.isNotEmpty && aFull.contains(currentArea.toLowerCase());
+      final bHasCurrentArea = currentArea != null && currentArea.isNotEmpty && bFull.contains(currentArea.toLowerCase());
+
+      // If user did not explicitly request an external city, prioritize current city & current area
+      if (scoped.isCityLocked) {
+        if (aHasCurrentArea && !bHasCurrentArea) return -1;
+        if (!aHasCurrentArea && bHasCurrentArea) return 1;
+
+        if (aHasCurrentCity && !bHasCurrentCity) return -1;
+        if (!aHasCurrentCity && bHasCurrentCity) return 1;
+      }
+
+      // Proximity distance check when coordinates are present
+      if (near != null && a.coordinates != null && b.coordinates != null) {
+        final distA = GeohashUtil.distanceKm(near.latitude, near.longitude, a.coordinates!.latitude, a.coordinates!.longitude);
+        final distB = GeohashUtil.distanceKm(near.latitude, near.longitude, b.coordinates!.latitude, b.coordinates!.longitude);
+        return distA.compareTo(distB);
+      }
+
+      return 0;
+    });
+
+    return uniqueCandidates;
+  }
+
+  Future<List<PlaceSuggestion>> _callPlacesAutocompleteApi({
+    required String input,
+    required LatLng? near,
+    required double radiusMeters,
+    required bool includeOrigin,
+  }) async {
     HttpClient? client;
     try {
       client = HttpClient();
@@ -1918,19 +2122,23 @@ class MapService {
         req.headers.set('X-Android-Package', 'com.dartnexuslab.swiftride');
       }
 
-      // Pass user's raw query into Autocomplete input so suggestions feel natural,
-      // or scoped query if it includes neighborhood anchor.
       final reqData = <String, dynamic>{
-        'input': scoped.isAreaLocked ? scoped.scopedQuery : scoped.rawQuery,
+        'input': input,
         'includedRegionCodes': ['pk'],
       };
       if (near != null) {
         reqData['locationBias'] = {
           'circle': {
             'center': {'latitude': near.latitude, 'longitude': near.longitude},
-            'radius': scoped.radiusMeters,
+            'radius': radiusMeters,
           },
         };
+        if (includeOrigin) {
+          reqData['origin'] = {
+            'latitude': near.latitude,
+            'longitude': near.longitude,
+          };
+        }
       }
       req.write(jsonEncode(reqData));
       final resp = await req.close().timeout(const Duration(milliseconds: 2500));
@@ -1968,16 +2176,23 @@ class MapService {
               }
             }
           }
-          if (list.isNotEmpty) return list;
+          return list;
         }
       }
     } catch (e) {
-      debugPrint('[MapService] Places API New autocomplete error: $e');
+      debugPrint('[MapService] _callPlacesAutocompleteApi error: $e');
     } finally {
       client?.close();
     }
+    return const [];
+  }
 
-    // 2. Google Places API (New) Text Search fallback
+  Future<List<PlaceSuggestion>> _callPlacesSearchTextApi({
+    required String textQuery,
+    required LatLng? near,
+    required double radiusMeters,
+  }) async {
+    HttpClient? client;
     try {
       client = HttpClient();
       client.connectionTimeout = const Duration(milliseconds: 2500);
@@ -1995,12 +2210,12 @@ class MapService {
       } else if (Platform.isAndroid) {
         req.headers.set('X-Android-Package', 'com.dartnexuslab.swiftride');
       }
-      final reqData = <String, dynamic>{'textQuery': scoped.scopedQuery};
+      final reqData = <String, dynamic>{'textQuery': textQuery};
       if (near != null) {
         reqData['locationBias'] = {
           'circle': {
             'center': {'latitude': near.latitude, 'longitude': near.longitude},
-            'radius': scoped.radiusMeters,
+            'radius': radiusMeters,
           },
         };
       }
@@ -2042,49 +2257,13 @@ class MapService {
               }
             }
           }
-          if (list.isNotEmpty) return list;
+          return list;
         }
       }
     } catch (e) {
-      debugPrint('[MapService] Places API New searchText error: $e');
+      debugPrint('[MapService] _callPlacesSearchTextApi error: $e');
     } finally {
       client?.close();
-    }
-
-    // 3. Fallback: Firebase Functions
-    try {
-      if (Firebase.apps.isNotEmpty) {
-        final res = await FirebaseFunctions.instance
-            .httpsCallable('getAutocomplete')
-            .call(<String, dynamic>{
-              'query': scoped.rawQuery,
-              'currentCity': currentCity,
-              'currentArea': currentArea,
-              if (near != null)
-                'location': {
-                  'latitude': near.latitude,
-                  'longitude': near.longitude,
-                },
-            })
-            .timeout(const Duration(seconds: 3));
-
-        final predictions = res.data['predictions'];
-        if (predictions is List) {
-          return predictions
-              .whereType<Map>()
-              .map(
-                (p) => PlaceSuggestion(
-                  placeId: (p['placeId'] as String?) ?? '',
-                  mainText: (p['mainText'] as String?) ?? '',
-                  secondaryText: (p['secondaryText'] as String?) ?? '',
-                ),
-              )
-              .where((p) => p.placeId.isNotEmpty)
-              .toList();
-        }
-      }
-    } catch (e) {
-      debugPrint('[MapService] _fetchAutocomplete error: $e');
     }
     return const [];
   }

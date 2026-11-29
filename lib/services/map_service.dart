@@ -531,15 +531,20 @@ class MapService {
       RegExp(r'Satellite\s+Block\s+([A-Za-z0-9]+)\s+Town', caseSensitive: false),
       (m) => 'Satellite Town Block ${m[1]}',
     );
-    // Collapse generic [Area] Block <X> [Area]
+    // Inverted or repeated block patterns like "W Block Block W" -> "Block W"
     cleaned = cleaned.replaceAllMapped(
-      RegExp(r'\b([A-Za-z\s]+?)\s+Block\s+([A-Za-z0-9]+)\s+\1\b', caseSensitive: false),
-      (m) => '${m[1]} Block ${m[2]}',
+      RegExp(r'\b([A-Za-z0-9]+)\s+Block\s+Block\s+\1\b', caseSensitive: false),
+      (m) => 'Block ${m[1]}',
     );
     // Repeated block e.g. "Block W Block W" -> "Block W"
     cleaned = cleaned.replaceAllMapped(
       RegExp(r'\bBlock\s+([A-Za-z0-9]+)\s+Block\s+\1\b', caseSensitive: false),
       (m) => 'Block ${m[1]}',
+    );
+    // Collapse generic [Area] Block <X> [Area]
+    cleaned = cleaned.replaceAllMapped(
+      RegExp(r'\b(?!Block\b)([A-Za-z\s]+?)\s+Block\s+(?!Block\b)([A-Za-z0-9]{1,3})\s+\1\b', caseSensitive: false),
+      (m) => '${m[1]} Block ${m[2]}',
     );
     return cleaned.trim();
   }
@@ -1799,18 +1804,32 @@ class MapService {
     final areaLower = effectiveArea.toLowerCase();
     final queryHasCurrentArea = areaLower.isNotEmpty && lower.contains(areaLower);
 
-    // Known top-level neighborhoods/localities in Jhang (distinct from current area)
-    final otherNeighborhoods = [
+    // Known top-level neighborhoods / sectors / localities across Pakistani cities (distinct from current area)
+    final otherNeighborhoods = <String>[
+      // Jhang neighborhoods:
       'civil lines', 'lines', 'saddar', 'jhang saddar', 'sadar',
       'police lines', 'chenab nagar', 'fareedabad', 'mohalla fareedabad',
-      'people colony', 'peoples colony', 'ayub chowk', 'gojra road',
-      'faisalabad road', 'sargodha road', 'railway road', 'rail bazar', 'shaheed road'
+      'people colony', 'peoples colony', 'ayub chowk', 'gulshan colony',
+      'gojra road', 'faisalabad road', 'sargodha road', 'railway road',
+      'rail bazar', 'shaheed road',
+      // Lahore major neighborhoods & sectors:
+      'dha phase 6', 'dha phase 5', 'dha phase 4', 'dha phase 3', 'dha phase 2', 'dha phase 1', 'dha',
+      'gulberg', 'model town', 'johar town', 'faisal town', 'garden town', 'allama iqbal town',
+      'bahria town', 'wapda town', 'cantt', 'cavalry ground', 'shadman', 'ichhra', 'anarkali',
+      'thokar niaz baig',
+      // Islamabad sectors & zones:
+      'blue area', 'centaurus', 'pwd', 'soan gardens', 'gulberg greens',
+      'e-7', 'e-11', 'f-6', 'f-7', 'f-8', 'f-10', 'f-11', 'g-6', 'g-7', 'g-8', 'g-9', 'g-10', 'g-11',
+      'h-8', 'h-9', 'h-11', 'h-12', 'i-8', 'i-9', 'i-10'
     ];
 
     bool hasExplicitOtherArea = false;
+    String? detectedTargetArea;
+
     for (final hood in otherNeighborhoods) {
       if (hood != areaLower && RegExp(r'\b' + RegExp.escape(hood) + r'\b', caseSensitive: false).hasMatch(lower)) {
         hasExplicitOtherArea = true;
+        detectedTargetArea = toTitleCase(hood);
         break;
       }
     }
@@ -1822,6 +1841,7 @@ class MapService {
         final matchedTown = townMatch.group(0)!.toLowerCase();
         if (matchedTown != areaLower && !areaLower.contains(matchedTown)) {
           hasExplicitOtherArea = true;
+          detectedTargetArea = toTitleCase(townMatch.group(0)!);
         }
       }
     }
@@ -1913,24 +1933,25 @@ class MapService {
           targetArea: effectiveArea,
         );
       } else {
-        // Cross-neighborhood override (e.g. "House 14 Civil Lines", "Plot 31 Faisalabad Road")
-        // Locks to currentCity, but leaves neighborhood as typed by user!
+        // Cross-neighborhood override (e.g. "House 14 Civil Lines", "Plot 12 Civil Lines", "House 24 DHA")
+        // Locks to currentCity, widens locationBias to 12,000m, and attaches detectedTargetArea!
         final scoped = lower.contains(effectiveCity.toLowerCase())
             ? trimmed
             : '$trimmed, $effectiveCity';
         return ScopedSearchQuery(
           rawQuery: trimmed,
           scopedQuery: scoped,
-          radiusMeters: 10000.0,
+          radiusMeters: 12000.0,
           isCityLocked: true,
           isAreaLocked: false,
           isHouseOrPlotQuery: true,
           targetCity: effectiveCity,
+          targetArea: detectedTargetArea,
         );
       }
     }
 
-    // General query (e.g. "Civil Hospital", "Faisalabad Road")
+    // General query (e.g. "Civil Hospital", "Faisalabad Road", "Hospital Civil Lines")
     final scoped = lower.contains(effectiveCity.toLowerCase())
         ? trimmed
         : '$trimmed, $effectiveCity';
@@ -1942,6 +1963,7 @@ class MapService {
       isAreaLocked: false,
       isHouseOrPlotQuery: false,
       targetCity: effectiveCity,
+      targetArea: detectedTargetArea ?? (queryHasCurrentArea ? effectiveArea : null),
     );
   }
 
@@ -2178,7 +2200,17 @@ class MapService {
       final aHasCurrentArea = currentArea != null && currentArea.isNotEmpty && aFull.contains(currentArea.toLowerCase());
       final bHasCurrentArea = currentArea != null && currentArea.isNotEmpty && bFull.contains(currentArea.toLowerCase());
 
-      // If user did not explicitly request an external city, prioritize current city & current area
+      // Priority 1: If user explicitly typed a target neighborhood/sector, that targetArea wins above everything!
+      final targetArea = scoped.targetArea;
+      if (targetArea != null && targetArea.isNotEmpty) {
+        final targetLower = targetArea.toLowerCase();
+        final aHasTargetArea = aFull.contains(targetLower);
+        final bHasTargetArea = bFull.contains(targetLower);
+        if (aHasTargetArea && !bHasTargetArea) return -1;
+        if (!aHasTargetArea && bHasTargetArea) return 1;
+      }
+
+      // Priority 2: If user did not explicitly request an external city or different neighborhood, prioritize currentArea
       if (scoped.isCityLocked) {
         if (aHasCurrentArea && !bHasCurrentArea) return -1;
         if (!aHasCurrentArea && bHasCurrentArea) return 1;

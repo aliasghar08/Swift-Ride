@@ -61,10 +61,12 @@ function cleanDisplayAddress(text: string): string {
   // 2. Collapse Satellite Town Block <X> Satellite Town
   cleaned = cleaned.replace(/Satellite Town\s+Block\s+([A-Za-z0-9]+)\s+Satellite Town/gi, 'Satellite Town Block $1');
   cleaned = cleaned.replace(/Satellite\s+Block\s+([A-Za-z0-9]+)\s+Town/gi, 'Satellite Town Block $1');
-  // 3. Collapse generic [Area] Block <X> [Area]
-  cleaned = cleaned.replace(/\b([A-Za-z\s]+?)\s+Block\s+([A-Za-z0-9]+)\s+\1\b/gi, '$1 Block $2');
+  // 3. Inverted or repeated block patterns like "W Block Block W" -> "Block W"
+  cleaned = cleaned.replace(/\b([A-Za-z0-9]+)\s+Block\s+Block\s+\1\b/gi, 'Block $1');
   // 4. Repeated block e.g. Block W Block W -> Block W
   cleaned = cleaned.replace(/\bBlock\s+([A-Za-z0-9]+)\s+Block\s+\1\b/gi, 'Block $1');
+  // 5. Collapse generic [Area] Block <X> [Area] (e.g. "Gulberg Block A Gulberg" -> "Gulberg Block A")
+  cleaned = cleaned.replace(/\b(?!Block\b)([A-Za-z\s]+?)\s+Block\s+(?!Block\b)([A-Za-z0-9]{1,3})\s+\1\b/gi, '$1 Block $2');
   return cleaned.trim();
 }
 
@@ -136,16 +138,30 @@ export const getAutocomplete = onCall(
     const queryHasCurrentArea = areaLower.length > 0 && lowerQuery.includes(areaLower);
 
     const otherNeighborhoods = [
+      // Jhang neighborhoods:
       'civil lines', 'lines', 'saddar', 'jhang saddar', 'sadar',
       'police lines', 'chenab nagar', 'fareedabad', 'mohalla fareedabad',
-      'people colony', 'peoples colony', 'ayub chowk', 'gojra road',
-      'faisalabad road', 'sargodha road', 'railway road', 'rail bazar', 'shaheed road'
+      'people colony', 'peoples colony', 'ayub chowk', 'gulshan colony',
+      'gojra road', 'faisalabad road', 'sargodha road', 'railway road',
+      'rail bazar', 'shaheed road',
+      // Lahore major neighborhoods & sectors:
+      'dha phase 6', 'dha phase 5', 'dha phase 4', 'dha phase 3', 'dha phase 2', 'dha phase 1', 'dha',
+      'gulberg', 'model town', 'johar town', 'faisal town', 'garden town', 'allama iqbal town',
+      'bahria town', 'wapda town', 'cantt', 'cavalry ground', 'shadman', 'ichhra', 'anarkali',
+      'thokar niaz baig',
+      // Islamabad sectors & zones:
+      'blue area', 'centaurus', 'pwd', 'soan gardens', 'gulberg greens',
+      'e-7', 'e-11', 'f-6', 'f-7', 'f-8', 'f-10', 'f-11', 'g-6', 'g-7', 'g-8', 'g-9', 'g-10', 'g-11',
+      'h-8', 'h-9', 'h-11', 'h-12', 'i-8', 'i-9', 'i-10'
     ];
 
     let hasExplicitOtherArea = false;
+    let detectedTargetArea: string | null = null;
+
     for (const hood of otherNeighborhoods) {
       if (hood !== areaLower && new RegExp(`\\b${hood}\\b`, 'i').test(lowerQuery)) {
         hasExplicitOtherArea = true;
+        detectedTargetArea = hood;
         break;
       }
     }
@@ -156,6 +172,7 @@ export const getAutocomplete = onCall(
         const matchedTown = townMatch[0].toLowerCase();
         if (matchedTown !== areaLower && !areaLower.includes(matchedTown)) {
           hasExplicitOtherArea = true;
+          detectedTargetArea = townMatch[0];
         }
       }
     }
@@ -175,7 +192,7 @@ export const getAutocomplete = onCall(
           scopedTextQuery = lowerQuery.includes(effectiveCity.toLowerCase())
             ? data.query
             : `${data.query}, ${effectiveCity}`;
-          targetRadiusMeters = 10000;
+          targetRadiusMeters = 12000;
         }
       } else {
         scopedTextQuery = lowerQuery.includes(effectiveCity.toLowerCase())
@@ -278,6 +295,17 @@ export const getAutocomplete = onCall(
             })
             .filter((p: any) => p && p.placeId);
 
+          if (detectedTargetArea) {
+            const targetLower = detectedTargetArea.toLowerCase();
+            predictions.sort((a: any, b: any) => {
+              const aHas = `${a.mainText} ${a.secondaryText}`.toLowerCase().includes(targetLower);
+              const bHas = `${b.mainText} ${b.secondaryText}`.toLowerCase().includes(targetLower);
+              if (aHas && !bHas) return -1;
+              if (!aHas && bHas) return 1;
+              return 0;
+            });
+          }
+
           return { available: true, predictions: [...plusPredictions, ...predictions] };
         }
       } else {
@@ -318,6 +346,17 @@ export const getAutocomplete = onCall(
         mainText: cleanDisplayAddress(p.structured_formatting?.main_text || p.description || ''),
         secondaryText: cleanDisplayAddress(p.structured_formatting?.secondary_text || ''),
       }));
+
+      if (detectedTargetArea) {
+        const targetLower = detectedTargetArea.toLowerCase();
+        legacyPreds.sort((a: any, b: any) => {
+          const aHas = `${a.mainText} ${a.secondaryText}`.toLowerCase().includes(targetLower);
+          const bHas = `${b.mainText} ${b.secondaryText}`.toLowerCase().includes(targetLower);
+          if (aHas && !bHas) return -1;
+          if (!aHas && bHas) return 1;
+          return 0;
+        });
+      }
 
       return {
         available: true,

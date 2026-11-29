@@ -130,7 +130,10 @@ class MainActivity : FlutterFragmentActivity(), TextToSpeech.OnInitListener {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        nativeLocationService?.handleRequestPermissionsResult(requestCode, grantResults)
+        val handled = nativeLocationService?.handleRequestPermissionsResult(requestCode, grantResults) ?: false
+        if (!handled) {
+            NativeLocationService.handleRequestPermissionsResult(requestCode, grantResults)
+        }
     }
 
     private fun ensureTts(onReady: () -> Unit) {
@@ -599,6 +602,13 @@ class MainActivity : FlutterFragmentActivity(), TextToSpeech.OnInitListener {
                 )
             } catch (_: Exception) {}
         }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val handled = nativeLocationService?.let {
+            NativeLocationService.handleActivityResult(requestCode, resultCode, data)
+        } ?: NativeLocationService.handleActivityResult(requestCode, resultCode, data)
     }
 
     override fun onDestroy() {

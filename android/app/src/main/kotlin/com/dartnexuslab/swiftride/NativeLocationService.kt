@@ -16,18 +16,23 @@ import android.location.Address
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.google.android.gms.common.api.ResolvableApiException
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.LocationSettingsRequest
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.firebase.FirebaseApp
@@ -60,6 +65,7 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var locationCallback: LocationCallback? = null
+    private var continuousLocationManagerListener: android.location.LocationListener? = null
     private var lastSignificantMoveTimestamp: Long = System.currentTimeMillis()
     private var lastSignificantLocation: Location? = null
     private var lastFirestoreSyncLocation: Location? = null
@@ -73,6 +79,7 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
     companion object {
         const val PERMISSION_REQUEST_CODE = 1001
         const val BACKGROUND_PERMISSION_REQUEST_CODE = 1003
+        const val REQUEST_CHECK_SETTINGS = 1004
         const val PRIMARY_CHANNEL = "com.swiftride.app/location"
         const val ALT_CHANNEL = "com.dartnexuslab.swiftride/location"
 
@@ -106,6 +113,31 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
         var altChannel: MethodChannel? = null
 
         private var pendingPermissionResult: MethodChannel.Result? = null
+        private var pendingSettingsResult: MethodChannel.Result? = null
+
+        fun handleActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+            if (requestCode == REQUEST_CHECK_SETTINGS) {
+                val success = resultCode == Activity.RESULT_OK
+                pendingSettingsResult?.success(success)
+                pendingSettingsResult = null
+                return true
+            }
+            return false
+        }
+
+        fun handleRequestPermissionsResult(
+            requestCode: Int,
+            grantResults: IntArray
+        ): Boolean {
+            if (requestCode == PERMISSION_REQUEST_CODE || requestCode == BACKGROUND_PERMISSION_REQUEST_CODE) {
+                val granted = grantResults.isNotEmpty() &&
+                    grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+                pendingPermissionResult?.success(granted)
+                pendingPermissionResult = null
+                return true
+            }
+            return false
+        }
 
         fun registerWith(messenger: BinaryMessenger, activity: Activity): NativeLocationService {
             AndroidGeocodingService.initialize(activity.applicationContext)
@@ -347,7 +379,9 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
         val callback = object : LocationCallback() {
             override fun onLocationResult(locationResult: LocationResult) {
                 val loc = locationResult.lastLocation ?: return
-                handleNewLocation(loc)
+                if (isValidFix(loc)) {
+                    handleNewLocation(loc)
+                }
             }
         }
         locationCallback = callback
@@ -355,6 +389,33 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
         try {
             getFusedClient().requestLocationUpdates(request, callback, Looper.getMainLooper())
         } catch (_: SecurityException) {} catch (_: Exception) {}
+
+        // Parallel fallback via LocationManager for aggressive OEMs (Infinix, Xiaomi, etc.)
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (lm != null) {
+            val lmListener = object : android.location.LocationListener {
+                override fun onLocationChanged(loc: Location) {
+                    if (isValidFix(loc)) {
+                        handleNewLocation(loc)
+                    }
+                }
+                override fun onProviderEnabled(p: String) {}
+                override fun onProviderDisabled(p: String) {}
+                @Deprecated("Deprecated in Java")
+                override fun onStatusChanged(p: String?, s: Int, e: android.os.Bundle?) {}
+            }
+            continuousLocationManagerListener = lmListener
+            try {
+                @Suppress("MissingPermission")
+                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, interval, minDistance, lmListener, Looper.getMainLooper())
+                }
+                @Suppress("MissingPermission")
+                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, interval, minDistance, lmListener, Looper.getMainLooper())
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     private fun isStationary(): Boolean {
@@ -365,6 +426,12 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
     private fun handleNewLocation(loc: Location) {
         val now = System.currentTimeMillis()
         val lastSignificant = lastSignificantLocation
+
+        // Suppress redundant rapid callbacks from dual-engine race
+        if (lastSignificant != null && loc.latitude == lastSignificant.latitude &&
+            loc.longitude == lastSignificant.longitude && (now - lastSignificantMoveTimestamp) < 1000L) {
+            return
+        }
 
         if (lastSignificant == null) {
             lastSignificantLocation = loc
@@ -490,6 +557,14 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
             } catch (_: Exception) {}
         }
         locationCallback = null
+
+        continuousLocationManagerListener?.let {
+            try {
+                val lm = getActiveContext().getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                lm?.removeUpdates(it)
+            } catch (_: Exception) {}
+        }
+        continuousLocationManagerListener = null
     }
 
     fun stopContinuousUpdates() {
@@ -677,6 +752,22 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
                 result.success(true)
             }
 
+            "promptLocationAccuracy" -> {
+                promptLocationAccuracy(result)
+            }
+
+            "getLocationDiagnostics" -> {
+                result.success(getLocationDiagnostics())
+            }
+
+            "requestIgnoreBatteryOptimizations" -> {
+                requestIgnoreBatteryOptimizations(result)
+            }
+
+            "openOemAutoStartSettings" -> {
+                openOemAutoStartSettings(result)
+            }
+
             else -> result.notImplemented()
         }
     }
@@ -692,101 +783,85 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
         } catch (_: Exception) {}
     }
 
+    private fun isValidFix(loc: Location?): Boolean {
+        if (loc == null) return false
+        if (loc.latitude == 0.0 && loc.longitude == 0.0) return false
+        if (loc.accuracy <= 0f || loc.accuracy > 200f) return false
+        return true
+    }
+
     private fun fetchCurrentLocation(result: MethodChannel.Result) {
         if (!hasLocationPermission()) {
             result.error("PERMISSION_DENIED", "Location permission missing", null)
             return
         }
 
-        var completed = false
-        val handler = Handler(Looper.getMainLooper())
-        val sendSuccess: (Location) -> Unit = { loc ->
-            if (!completed) {
-                completed = true
-                result.success(serializeLocation(loc))
-            }
-        }
+        val ctx = getActiveContext()
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
 
+        // 1. Instant Cache Seed Check: Inspect fusedClient + GPS_PROVIDER + NETWORK_PROVIDER
+        val cachedCandidates = mutableListOf<Location>()
         try {
-            getFusedClient().lastLocation.addOnSuccessListener { lastLoc: Location? ->
-                if (lastLoc != null && !completed) {
-                    val age = System.currentTimeMillis() - lastLoc.time
-                    if (age < 120_000L && lastLoc.accuracy in 0f..1000f) {
-                        sendSuccess(lastLoc)
-                        try {
-                            getFusedClient().getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
-                        } catch (_: Exception) {}
-                        return@addOnSuccessListener
-                    }
-                }
+            lm?.let {
+                @Suppress("MissingPermission")
+                it.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { l -> cachedCandidates.add(l) }
+                @Suppress("MissingPermission")
+                it.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let { l -> cachedCandidates.add(l) }
             }
         } catch (_: Exception) {}
 
-        try {
-            val cancellationTokenSource = CancellationTokenSource()
-            val fusedTimeoutRunnable = Runnable {
-                if (!completed) {
-                    cancellationTokenSource.cancel()
-                    fallbackToLocationManager(result, onCompleted = { completed }, onFinish = { completed = true })
-                }
-            }
-            handler.postDelayed(fusedTimeoutRunnable, 8_000L)
+        val now = System.currentTimeMillis()
+        val freshCache = cachedCandidates
+            .filter { isValidFix(it) && (now - it.time) < 120_000L }
+            .minByOrNull { it.accuracy }
 
-            getFusedClient().getCurrentLocation(
-                Priority.PRIORITY_HIGH_ACCURACY,
-                cancellationTokenSource.token
-            ).addOnSuccessListener { location: Location? ->
-                handler.removeCallbacks(fusedTimeoutRunnable)
-                if (location != null && !completed) {
-                    sendSuccess(location)
-                } else if (!completed) {
-                    fallbackToLocationManager(result, onCompleted = { completed }, onFinish = { completed = true })
-                }
-            }.addOnFailureListener {
-                handler.removeCallbacks(fusedTimeoutRunnable)
-                if (!completed) {
-                    fallbackToLocationManager(result, onCompleted = { completed }, onFinish = { completed = true })
-                }
-            }
-        } catch (_: Exception) {
-            fallbackToLocationManager(result, onCompleted = { completed }, onFinish = { completed = true })
-        }
-    }
-
-    private fun fallbackToLocationManager(
-        result: MethodChannel.Result,
-        onCompleted: () -> Boolean = { false },
-        onFinish: () -> Unit = {}
-    ) {
-        if (onCompleted()) return
-
-        val ctx = getActiveContext()
-        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        if (lm == null) {
-            onFinish()
-            result.error("NO_LOCATION_SERVICE", "LocationManager unavailable", null)
+        if (freshCache != null) {
+            result.success(serializeLocation(freshCache))
+            // Keep provider warm in background
+            try {
+                getFusedClient().getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+            } catch (_: Exception) {}
             return
         }
 
-        val cached = bestLastKnownLocation(lm)
-        if (cached != null) {
-            val age = System.currentTimeMillis() - cached.time
-            if (age < 30 * 60_000L && cached.accuracy in 0f..1500f) {
-                onFinish()
-                result.success(serializeLocation(cached))
-                return
+        // 2. Parallel Dual-Engine Race: FusedLocationProviderClient + LocationManager (GPS + Network)
+        val completed = AtomicBoolean(false)
+        val handler = Handler(Looper.getMainLooper())
+        val cancellationTokenSource = CancellationTokenSource()
+        var lmListenerRef: android.location.LocationListener? = null
+
+        val cleanupAndFinish: (Location?, String?, String?) -> Unit = { loc, errCode, errMsg ->
+            if (completed.compareAndSet(false, true)) {
+                try {
+                    cancellationTokenSource.cancel()
+                } catch (_: Exception) {}
+
+                lmListenerRef?.let { listener ->
+                    try {
+                        lm?.removeUpdates(listener)
+                    } catch (_: Exception) {}
+                }
+                lmListenerRef = null
+
+                if (loc != null) {
+                    result.success(serializeLocation(loc))
+                } else if (errCode != null) {
+                    // Safe fallback to any cached coordinate before erroring
+                    val fallback = cachedCandidates.filter { it.latitude != 0.0 && it.longitude != 0.0 }
+                        .minByOrNull { it.accuracy }
+                    if (fallback != null) {
+                        result.success(serializeLocation(fallback))
+                    } else {
+                        result.error(errCode, errMsg ?: "Location unavailable", null)
+                    }
+                }
             }
         }
 
-        var updateReceived = false
-        val handler = Handler(Looper.getMainLooper())
-        val listener = object : android.location.LocationListener {
+        val lmListener = object : android.location.LocationListener {
             override fun onLocationChanged(loc: Location) {
-                if (!updateReceived && !onCompleted()) {
-                    updateReceived = true
-                    onFinish()
-                    try { lm.removeUpdates(this) } catch (_: Exception) {}
-                    result.success(serializeLocation(loc))
+                if (isValidFix(loc)) {
+                    cleanupAndFinish(loc, null, null)
                 }
             }
             override fun onProviderEnabled(p: String) {}
@@ -794,41 +869,235 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
             @Deprecated("Deprecated in Java")
             override fun onStatusChanged(p: String?, s: Int, e: android.os.Bundle?) {}
         }
+        lmListenerRef = lmListener
+
+        // Start LocationManager race
+        try {
+            lm?.let {
+                @Suppress("MissingPermission")
+                if (it.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    it.requestLocationUpdates(LocationManager.GPS_PROVIDER, 500L, 0f, lmListener, Looper.getMainLooper())
+                }
+                @Suppress("MissingPermission")
+                if (it.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    it.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 500L, 0f, lmListener, Looper.getMainLooper())
+                }
+            }
+        } catch (_: Exception) {}
+
+        // Simultaneously query FusedLocationProviderClient
+        try {
+            getFusedClient().lastLocation.addOnSuccessListener { lastLoc ->
+                if (lastLoc != null && isValidFix(lastLoc) && (System.currentTimeMillis() - lastLoc.time) < 120_000L) {
+                    cleanupAndFinish(lastLoc, null, null)
+                }
+            }
+        } catch (_: Exception) {}
 
         try {
-            @Suppress("MissingPermission")
-            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestSingleUpdate(LocationManager.GPS_PROVIDER, listener, Looper.getMainLooper())
+            getFusedClient().getCurrentLocation(
+                Priority.PRIORITY_HIGH_ACCURACY,
+                cancellationTokenSource.token
+            ).addOnSuccessListener { loc ->
+                if (loc != null && isValidFix(loc)) {
+                    cleanupAndFinish(loc, null, null)
+                }
+            }.addOnFailureListener {
+                // LocationManager continues racing
             }
-            @Suppress("MissingPermission")
-            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                lm.requestSingleUpdate(LocationManager.NETWORK_PROVIDER, listener, Looper.getMainLooper())
-            }
-        } catch (_: Exception) {
-            val best = bestLastKnownLocation(lm) ?: cached
-            if (best != null && !onCompleted()) {
-                onFinish()
-                result.success(serializeLocation(best))
-            } else if (!onCompleted()) {
-                onFinish()
-                result.error("LOCATION_UNAVAILABLE", "Cannot obtain location fix", null)
-            }
+        } catch (_: Exception) {}
+
+        // Timeout cutoff at 8 seconds
+        handler.postDelayed({
+            cleanupAndFinish(null, "LOCATION_TIMEOUT", "No valid GPS fix received within 8 seconds")
+        }, 8_000L)
+    }
+
+    private fun promptLocationAccuracy(result: MethodChannel.Result) {
+        val act = currentActivity?.get()
+        if (act == null) {
+            result.success(false)
             return
         }
 
-        handler.postDelayed({
-            if (!updateReceived && !onCompleted()) {
-                updateReceived = true
-                onFinish()
-                try { lm.removeUpdates(listener) } catch (_: Exception) {}
-                val fallback = bestLastKnownLocation(lm) ?: cached
-                if (fallback != null) {
-                    result.success(serializeLocation(fallback))
-                } else {
-                    result.error("LOCATION_TIMEOUT", "No GPS fix within timeout", null)
+        val highAccuracyReq = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 3000L)
+            .setMinUpdateIntervalMillis(1500L)
+            .build()
+
+        val settingsBuilder = LocationSettingsRequest.Builder()
+            .addLocationRequest(highAccuracyReq)
+            .setAlwaysShow(true)
+
+        val client = LocationServices.getSettingsClient(act)
+        val task = client.checkLocationSettings(settingsBuilder.build())
+
+        task.addOnSuccessListener {
+            result.success(true)
+        }
+
+        task.addOnFailureListener { exception ->
+            if (exception is ResolvableApiException) {
+                try {
+                    pendingSettingsResult = result
+                    exception.startResolutionForResult(act, REQUEST_CHECK_SETTINGS)
+                } catch (sendEx: Exception) {
+                    pendingSettingsResult = null
+                    result.success(false)
+                }
+            } else {
+                result.success(false)
+            }
+        }
+    }
+
+    fun getLocationDiagnostics(): Map<String, Any> {
+        val ctx = getActiveContext()
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+
+        val manufacturer = Build.MANUFACTURER.lowercase(Locale.ROOT)
+        val isTranssion = listOf("infinix", "tecno", "itel").contains(manufacturer)
+        val isAggressive = listOf(
+            "infinix", "tecno", "itel", "xiaomi", "redmi", "poco",
+            "realme", "oppo", "vivo", "iqoo", "huawei", "honor"
+        ).contains(manufacturer)
+
+        val hasFine = ContextCompat.checkSelfPermission(
+            ctx, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            ctx, Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        val isApprox = hasCoarse && !hasFine
+
+        val gpsEnabled = lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) ?: false
+        val networkEnabled = lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ?: false
+
+        val isIgnoringBattery = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            pm?.isIgnoringBatteryOptimizations(ctx.packageName) ?: false
+        } else {
+            true
+        }
+
+        return mapOf(
+            "manufacturer" to manufacturer,
+            "model" to Build.MODEL,
+            "sdkInt" to Build.VERSION.SDK_INT,
+            "isTranssionXos" to isTranssion,
+            "isAggressiveOem" to isAggressive,
+            "gpsProviderEnabled" to gpsEnabled,
+            "networkProviderEnabled" to networkEnabled,
+            "hasFineLocation" to hasFine,
+            "hasCoarseLocation" to hasCoarse,
+            "isApproximateOnly" to isApprox,
+            "isIgnoringBatteryOptimizations" to isIgnoringBattery
+        )
+    }
+
+    private fun requestIgnoreBatteryOptimizations(result: MethodChannel.Result) {
+        val ctx = getActiveContext()
+        val act = currentActivity?.get()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (pm != null && pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
+                result.success(true)
+                return
+            }
+            try {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:${ctx.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (act != null) act.startActivity(intent) else ctx.startActivity(intent)
+                result.success(true)
+            } catch (_: Exception) {
+                try {
+                    val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (act != null) act.startActivity(fallback) else ctx.startActivity(fallback)
+                    result.success(true)
+                } catch (_: Exception) {
+                    result.success(false)
                 }
             }
-        }, 8_000L)
+        } else {
+            result.success(true)
+        }
+    }
+
+    private fun openOemAutoStartSettings(result: MethodChannel.Result) {
+        val ctx = getActiveContext()
+        val act = currentActivity?.get()
+        val pkg = ctx.packageName
+
+        val candidateIntents = mutableListOf<Intent>()
+
+        // 1. Transsion XOS / HiOS (Infinix, Tecno, itel)
+        candidateIntents.add(Intent().setComponent(android.content.ComponentName(
+            "com.transsion.phonemaster",
+            "com.cyin.himgr.autostart.AutoStartActivity"
+        )))
+        candidateIntents.add(Intent().setComponent(android.content.ComponentName(
+            "com.transsion.phonemaster",
+            "com.cyin.himgr.applicationmanager.view.activities.SelfStartActivity"
+        )))
+        candidateIntents.add(Intent().setPackage("com.transsion.powercenter"))
+
+        // 2. Xiaomi / Redmi / Poco (MIUI / HyperOS)
+        candidateIntents.add(Intent().setComponent(android.content.ComponentName(
+            "com.miui.securitycenter",
+            "com.miui.permcenter.autostart.AutoStartManagementActivity"
+        )))
+
+        // 3. Oppo / Realme (ColorOS / Realme UI)
+        candidateIntents.add(Intent().setComponent(android.content.ComponentName(
+            "com.coloros.safecenter",
+            "com.coloros.safecenter.permission.startup.StartupAppListActivity"
+        )))
+        candidateIntents.add(Intent().setComponent(android.content.ComponentName(
+            "com.oplus.battery",
+            "com.oplus.battery.AppListActivity"
+        )))
+
+        // 4. Vivo / iQOO (FuntouchOS / OriginOS)
+        candidateIntents.add(Intent().setComponent(android.content.ComponentName(
+            "com.iqoo.secure",
+            "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"
+        )))
+        candidateIntents.add(Intent().setComponent(android.content.ComponentName(
+            "com.vivo.permissionmanager",
+            "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"
+        )))
+
+        // 5. Universal Fallback: App Details Settings
+        val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.parse("package:$pkg")
+        }
+
+        var launched = false
+        for (intent in candidateIntents) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (intent.resolveActivity(ctx.packageManager) != null) {
+                    if (act != null) act.startActivity(intent) else ctx.startActivity(intent)
+                    launched = true
+                    break
+                }
+            } catch (_: Exception) {}
+        }
+
+        if (!launched) {
+            try {
+                appDetailsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (act != null) act.startActivity(appDetailsIntent) else ctx.startActivity(appDetailsIntent)
+                launched = true
+            } catch (_: Exception) {}
+        }
+
+        result.success(launched)
     }
 
     private fun bestLastKnownLocation(lm: LocationManager): Location? {

@@ -15,6 +15,9 @@
     <!-- Required on Android 13+ (API 33+) for Google AdMob Advertising ID -->
     <uses-permission android:name="com.google.android.gms.permission.AD_ID"/>
 
+    <!-- Required for requesting exemption from aggressive OEM battery killers (Infinix, Tecno, Xiaomi, etc.) -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+
     <application
         android:label="Swift Ride"
         android:name="${applicationName}"
@@ -133,5 +136,14 @@
             <action android:name="android.intent.action.SENDTO"/>
             <data android:scheme="smsto"/>
         </intent>
+        <!-- OEM battery, auto-start, and phone-manager package visibility on Android 11+ -->
+        <package android:name="com.transsion.phonemaster"/>
+        <package android:name="com.transsion.powercenter"/>
+        <package android:name="com.miui.securitycenter"/>
+        <package android:name="com.coloros.safecenter"/>
+        <package android:name="com.oplus.battery"/>
+        <package android:name="com.iqoo.secure"/>
+        <package android:name="com.vivo.permissionmanager"/>
+        <package android:name="com.huawei.systemmanager"/>
     </queries>
 </manifest>

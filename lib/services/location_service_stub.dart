@@ -31,6 +31,12 @@ class LocationService {
   Future<bool> requestBackgroundPermission() async => false;
   Future<bool?> backgroundPermissionStatus() async => null;
 
+  Future<bool> promptLocationAccuracy() async => false;
+  Future<OemLocationDiagnostics> getLocationDiagnostics() async =>
+      const OemLocationDiagnostics();
+  Future<bool> requestIgnoreBatteryOptimizations() async => false;
+  Future<bool> openOemAutoStartSettings() async => false;
+
   Future<LocationFetchResult> fetchCurrentPositionDetailed() async =>
       const LocationFetchResult(LocationFetchStatus.error);
 

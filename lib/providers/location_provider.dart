@@ -1,11 +1,13 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:swiftride/services/location_service.dart';
 import '../core/constants/app_constants.dart';
 import '../core/utils/geohash_util.dart';
 import '../domain/models/location_point_model.dart';
+import '../presentation/common/oem_location_fix_sheet.dart';
 import '../services/coordinate_parser.dart';
 import '../services/map_service.dart';
+import '../services/native/native_storage_service.dart';
 import '../services/native_map_service.dart';
 
 enum LocationTrackingMode { idle, balanced, highAccuracy }
@@ -28,6 +30,9 @@ class LocationProvider extends ChangeNotifier {
   double _lastGeotaggedLat = 0.0;
   double _lastGeotaggedLng = 0.0;
   LocationTrackingMode _trackingMode = LocationTrackingMode.balanced;
+  OemLocationDiagnostics _diagnostics = const OemLocationDiagnostics();
+  bool _isGpsStalled = false;
+  Timer? _stallTimer;
 
   /// Invoked on every location update. The driver cockpit uses this to publish
   /// telemetry to the backend while a trip is active.
@@ -38,6 +43,7 @@ class LocationProvider extends ChangeNotifier {
     bool autoStart = true,
   }) : _locationService = locationService ?? LocationService() {
     _hasRealFix = _locationService.hasRealFix;
+    unawaited(refreshDiagnostics());
 
     _subscription = _locationService.locationStream.listen((update) {
       _latitude = update.latitude;
@@ -46,6 +52,8 @@ class LocationProvider extends ChangeNotifier {
       _speed = update.speed;
       final wasFirst = !_hasRealFix;
       _hasRealFix = true;
+      _stallTimer?.cancel();
+      _isGpsStalled = false;
       notifyListeners();
       if (wasFirst) {
         debugPrint('[LocationProvider] first real fix: '
@@ -98,12 +106,27 @@ class LocationProvider extends ChangeNotifier {
   bool get hasRealFix => _hasRealFix;
   String get address => _address;
   NativeGeocodedAddress? get detailedAddress => _detailedAddress;
+  OemLocationDiagnostics get diagnostics => _diagnostics;
+  bool get isApproximateOnly => _diagnostics.isApproximateOnly;
+  bool get isGpsStalled => _isGpsStalled;
 
   /// Visible for testing to seed geocoded details.
   @visibleForTesting
   void setDetailedAddressForTesting(NativeGeocodedAddress detailed) {
     _detailedAddress = detailed;
     _address = detailed.formattedAddress;
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  void setDiagnosticsForTesting(OemLocationDiagnostics diag) {
+    _diagnostics = diag;
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  void setGpsStalledForTesting(bool stalled) {
+    _isGpsStalled = stalled;
     notifyListeners();
   }
 
@@ -161,6 +184,7 @@ class LocationProvider extends ChangeNotifier {
         heading: _heading,
       );
     }
+    _startStallTimer();
     final fix = await _locationService.waitForFirstFix(timeout: timeout);
     if (fix != null) {
       _hasRealFix = true;
@@ -269,6 +293,7 @@ class LocationProvider extends ChangeNotifier {
 
   void startBroadcaster({LocationTrackingMode mode = LocationTrackingMode.balanced}) {
     _trackingMode = mode;
+    _startStallTimer();
     _locationService.startLiveTracking(
       mode: mode == LocationTrackingMode.highAccuracy
           ? 'high_accuracy'
@@ -276,6 +301,99 @@ class LocationProvider extends ChangeNotifier {
     );
     _isBroadcasting = true;
     notifyListeners();
+  }
+
+  void _startStallTimer() {
+    _stallTimer?.cancel();
+    if (_hasRealFix || !_diagnostics.isAggressiveOem) {
+      _isGpsStalled = false;
+      return;
+    }
+    _stallTimer = Timer(const Duration(seconds: 6), () {
+      if (!_hasRealFix && _diagnostics.isAggressiveOem) {
+        _isGpsStalled = true;
+        notifyListeners();
+      }
+    });
+  }
+
+  void clearGpsStall() {
+    _stallTimer?.cancel();
+    _isGpsStalled = false;
+    notifyListeners();
+  }
+
+  Future<OemLocationDiagnostics> refreshDiagnostics() async {
+    try {
+      final d = await _locationService.getLocationDiagnostics();
+      _diagnostics = d;
+      if (d.isAggressiveOem && !_hasRealFix) {
+        _startStallTimer();
+      }
+      notifyListeners();
+      if (d.isLocationCompletelyDisabled) {
+        unawaited(promptLocationAccuracy());
+      }
+      return d;
+    } catch (_) {
+      return _diagnostics;
+    }
+  }
+
+  Future<bool> promptLocationAccuracy() =>
+      _locationService.promptLocationAccuracy();
+
+  Future<bool> requestIgnoreBatteryOptimizations() =>
+      _locationService.requestIgnoreBatteryOptimizations();
+
+  Future<bool> openOemAutoStartSettings() =>
+      _locationService.openOemAutoStartSettings();
+
+  Future<bool> checkAndPromptOemFixIfNeeded(
+    BuildContext context, {
+    bool isDriverOnline = false,
+  }) async {
+    await refreshDiagnostics();
+    if (!context.mounted) return false;
+    if (!_diagnostics.isAggressiveOem) return false;
+
+    final shouldPrompt = (isDriverOnline && !_diagnostics.isIgnoringBatteryOptimizations) ||
+        _isGpsStalled;
+
+    if (!shouldPrompt) return false;
+
+    final storage = NativeStorageService();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final lastPrompt = await storage.getInt('oem_fix_prompt_last_shown') ?? 0;
+
+    final cooldownMs = _isGpsStalled ? 30 * 60 * 1000 : 24 * 60 * 60 * 1000;
+    if (now - lastPrompt < cooldownMs) {
+      return false;
+    }
+
+    if (!context.mounted) return false;
+    await storage.setInt('oem_fix_prompt_last_shown', now);
+    if (!context.mounted) return false;
+
+    await OemLocationFixSheet.show(
+      context,
+      diagnostics: _diagnostics,
+      onIgnoredBattery: () async {
+        await requestIgnoreBatteryOptimizations();
+        await refreshDiagnostics();
+      },
+      onOpenedAutoStart: () async {
+        await openOemAutoStartSettings();
+      },
+      onEnabledAccuracy: () async {
+        await promptLocationAccuracy();
+        await refreshDiagnostics();
+      },
+      onDismiss: () {
+        clearGpsStall();
+      },
+    );
+    return true;
   }
 
   void stopBroadcaster() {
@@ -295,6 +413,7 @@ class LocationProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _stallTimer?.cancel();
     stopBroadcaster();
     _subscription?.cancel();
     _locationService.dispose();

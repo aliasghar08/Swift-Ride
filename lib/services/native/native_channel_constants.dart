@@ -24,6 +24,10 @@ class NativeChannelConstants {
   static const String methodSetDriverOnlineState = 'setDriverOnlineState';
   static const String methodSetHasActiveRide = 'setHasActiveRide';
   static const String methodReverseGeocode = 'reverseGeocode';
+  static const String methodPromptLocationAccuracy = 'promptLocationAccuracy';
+  static const String methodGetLocationDiagnostics = 'getLocationDiagnostics';
+  static const String methodRequestIgnoreBatteryOptimizations = 'requestIgnoreBatteryOptimizations';
+  static const String methodOpenOemAutoStartSettings = 'openOemAutoStartSettings';
 
   // Payment methods
   static const String methodProcessPayment = 'processPayment';

@@ -1118,6 +1118,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                                               context,
                                               isGoingOnline: true,
                                             );
+                                            locProv.checkAndPromptOemFixIfNeeded(
+                                              context,
+                                              isDriverOnline: true,
+                                            );
                                           }
                                         }
                                       },

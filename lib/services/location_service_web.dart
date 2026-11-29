@@ -76,6 +76,12 @@ class LocationService {
   Future<bool?> backgroundPermissionStatus() => checkPermission();
   Future<bool> requestBackgroundPermission() async => requestPermission();
 
+  Future<bool> promptLocationAccuracy() async => false;
+  Future<OemLocationDiagnostics> getLocationDiagnostics() async =>
+      const OemLocationDiagnostics();
+  Future<bool> requestIgnoreBatteryOptimizations() async => false;
+  Future<bool> openOemAutoStartSettings() async => false;
+
   Future<bool> requestPermission() async {
     debugPrint('[WEB] requestPermission: called');
     final r = await fetchCurrentPositionDetailed();

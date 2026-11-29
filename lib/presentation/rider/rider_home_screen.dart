@@ -989,6 +989,10 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             _buildAddressCard(layout),
+                            if (locProv.isApproximateOnly) ...[
+                              SizedBox(height: layout.scale(6)),
+                              _buildApproximateLocationBanner(layout),
+                            ],
                             if (_waitingForGps) ...[
                               SizedBox(height: layout.scale(6)),
                               _buildGpsBanner(layout),
@@ -1388,6 +1392,9 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
   }
 
   Widget _buildGpsBanner(ResponsiveLayoutHelper layout) {
+    final locProv = CustomChangeNotifierProvider.of<LocationProvider>(context);
+    final isStalled = locProv.isGpsStalled;
+
     return GlassContainer(
       borderRadius: 16,
       blur: 14,
@@ -1397,22 +1404,109 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
       ),
       child: Row(
         children: [
-          const SizedBox(
-            width: 16,
-            height: 16,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: AppTheme.accentCyan,
+          if (!isStalled)
+            const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: AppTheme.accentCyan,
+              ),
+            )
+          else
+            const Icon(
+              Icons.warning_amber_rounded,
+              color: AppTheme.amberWarning,
+              size: 20,
             ),
-          ),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              'Finding your location…',
+              isStalled
+                  ? 'GPS signal slow to lock…'
+                  : 'Finding your location…',
               style: TextStyle(
                 color: AppColors.of(context).textPrimary,
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (isStalled) ...[
+            const SizedBox(width: 8),
+            InkWell(
+              onTap: () {
+                locProv.checkAndPromptOemFixIfNeeded(context);
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppTheme.accentCyan.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.accentCyan.withValues(alpha: 0.3)),
+                ),
+                child: const Text(
+                  'Optimize',
+                  style: TextStyle(
+                    color: AppTheme.accentCyan,
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildApproximateLocationBanner(ResponsiveLayoutHelper layout) {
+    final locProv = CustomChangeNotifierProvider.of<LocationProvider>(context);
+    return GlassContainer(
+      borderRadius: 16,
+      blur: 14,
+      padding: const EdgeInsets.symmetric(
+        horizontal: 14,
+        vertical: 10,
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.location_searching_rounded,
+            color: AppTheme.accentCyan,
+            size: 20,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'Approximate location enabled. Turn on Precise for exact pickup pin.',
+              style: TextStyle(
+                color: AppColors.of(context).textPrimary,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          InkWell(
+            onTap: () async {
+              await locProv.requestPermission();
+              await locProv.refreshDiagnostics();
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppTheme.accentCyan,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text(
+                'Precise',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ),

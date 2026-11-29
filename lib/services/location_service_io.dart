@@ -174,6 +174,34 @@ class LocationService {
     return res ?? false;
   }
 
+  Future<bool> promptLocationAccuracy() async {
+    final res = await _invokeSafe<bool>(
+      NativeChannelConstants.methodPromptLocationAccuracy,
+    );
+    return res ?? false;
+  }
+
+  Future<OemLocationDiagnostics> getLocationDiagnostics() async {
+    final res = await _invokeMapSafe(
+      NativeChannelConstants.methodGetLocationDiagnostics,
+    );
+    return OemLocationDiagnostics.fromMap(res);
+  }
+
+  Future<bool> requestIgnoreBatteryOptimizations() async {
+    final res = await _invokeSafe<bool>(
+      NativeChannelConstants.methodRequestIgnoreBatteryOptimizations,
+    );
+    return res ?? false;
+  }
+
+  Future<bool> openOemAutoStartSettings() async {
+    final res = await _invokeSafe<bool>(
+      NativeChannelConstants.methodOpenOemAutoStartSettings,
+    );
+    return res ?? false;
+  }
+
   Future<LocationFetchResult>? _inFlightFetch;
 
   /// Single-shot fetch with explicit status and deduplication. Never invents coordinates.

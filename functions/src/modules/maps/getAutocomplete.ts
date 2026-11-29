@@ -117,13 +117,43 @@ export const getAutocomplete = onCall(
       /\b(plot|house|h\.?no\.?|h#|p#|p-|h-|makan|kothi|quarter|chak)\s*[-#:]?\s*\d+[a-z0-9/-]*\b/i.test(lowerQuery) ||
       /^\d+[a-z/-]*\b/i.test(lowerQuery);
 
-    const hasAreaKeyword =
-      /\b(town|block|sector|phase|colony|mohalla|mohallah|lines|sadar|saddar|bazar|bazaar|chowk|road|scheme|society|garden|view|lalazar|canal|dha|sector\s+h-\d+|h-\d+\/[1-4]|[efgi]-\d+|abad|pura|nagar|cantt|city|market)\b/i.test(lowerQuery);
+    const areaLower = effectiveArea.toLowerCase();
+    const queryHasCurrentArea = areaLower.length > 0 && lowerQuery.includes(areaLower);
+
+    const otherNeighborhoods = [
+      'civil lines', 'lines', 'saddar', 'jhang saddar', 'sadar',
+      'police lines', 'chenab nagar', 'fareedabad', 'mohalla fareedabad',
+      'people colony', 'peoples colony', 'ayub chowk', 'gojra road',
+      'faisalabad road', 'sargodha road', 'railway road', 'rail bazar', 'shaheed road'
+    ];
+
+    let hasExplicitOtherArea = false;
+    for (const hood of otherNeighborhoods) {
+      if (hood !== areaLower && new RegExp(`\\b${hood}\\b`, 'i').test(lowerQuery)) {
+        hasExplicitOtherArea = true;
+        break;
+      }
+    }
+
+    if (!hasExplicitOtherArea) {
+      const townMatch = lowerQuery.match(/\b([a-z]+)\s+(town|colony|mohalla|mohallah|scheme|society|garden)\b/i);
+      if (townMatch) {
+        const matchedTown = townMatch[0].toLowerCase();
+        if (matchedTown !== areaLower && !areaLower.includes(matchedTown)) {
+          hasExplicitOtherArea = true;
+        }
+      }
+    }
 
     let scopedTextQuery = data.query;
     if (!detectedExternalCity) {
       if (isHouseOrPlotQuery) {
-        if (!hasAreaKeyword && effectiveArea) {
+        if (queryHasCurrentArea) {
+          scopedTextQuery = lowerQuery.includes(effectiveCity.toLowerCase())
+            ? data.query
+            : `${data.query}, ${effectiveCity}`;
+          targetRadiusMeters = 3500;
+        } else if (!hasExplicitOtherArea && effectiveArea) {
           scopedTextQuery = `${data.query}, ${effectiveArea}, ${effectiveCity}`;
           targetRadiusMeters = 3500;
         } else {

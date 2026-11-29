@@ -1773,11 +1773,35 @@ class MapService {
         ).hasMatch(lower) ||
         RegExp(r'^\d+[a-z/-]*\b', caseSensitive: false).hasMatch(lower);
 
-    // Check if query mentions an area/neighborhood/sector keyword or common area patterns
-    final hasAreaKeyword = RegExp(
-      r'\b(town|block|sector|phase|colony|mohalla|mohallah|lines|sadar|saddar|bazar|bazaar|chowk|road|scheme|society|garden|view|lalazar|canal|dha|sector\s+h-\d+|h-\d+/[1-4]|[efgi]-\d+|abad|pura|nagar|cantt|city|market)\b',
-      caseSensitive: false,
-    ).hasMatch(lower);
+    final areaLower = effectiveArea.toLowerCase();
+    final queryHasCurrentArea = areaLower.isNotEmpty && lower.contains(areaLower);
+
+    // Known top-level neighborhoods/localities in Jhang (distinct from current area)
+    final otherNeighborhoods = [
+      'civil lines', 'lines', 'saddar', 'jhang saddar', 'sadar',
+      'police lines', 'chenab nagar', 'fareedabad', 'mohalla fareedabad',
+      'people colony', 'peoples colony', 'ayub chowk', 'gojra road',
+      'faisalabad road', 'sargodha road', 'railway road', 'rail bazar', 'shaheed road'
+    ];
+
+    bool hasExplicitOtherArea = false;
+    for (final hood in otherNeighborhoods) {
+      if (hood != areaLower && RegExp(r'\b' + RegExp.escape(hood) + r'\b', caseSensitive: false).hasMatch(lower)) {
+        hasExplicitOtherArea = true;
+        break;
+      }
+    }
+
+    if (!hasExplicitOtherArea) {
+      // Check for generic other [name] (town|colony|mohalla|scheme|society|garden)
+      final townMatch = RegExp(r'\b([a-z]+)\s+(town|colony|mohalla|mohallah|scheme|society|garden)\b', caseSensitive: false).firstMatch(lower);
+      if (townMatch != null) {
+        final matchedTown = townMatch.group(0)!.toLowerCase();
+        if (matchedTown != areaLower && !areaLower.contains(matchedTown)) {
+          hasExplicitOtherArea = true;
+        }
+      }
+    }
 
     // Check if the query is a road/junction format
     final isAnyRoadPattern = RegExp(
@@ -1836,8 +1860,24 @@ class MapService {
     }
 
     if (isHouseOrPlotQuery) {
-      if (!hasAreaKeyword && effectiveArea.isNotEmpty) {
-        // Tight neighborhood lock
+      if (queryHasCurrentArea) {
+        // Query already explicitly mentions current neighborhood (e.g. "House 12 Block A Satellite Town")
+        final scoped = lower.contains(effectiveCity.toLowerCase())
+            ? trimmed
+            : '$trimmed, $effectiveCity';
+        return ScopedSearchQuery(
+          rawQuery: trimmed,
+          scopedQuery: scoped,
+          radiusMeters: 3500.0,
+          isCityLocked: true,
+          isAreaLocked: true,
+          isHouseOrPlotQuery: true,
+          targetCity: effectiveCity,
+          targetArea: effectiveArea,
+        );
+      } else if (!hasExplicitOtherArea && effectiveArea.isNotEmpty) {
+        // Tight neighborhood lock: includes bare plot numbers, house numbers, sub-blocks (Block A),
+        // and local streets (Usmania Road, Green Belt, Sarwar Road) inside current neighborhood!
         final scoped = '$trimmed, $effectiveArea, $effectiveCity';
         return ScopedSearchQuery(
           rawQuery: trimmed,
@@ -1850,7 +1890,8 @@ class MapService {
           targetArea: effectiveArea,
         );
       } else {
-        // Area is either already in query or not available -> append city
+        // Cross-neighborhood override (e.g. "House 14 Civil Lines", "Plot 31 Faisalabad Road")
+        // Locks to currentCity, but leaves neighborhood as typed by user!
         final scoped = lower.contains(effectiveCity.toLowerCase())
             ? trimmed
             : '$trimmed, $effectiveCity';
@@ -1979,6 +2020,27 @@ class MapService {
         near: near,
         radiusMeters: scoped.radiusMeters,
       ));
+
+      // Stream 3: If query is "House <num>" or "H.No <num>" or "Makan <num>", also search "Plot <num>"
+      // in parallel, because residential lots in Pakistani towns (e.g. Satellite Town, Jhang) are primarily
+      // indexed on Google Maps as "Plot <num>" rather than "House <num>".
+      final houseMatch = RegExp(
+        r'^(?:house|h\.?no\.?|house\s*no\.?|h#|makan)\s*[-#:]?\s*(\d+[a-z0-9/-]*)',
+        caseSensitive: false,
+      ).firstMatch(scoped.rawQuery);
+
+      if (houseMatch != null) {
+        final lotNum = houseMatch.group(1)!;
+        final plotScopedQuery = scoped.scopedQuery.replaceFirst(
+          RegExp(r'^(?:house|h\.?no\.?|house\s*no\.?|h#|makan)\s*[-#:]?\s*\d+[a-z0-9/-]*', caseSensitive: false),
+          'Plot $lotNum',
+        );
+        futures.add(_callPlacesSearchTextApi(
+          textQuery: plotScopedQuery,
+          near: near,
+          radiusMeters: scoped.radiusMeters,
+        ));
+      }
     } else {
       // General / POI / Local Road queries
       // Stream 1: Raw Autocomplete with origin

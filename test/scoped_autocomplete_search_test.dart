@@ -181,6 +181,79 @@ void main() {
       expect(scoped.targetCity, 'faisalabad');
       expect(scoped.radiusMeters, 50000.0);
     });
+
+    test('Sub-block inside Satellite Town ("757 Block A") preserves Satellite Town scoping', () {
+      final scoped = MapService.buildScopedSearchQuery(
+        '757 Block A',
+        currentCity: 'Jhang',
+        currentArea: 'Satellite Town',
+      );
+
+      expect(scoped.rawQuery, '757 Block A');
+      expect(scoped.scopedQuery, '757 Block A, Satellite Town, Jhang');
+      expect(scoped.radiusMeters, 3500.0);
+      expect(scoped.isCityLocked, isTrue);
+      expect(scoped.isAreaLocked, isTrue);
+      expect(scoped.isHouseOrPlotQuery, isTrue);
+    });
+
+    test('Street inside Satellite Town ("Plot 772 A Usmania Road") preserves Satellite Town scoping', () {
+      final scoped = MapService.buildScopedSearchQuery(
+        'Plot 772 A Usmania Road',
+        currentCity: 'Jhang',
+        currentArea: 'Satellite Town',
+      );
+
+      expect(scoped.rawQuery, 'Plot 772 A Usmania Road');
+      expect(scoped.scopedQuery, 'Plot 772 A Usmania Road, Satellite Town, Jhang');
+      expect(scoped.radiusMeters, 3500.0);
+      expect(scoped.isCityLocked, isTrue);
+      expect(scoped.isAreaLocked, isTrue);
+      expect(scoped.isHouseOrPlotQuery, isTrue);
+    });
+
+    test('Cross-neighborhood road override ("Plot 31 Faisalabad Road") stays in Jhang', () {
+      final scoped = MapService.buildScopedSearchQuery(
+        'Plot 31 Faisalabad Road',
+        currentCity: 'Jhang',
+        currentArea: 'Satellite Town',
+      );
+
+      expect(scoped.rawQuery, 'Plot 31 Faisalabad Road');
+      expect(scoped.scopedQuery, 'Plot 31 Faisalabad Road, Jhang');
+      expect(scoped.radiusMeters, 10000.0);
+      expect(scoped.isCityLocked, isTrue);
+      expect(scoped.isAreaLocked, isFalse);
+      expect(scoped.targetCity, 'Jhang');
+    });
+
+    test('Multi-word city road ("Toba Tek Singh Road") stays locked to Jhang', () {
+      final scoped = MapService.buildScopedSearchQuery(
+        'Toba Tek Singh Road',
+        currentCity: 'Jhang',
+        currentArea: 'Satellite Town',
+      );
+
+      expect(scoped.rawQuery, 'Toba Tek Singh Road');
+      expect(scoped.scopedQuery, 'Toba Tek Singh Road, Jhang');
+      expect(scoped.radiusMeters, 15000.0);
+      expect(scoped.isCityLocked, isTrue);
+      expect(scoped.targetCity, 'Jhang');
+    });
+
+    test('Hyphenated house format ("H-14/A") locks to neighborhood', () {
+      final scoped = MapService.buildScopedSearchQuery(
+        'H-14/A',
+        currentCity: 'Jhang',
+        currentArea: 'Satellite Town',
+      );
+
+      expect(scoped.rawQuery, 'H-14/A');
+      expect(scoped.scopedQuery, 'H-14/A, Satellite Town, Jhang');
+      expect(scoped.radiusMeters, 3500.0);
+      expect(scoped.isCityLocked, isTrue);
+      expect(scoped.isAreaLocked, isTrue);
+    });
   });
 
   group('LocationProvider - currentCity and currentArea Getters', () {

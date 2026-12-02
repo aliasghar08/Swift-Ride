@@ -694,9 +694,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                   },
                   markers: {
                     MapMarkers.driver(
-                      driverId: driver.id,
+                      driverId: 'self',
                       pos: LatLng(locProv.latitude, locProv.longitude),
                       heading: locProv.heading,
+                      zIndexInt: 100,
                     ),
                     if (currentRide != null) ...[
                       MapMarkers.pickup(
@@ -705,6 +706,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                           currentRide.pickup.longitude,
                         ),
                         id: 'driver_ride_pickup',
+                        zIndexInt: 80,
                       ),
                       MapMarkers.dropoff(
                         LatLng(
@@ -712,6 +714,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                           currentRide.dropoff.longitude,
                         ),
                         id: 'driver_ride_dropoff',
+                        zIndexInt: 80,
                       ),
                       ...currentRide.waypoints
                           .where((w) => w['completed'] != true && w['lat'] != null && w['lng'] != null)
@@ -721,8 +724,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                         final lng = (w['lng'] as num).toDouble();
                         final wId = 'waypoint_${w['rideId']}_${w['type']}';
                         return isPickup
-                            ? MapMarkers.pickup(LatLng(lat, lng), id: wId)
-                            : MapMarkers.dropoff(LatLng(lat, lng), id: wId);
+                            ? MapMarkers.pickup(LatLng(lat, lng), id: wId, zIndexInt: 80)
+                            : MapMarkers.dropoff(LatLng(lat, lng), id: wId, zIndexInt: 80);
                       }),
                     ],
                   },

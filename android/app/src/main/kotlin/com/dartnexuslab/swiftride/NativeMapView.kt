@@ -101,6 +101,9 @@ class NativeMapView(
         map.uiSettings.isMyLocationButtonEnabled = false
         map.uiSettings.isMapToolbarEnabled = false
         map.uiSettings.isZoomControlsEnabled = false
+        try {
+            map.isMyLocationEnabled = false
+        } catch (_: SecurityException) {}
         map.isTrafficEnabled = showTraffic
         map.isBuildingsEnabled = true
 
@@ -184,7 +187,14 @@ class NativeMapView(
                         val title = item["title"] as? String
                         val colorHue = (item["hue"] as? Number)?.toFloat() ?: BitmapDescriptorFactory.HUE_RED
                         val rotation = (item["rotation"] as? Number)?.toFloat() ?: 0.0f
+                        val zIndex = (item["zIndex"] as? Number)?.toFloat() ?: 0.0f
                         val newPosition = LatLng(lat, lng)
+
+                        if (id == "user_location" || id == "driver_self" || id == "location_puck") {
+                            try {
+                                map.isMyLocationEnabled = false
+                            } catch (_: SecurityException) {}
+                        }
 
                         incomingIds.add(id)
 
@@ -200,6 +210,9 @@ class NativeMapView(
                             if (existing.title != title) {
                                 existing.title = title
                             }
+                            if (existing.zIndex != zIndex) {
+                                existing.zIndex = zIndex
+                            }
                             val prevHue = markerHues[id]
                             if (prevHue != null && prevHue != colorHue) {
                                 existing.setIcon(BitmapDescriptorFactory.defaultMarker(colorHue))
@@ -211,6 +224,7 @@ class NativeMapView(
                                 .title(title)
                                 .icon(BitmapDescriptorFactory.defaultMarker(colorHue))
                                 .rotation(rotation)
+                                .zIndex(zIndex)
                                 .anchor(0.5f, 0.5f)
 
                             val marker = map.addMarker(markerOptions)

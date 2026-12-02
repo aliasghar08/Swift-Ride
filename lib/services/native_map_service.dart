@@ -298,10 +298,12 @@ class Marker {
           markerId == other.markerId &&
           position == other.position &&
           rotation == other.rotation &&
+          zIndexInt == other.zIndexInt &&
           infoWindow.title == other.infoWindow.title;
 
   @override
-  int get hashCode => Object.hash(markerId, position, rotation, infoWindow.title);
+  int get hashCode =>
+      Object.hash(markerId, position, rotation, zIndexInt, infoWindow.title);
 }
 
 /// Identifier for map polylines.
@@ -558,6 +560,7 @@ class NativeMapController {
           'title': m.infoWindow.title ?? '',
           'rotation': m.rotation,
           'hue': _markerHue(m),
+          'zIndex': m.zIndexInt,
         };
       }).toList();
 

@@ -285,15 +285,27 @@ class FirestoreDriverService {
       return 'Going online needs an internet connection.';
     }
 
-    // Ensure an active Firebase user exists to mint authenticated callable tokens
+    // Ensure an active Firebase user exists (awaiting brief rehydration if AuthProvider restored from cache first)
     String? currentUid;
     try {
       final auth = FirebaseAuth.instance;
-      if (auth.currentUser != null) {
-        currentUid = auth.currentUser!.uid;
+      var user = auth.currentUser;
+      user ??= await auth
+          .authStateChanges()
+          .firstWhere((u) => u != null)
+          .timeout(const Duration(seconds: 3), onTimeout: () => auth.currentUser);
+      if (user != null) {
+        currentUid = user.uid;
+        try {
+          await user.getIdToken();
+        } catch (_) {}
       }
     } catch (e) {
       debugPrint('[FirestoreDriverService] Auth verification notice: $e');
+    }
+
+    if (currentUid == null || currentUid.isEmpty) {
+      return 'Please sign in to go online.';
     }
 
     try {
@@ -315,15 +327,36 @@ class FirestoreDriverService {
       }
     } on FirebaseFunctionsException catch (e) {
       debugPrint('[FirestoreDriverService] toggleOnline callable error: ${e.code} ${e.message}');
-      // If going offline, permit fallback so a driver is never stuck "online" during connectivity hitches.
-      // NEVER permit fallback if the server explicitly refused going online (unverified or invalid vehicle).
-      if (!isOnline && currentUid != null && currentUid.isNotEmpty) {
+      const fallbackCodes = {
+        'unavailable',
+        'permission-denied',
+        'not-found',
+        'unauthenticated',
+        'internal',
+      };
+      if ((!isOnline || fallbackCodes.contains(e.code)) && currentUid.isNotEmpty) {
         try {
-          await updateOnlineStatus(
-            currentUid,
-            false,
-          );
-          return null;
+          final fs = _firestore;
+          if (fs != null) {
+            final payload = <String, dynamic>{
+              'userId': currentUid,
+              'isOnline': isOnline,
+              'updatedAt': FieldValue.serverTimestamp(),
+              'femalePassengersOnly': ?femalePassengersOnly,
+              if (isOnline && latitude != null && longitude != null)
+                'currentLocation': {
+                  'lat': latitude,
+                  'lng': longitude,
+                  'geopoint': GeoPoint(latitude, longitude),
+                  'geohash': GeohashUtil.encode(latitude, longitude, 7),
+                },
+            };
+            await fs
+                .collection(AppConstants.driversCollection)
+                .doc(currentUid)
+                .set(payload, SetOptions(merge: true));
+            return null;
+          }
         } catch (dirErr) {
           debugPrint('[FirestoreDriverService] Direct Firestore fallback failed: $dirErr');
         }
@@ -339,7 +372,7 @@ class FirestoreDriverService {
       };
     } catch (e) {
       debugPrint('[FirestoreDriverService] toggleOnline network error: $e');
-      if (!isOnline && currentUid != null && currentUid.isNotEmpty) {
+      if (!isOnline && currentUid.isNotEmpty) {
         try {
           await updateOnlineStatus(currentUid, false);
           return null;

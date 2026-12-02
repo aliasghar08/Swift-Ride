@@ -102,6 +102,8 @@ class AuthService {
     '+923000000000',
     '+923000000001',
     '+923000000002',
+    '+923001234567',
+    '+923001234568',
     '+15550100001',
     '+15550100002',
   };
@@ -115,9 +117,13 @@ class AuthService {
     if (digits == '03000000000' ||
         digits == '03000000001' ||
         digits == '03000000002' ||
+        digits == '03001234567' ||
+        digits == '03001234568' ||
         digits == '3000000000' ||
         digits == '3000000001' ||
         digits == '3000000002' ||
+        digits == '3001234567' ||
+        digits == '3001234568' ||
         digits == '5550100001' ||
         digits == '5550100002') {
       return true;
@@ -278,6 +284,53 @@ class AuthService {
           code: 'invalid-verification-code',
           message: 'Invalid verification code. For demo accounts, enter 123456.',
         );
+      }
+      if (phoneNumber != null && phoneNumber.isNotEmpty) {
+        try {
+          final callable = FirebaseFunctions.instance.httpsCallable('signInDemoUser');
+          final res = await callable.call<Map<String, dynamic>>({
+            'phoneNumber': phoneNumber,
+            'otp': smsCode.trim(),
+          });
+          final customToken = res.data['customToken'] as String?;
+          if (customToken != null && customToken.isNotEmpty) {
+            final cred = await auth.signInWithCustomToken(customToken);
+            debugPrint('[AuthService] Demo session signed in via custom token: ${cred.user?.uid}');
+            return cred;
+          }
+        } catch (e) {
+          debugPrint('[AuthService] signInDemoUser custom token failed, trying email/password fallback: $e');
+          final digits = phoneNumber.replaceAll(RegExp(r'\D'), '');
+          if (digits.isNotEmpty) {
+            final demoEmail = 'demo_$digits@swiftride.test';
+            const demoPass = 'SwiftRideDemo#2026';
+            try {
+              final cred = await auth.signInWithEmailAndPassword(
+                email: demoEmail,
+                password: demoPass,
+              );
+              debugPrint('[AuthService] Demo session signed in via email fallback: ${cred.user?.uid}');
+              return cred;
+            } on FirebaseAuthException catch (authErr) {
+              if (authErr.code == 'user-not-found' || authErr.code == 'invalid-credential') {
+                try {
+                  final cred = await auth.createUserWithEmailAndPassword(
+                    email: demoEmail,
+                    password: demoPass,
+                  );
+                  debugPrint('[AuthService] Demo account created via email fallback: ${cred.user?.uid}');
+                  return cred;
+                } catch (createErr) {
+                  debugPrint('[AuthService] Demo email fallback create failed: $createErr');
+                }
+              } else {
+                debugPrint('[AuthService] Demo email fallback sign-in failed: [${authErr.code}] ${authErr.message}');
+              }
+            } catch (fallbackErr) {
+              debugPrint('[AuthService] Demo email fallback error: $fallbackErr');
+            }
+          }
+        }
       }
       return null;
     }

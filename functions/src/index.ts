@@ -9,6 +9,7 @@ export {
   deleteUserAccount,
   registerTrustedDevice,
   resolveSocialSession,
+  signInDemoUser,
 } from './modules/auth';
 
 // 2. Rides Module (Lifecycle & dynamic price negotiation)

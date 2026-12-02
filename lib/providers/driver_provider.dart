@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import '../domain/models/driver_profile_model.dart';
 import '../core/constants/app_constants.dart';
@@ -222,13 +223,20 @@ class DriverProvider extends ChangeNotifier {
     VehicleInfo vehicle, {
     String? licenseNumber,
   }) async {
+    var uid = _driverProfile.userId;
+    if (uid.isEmpty) {
+      try {
+        uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+      } catch (_) {}
+    }
+
     _driverProfile = _driverProfile.copyWith(
+      userId: uid.isNotEmpty ? uid : _driverProfile.userId,
       vehicle: vehicle,
       licenseNumber: licenseNumber ?? _driverProfile.licenseNumber,
     );
     notifyListeners();
 
-    final uid = _driverProfile.userId;
     if (uid.isNotEmpty) {
       await _firestoreService.saveDriverProfile(_driverProfile);
     }

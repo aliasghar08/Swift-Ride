@@ -65,6 +65,9 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
 
     mapView.delegate = self
     mapView.isBuildingsEnabled = true
+    mapView.isMyLocationEnabled = false
+    mapView.settings.myLocationButton = false
+    mapView.settings.compassButton = false
     let showTraffic = params?["showTraffic"] as? Bool ?? true
     mapView.isTrafficEnabled = showTraffic
 
@@ -166,6 +169,11 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
         let rotation = item["rotation"] as? Double ?? 0.0
         let title = item["title"] as? String
         let hue = item["hue"] as? Double ?? 0.0
+        let zIndex = (item["zIndex"] as? NSNumber)?.int32Value ?? 0
+
+        if id == "user_location" || id == "driver_self" || id == "location_puck" {
+          mapView.isMyLocationEnabled = false
+        }
 
         if let existing = markers[id] {
           // Update in-place to prevent flicker/texture tear
@@ -180,6 +188,9 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
           if existing.title != title {
             existing.title = title
           }
+          if existing.zIndex != zIndex {
+            existing.zIndex = zIndex
+          }
           if let prevHue = markerHues[id], prevHue != hue {
             existing.icon = GMSMarker.markerImage(with: UIColor(hue: CGFloat(hue / 360.0), saturation: 1.0, brightness: 1.0, alpha: 1.0))
             markerHues[id] = hue
@@ -190,6 +201,7 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
           marker.title = title
           marker.groundAnchor = CGPoint(x: 0.5, y: 0.5)
           marker.rotation = rotation
+          marker.zIndex = zIndex
           marker.icon = GMSMarker.markerImage(with: UIColor(hue: CGFloat(hue / 360.0), saturation: 1.0, brightness: 1.0, alpha: 1.0))
           marker.map = mapView
           markers[id] = marker

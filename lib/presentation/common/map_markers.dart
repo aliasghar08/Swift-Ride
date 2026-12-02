@@ -39,33 +39,49 @@ class MapMarkers {
   }
 
   /// Origin: Google-style prominent start circle.
-  static Marker originDot(LatLng pos, {String id = 'route_origin'}) => Marker(
+  static Marker originDot(
+    LatLng pos, {
+    String id = 'route_origin',
+    int zIndexInt = 4,
+  }) =>
+      Marker(
         markerId: MarkerId(id),
         position: pos,
         icon: customOriginDot ??
             BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueCyan),
         anchor: const Offset(0.5, 0.5),
-        zIndexInt: 4,
+        zIndexInt: zIndexInt,
         infoWindow: const InfoWindow(title: 'Pickup'),
       );
 
   /// Pickup: green disc with a white ring.
-  static Marker pickup(LatLng pos, {String id = 'pickup'}) => Marker(
+  static Marker pickup(
+    LatLng pos, {
+    String id = 'pickup',
+    int zIndexInt = 0,
+  }) =>
+      Marker(
         markerId: MarkerId(id),
         position: pos,
         icon: MapMarkerIcons.pickup ??
             BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
         anchor: const Offset(0.5, 0.5),
+        zIndexInt: zIndexInt,
         infoWindow: const InfoWindow(title: 'Pickup'),
       );
 
   /// Dropoff: classic Google Maps red teardrop pin.
-  static Marker dropoff(LatLng pos, {String id = 'dropoff'}) => Marker(
+  static Marker dropoff(
+    LatLng pos, {
+    String id = 'dropoff',
+    int zIndexInt = 5,
+  }) =>
+      Marker(
         markerId: MarkerId(id),
         position: pos,
         icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueRed),
         anchor: const Offset(0.5, 1.0),
-        zIndexInt: 5,
+        zIndexInt: zIndexInt,
         infoWindow: const InfoWindow(title: 'Destination'),
       );
 
@@ -78,6 +94,7 @@ class MapMarkers {
     required LatLng pos,
     required double heading,
     BitmapDescriptor? customIcon,
+    int zIndexInt = 2,
   }) =>
       Marker(
         markerId: MarkerId('driver_$driverId'),
@@ -85,7 +102,7 @@ class MapMarkers {
         rotation: heading,
         flat: true,
         anchor: const Offset(0.5, 0.5),
-        zIndexInt: 2,
+        zIndexInt: zIndexInt,
         icon: customIcon ??
             MapMarkerIcons.car ??
             BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure),
@@ -98,6 +115,7 @@ class MapMarkers {
     required LatLng pos,
     required double heading,
     String id = 'location_puck',
+    int zIndexInt = 3,
   }) =>
       Marker(
         markerId: MarkerId(id),
@@ -105,7 +123,7 @@ class MapMarkers {
         rotation: heading,
         flat: true,
         anchor: const Offset(0.5, 0.5),
-        zIndexInt: 3,
+        zIndexInt: zIndexInt,
         icon: MapMarkerIcons.puck ??
             BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueBlue),
         infoWindow: const InfoWindow(title: 'You are here'),

@@ -6,6 +6,7 @@ import '../../core/provider/custom_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../core/utils/currency_formatter.dart';
+import '../../core/utils/geohash_util.dart';
 import '../../domain/models/location_point_model.dart';
 import '../../domain/models/payment_rail.dart';
 import '../../domain/models/ride_model.dart';
@@ -796,69 +797,109 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
                       coords.longitude,
                     );
                   },
-                  markers: {
-                    if (currentRide == null &&
-                        _viewModel.dropoffLocation != null &&
-                        _viewModel.pickupLocation != null) ...[
-                      MapMarkers.originDot(
-                        LatLng(
-                          _viewModel.pickupLocation!.latitude,
-                          _viewModel.pickupLocation!.longitude,
+                  markers: () {
+                    final isPinning = _isPinningOnMap || _viewModel.isPinMode;
+                    final isEditingPickup = _isPinningOnMap
+                        ? !_isPinningDestination
+                        : _viewModel.isPinningPickup;
+                    final hidePickup = isPinning && isEditingPickup;
+                    final hideDropoff = isPinning && !isEditingPickup;
+
+                    final activePickup = currentRide?.pickup ?? _viewModel.pickupLocation;
+                    final pickupNearUser = activePickup != null &&
+                        locProv.hasRealFix &&
+                        GeohashUtil.distanceKm(
+                              activePickup.latitude,
+                              activePickup.longitude,
+                              locProv.latitude,
+                              locProv.longitude,
+                            ) *
+                                1000.0 <
+                            15.0;
+
+                    return <Marker>{
+                      if (locProv.hasRealFix && !pickupNearUser)
+                        MapMarkers.locationPuck(
+                          pos: LatLng(locProv.latitude, locProv.longitude),
+                          heading: locProv.heading,
+                          id: 'user_location',
+                          zIndexInt: 100,
                         ),
-                        id: 'route_origin_dot',
-                      ),
-                      MapMarkers.dropoff(
-                        LatLng(
-                          _viewModel.dropoffLocation!.latitude,
-                          _viewModel.dropoffLocation!.longitude,
-                        ),
-                        id: 'search_dropoff',
-                      ),
-                    ] else ...[
                       if (currentRide == null &&
-                          _viewModel.pickupLocation != null)
+                          _viewModel.dropoffLocation != null &&
+                          _viewModel.pickupLocation != null) ...[
+                        if (!hidePickup)
+                          MapMarkers.originDot(
+                            LatLng(
+                              _viewModel.pickupLocation!.latitude,
+                              _viewModel.pickupLocation!.longitude,
+                            ),
+                            id: 'route_origin_dot',
+                            zIndexInt: 80,
+                          ),
+                        if (!hideDropoff)
+                          MapMarkers.dropoff(
+                            LatLng(
+                              _viewModel.dropoffLocation!.latitude,
+                              _viewModel.dropoffLocation!.longitude,
+                            ),
+                            id: 'search_dropoff',
+                            zIndexInt: 80,
+                          ),
+                      ] else ...[
+                        if (currentRide == null &&
+                            _viewModel.pickupLocation != null &&
+                            !hidePickup)
+                          MapMarkers.pickup(
+                            LatLng(
+                              _viewModel.pickupLocation!.latitude,
+                              _viewModel.pickupLocation!.longitude,
+                            ),
+                            id: 'search_pickup',
+                            zIndexInt: 80,
+                          ),
+                        if (currentRide == null &&
+                            _viewModel.dropoffLocation != null &&
+                            !hideDropoff)
+                          MapMarkers.dropoff(
+                            LatLng(
+                              _viewModel.dropoffLocation!.latitude,
+                              _viewModel.dropoffLocation!.longitude,
+                            ),
+                            id: 'search_dropoff',
+                            zIndexInt: 80,
+                          ),
+                      ],
+                      if (currentRide != null) ...[
                         MapMarkers.pickup(
                           LatLng(
-                            _viewModel.pickupLocation!.latitude,
-                            _viewModel.pickupLocation!.longitude,
+                            currentRide.pickup.latitude,
+                            currentRide.pickup.longitude,
                           ),
-                          id: 'search_pickup',
+                          id: 'ride_pickup',
+                          zIndexInt: 80,
                         ),
-                      if (currentRide == null && _viewModel.dropoffLocation != null)
                         MapMarkers.dropoff(
                           LatLng(
-                            _viewModel.dropoffLocation!.latitude,
-                            _viewModel.dropoffLocation!.longitude,
+                            currentRide.dropoff.latitude,
+                            currentRide.dropoff.longitude,
                           ),
-                          id: 'search_dropoff',
+                          id: 'ride_dropoff',
+                          zIndexInt: 80,
                         ),
-                    ],
-                    if (currentRide != null) ...[
-                      MapMarkers.pickup(
-                        LatLng(
-                          currentRide.pickup.latitude,
-                          currentRide.pickup.longitude,
-                        ),
-                        id: 'ride_pickup',
-                      ),
-                      MapMarkers.dropoff(
-                        LatLng(
-                          currentRide.dropoff.latitude,
-                          currentRide.dropoff.longitude,
-                        ),
-                        id: 'ride_dropoff',
-                      ),
-                      if (driverTelemetry != null && !driverTelemetry.isStale)
-                        MapMarkers.driver(
-                          driverId: currentRide.driverId ?? 'driver',
-                          pos: LatLng(
-                            driverTelemetry.latitude,
-                            driverTelemetry.longitude,
+                        if (driverTelemetry != null && !driverTelemetry.isStale)
+                          MapMarkers.driver(
+                            driverId: currentRide.driverId ?? 'driver',
+                            pos: LatLng(
+                              driverTelemetry.latitude,
+                              driverTelemetry.longitude,
+                            ),
+                            heading: driverTelemetry.heading,
+                            zIndexInt: 50,
                           ),
-                          heading: driverTelemetry.heading,
-                        ),
-                    ],
-                  },
+                      ],
+                    };
+                  }(),
                   polylines: polylines,
                 ),
               ),

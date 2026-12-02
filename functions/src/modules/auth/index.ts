@@ -512,3 +512,75 @@ export const resolveSocialSession = onCall(
   }
 );
 
+const DEMO_PHONE_ALLOWLIST = new Set([
+  '+923000000000',
+  '+923000000001',
+  '+923000000002',
+  '+923001234567',
+  '+923001234568',
+  '+15550100001',
+  '+15550100002',
+]);
+
+const SignInDemoUserSchema = z.object({
+  phoneNumber: z.string().min(7).max(25),
+  otp: z.string().min(4).max(10),
+});
+
+export const signInDemoUser = onCall(
+  { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
+  async (request) => {
+    const data = validateInput(SignInDemoUserSchema, request.data);
+    if (data.otp.trim() !== '123456') {
+      throw new HttpsError('invalid-argument', 'Invalid demo verification code.');
+    }
+
+    const normalizedPhone = normalizeE164(data.phoneNumber);
+    if (!normalizedPhone || !DEMO_PHONE_ALLOWLIST.has(normalizedPhone)) {
+      throw new HttpsError(
+        'permission-denied',
+        'Demo sign-in is restricted to designated QA/reviewer phone numbers.'
+      );
+    }
+
+    const digits = normalizedPhone.replace(/\D/g, '');
+    const demoUid = `demo_${digits}`;
+
+    let uid = demoUid;
+    try {
+      const existingByPhone = await auth.getUserByPhoneNumber(normalizedPhone);
+      uid = existingByPhone.uid;
+    } catch {
+      try {
+        await auth.getUser(demoUid);
+      } catch {
+        try {
+          await auth.createUser({
+            uid: demoUid,
+            phoneNumber: normalizedPhone,
+            displayName: 'SwiftRide Demo User',
+          });
+        } catch {
+          await auth.createUser({
+            uid: demoUid,
+            displayName: 'SwiftRide Demo User',
+          });
+        }
+      }
+    }
+
+    const customToken = await auth.createCustomToken(uid, {
+      phone_number: normalizedPhone,
+      demo: true,
+    });
+
+    return {
+      success: true,
+      customToken,
+      uid,
+      phoneNumber: normalizedPhone,
+    };
+  }
+);
+
+

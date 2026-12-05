@@ -25,12 +25,14 @@ import '../../services/ride_service.dart';
 import '../../services/firestore/firestore_user_service.dart';
 
 import '../common/glass_container.dart';
+import '../common/location_fallback_prompt.dart';
 import '../common/prominent_disclosure_dialog.dart';
 import '../common/google_map_view.dart';
 import '../common/map_markers.dart';
 import '../common/reserved_bottom_ad_bar.dart';
 import '../common/staggered_animation.dart';
 import '../rider/route_preview_screen.dart';
+import '../../services/location_models.dart';
 import '../../services/map_service.dart';
 import '../view_models/driver_view_model.dart';
 import '../view_models/responsive_layout_helper.dart';
@@ -60,7 +62,8 @@ class DriverHomeScreen extends StatefulWidget {
   State<DriverHomeScreen> createState() => _DriverHomeScreenState();
 }
 
-class _DriverHomeScreenState extends State<DriverHomeScreen> {
+class _DriverHomeScreenState extends State<DriverHomeScreen>
+    with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   bool _hasCheckedDriverName = false;
   bool _isWomenDriverPromoDismissed = false;
@@ -94,6 +97,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _viewModel = DriverViewModel();
     _hotspotSub = FirestoreRideService().streamDemandHotspots().listen((hotspots) {
       if (mounted) {
@@ -346,7 +350,19 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.resumed) {
+      final locProv = _locProv;
+      if (locProv != null && locProv.issueType != LocationIssueType.none) {
+        locProv.evaluateLocationState();
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _hotspotSub?.cancel();
     _locProv?.onLocationUpdate = null;
     _viewModel.dispose();
@@ -1070,13 +1086,26 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                                               await locProv.permissionStatus() ==
                                                   false) {
                                             if (!context.mounted) return;
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              const SnackBar(
-                                                content: Text(
-                                                  'Location access is required to go online. You can enable it in your device Settings.',
-                                                ),
-                                              ),
+                                            await locProv.evaluateLocationState(
+                                              fetchIfReady: false,
                                             );
+                                            if (!context.mounted) return;
+                                            if (locProv.issueType !=
+                                                LocationIssueType.none) {
+                                              await LocationFallbackPrompt.show(
+                                                context,
+                                                locationProvider: locProv,
+                                                showManualFallback: false,
+                                              );
+                                            } else {
+                                              ScaffoldMessenger.of(context).showSnackBar(
+                                                const SnackBar(
+                                                  content: Text(
+                                                    'Location access is required to go online. You can enable it in your device Settings.',
+                                                  ),
+                                                ),
+                                              );
+                                            }
                                             return;
                                           }
 
@@ -1085,6 +1114,18 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                                           await PermissionDisclosures
                                               .ensureBackgroundLocation(context);
                                           if (!context.mounted) return;
+                                          final issue = await locProv
+                                              .evaluateLocationState(
+                                            fetchIfReady: false,
+                                          );
+                                          if (context.mounted &&
+                                              issue != LocationIssueType.none) {
+                                            await LocationFallbackPrompt.show(
+                                              context,
+                                              locationProvider: locProv,
+                                              showManualFallback: false,
+                                            );
+                                          }
                                         }
                                         final error = await _viewModel.toggleOnline(
                                           driverProv: driverProv,

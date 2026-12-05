@@ -36,6 +36,8 @@ class LocationService {
       const OemLocationDiagnostics();
   Future<bool> requestIgnoreBatteryOptimizations() async => false;
   Future<bool> openOemAutoStartSettings() async => false;
+  Future<bool> openAppSettings() async => false;
+  Future<bool> openLocationSettings() async => false;
 
   Future<LocationFetchResult> fetchCurrentPositionDetailed() async =>
       const LocationFetchResult(LocationFetchStatus.error);

@@ -38,7 +38,44 @@ class LocationUpdate {
   });
 }
 
-enum LocationFetchStatus { ok, permissionDenied, timeout, error }
+enum LocationFetchStatus {
+  ok,
+  serviceDisabled,
+  permissionDenied,
+  permissionPermanentlyDenied,
+  approximateOnly,
+  timeout,
+  error,
+}
+
+enum LocationIssueType {
+  none,
+  serviceDisabled,
+  permissionDenied,
+  permissionPermanentlyDenied,
+  approximateOnly,
+  hardwareOrTimeout,
+}
+
+class LocationIssue {
+  final LocationIssueType type;
+  final String title;
+  final String message;
+
+  const LocationIssue({
+    required this.type,
+    required this.title,
+    required this.message,
+  });
+
+  static const LocationIssue none = LocationIssue(
+    type: LocationIssueType.none,
+    title: '',
+    message: '',
+  );
+
+  bool get hasIssue => type != LocationIssueType.none;
+}
 
 class LocationFetchResult {
   final LocationFetchStatus status;
@@ -54,6 +91,10 @@ class OemLocationDiagnostics {
   final int sdkInt;
   final bool isTranssionXos;
   final bool isAggressiveOem;
+  final bool isLocationEnabled;
+  final bool isDeviceOnlyMode;
+  final bool isGooglePlayServicesAvailable;
+  final bool isPermissionPermanentlyDenied;
   final bool gpsProviderEnabled;
   final bool networkProviderEnabled;
   final bool hasFineLocation;
@@ -67,6 +108,10 @@ class OemLocationDiagnostics {
     this.sdkInt = 0,
     this.isTranssionXos = false,
     this.isAggressiveOem = false,
+    this.isLocationEnabled = true,
+    this.isDeviceOnlyMode = false,
+    this.isGooglePlayServicesAvailable = true,
+    this.isPermissionPermanentlyDenied = false,
     this.gpsProviderEnabled = true,
     this.networkProviderEnabled = true,
     this.hasFineLocation = true,
@@ -83,6 +128,12 @@ class OemLocationDiagnostics {
       sdkInt: (map['sdkInt'] as num?)?.toInt() ?? 0,
       isTranssionXos: (map['isTranssionXos'] as bool?) ?? false,
       isAggressiveOem: (map['isAggressiveOem'] as bool?) ?? false,
+      isLocationEnabled: (map['isLocationEnabled'] as bool?) ?? true,
+      isDeviceOnlyMode: (map['isDeviceOnlyMode'] as bool?) ?? false,
+      isGooglePlayServicesAvailable:
+          (map['isGooglePlayServicesAvailable'] as bool?) ?? true,
+      isPermissionPermanentlyDenied:
+          (map['isPermissionPermanentlyDenied'] as bool?) ?? false,
       gpsProviderEnabled: (map['gpsProviderEnabled'] as bool?) ?? true,
       networkProviderEnabled: (map['networkProviderEnabled'] as bool?) ?? true,
       hasFineLocation: (map['hasFineLocation'] as bool?) ?? true,
@@ -94,5 +145,5 @@ class OemLocationDiagnostics {
   }
 
   bool get isLocationCompletelyDisabled =>
-      !gpsProviderEnabled && !networkProviderEnabled;
+      !isLocationEnabled || (!gpsProviderEnabled && !networkProviderEnabled);
 }

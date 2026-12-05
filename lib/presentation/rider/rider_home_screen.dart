@@ -21,6 +21,7 @@ import '../../providers/ride_provider.dart';
 import '../../providers/safety_provider.dart';
 import '../../services/firestore/firestore_driver_service.dart';
 import '../../services/firestore/firestore_user_service.dart';
+import '../../services/location_models.dart';
 import '../../services/map_service.dart';
 import '../../services/coordinate_parser.dart';
 
@@ -28,6 +29,7 @@ import '../common/prominent_disclosure_dialog.dart';
 import '../common/confirm_action.dart';
 import '../common/glass_container.dart';
 import '../common/google_map_view.dart';
+import '../common/location_fallback_prompt.dart';
 import '../common/map_markers.dart';
 import '../common/reserved_bottom_ad_bar.dart';
 import '../common/staggered_animation.dart';
@@ -50,7 +52,8 @@ class RiderHomeScreen extends StatefulWidget {
   State<RiderHomeScreen> createState() => _RiderHomeScreenState();
 }
 
-class _RiderHomeScreenState extends State<RiderHomeScreen> {
+class _RiderHomeScreenState extends State<RiderHomeScreen>
+    with WidgetsBindingObserver {
   String? _driverPhone;
   String? _driverName;
   String? _driverVehicle;
@@ -66,6 +69,8 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
   LocationProvider? _attachedLocProv;
   Timer? _gpsFallbackTimer;
   Timer? _locDebounceTimer;
+  int _lastShownIssueVersion = -1;
+  bool _isFallbackPromptOpen = false;
 
   // Choose on Map & Camera Pinning State
   bool _isPinningOnMap = false;
@@ -112,6 +117,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _viewModel = RiderViewModel();
     NativeStorageService().getBool('promo_dismissed_women_rider_mode_v1').then((val) {
       if (mounted && val == true) {
@@ -169,12 +175,15 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
           }
         }
         setState(() => _waitingForGps = false);
+        _maybeShowLocationFallbackPrompt(locProv);
       }).catchError((_) {
         if (mounted) setState(() => _waitingForGps = false);
       });
 
       _locProvListener = () {
-        if (!mounted || _userCustomPickup) return;
+        if (!mounted) return;
+        _maybeShowLocationFallbackPrompt(locProv);
+        if (_userCustomPickup) return;
         if (locProv.hasRealFix) {
           final cur = _viewModel.pickupLocation;
           final isCurGranular = cur != null && NativeMapService.isGranularAddress(cur.address);
@@ -259,7 +268,60 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
         });
   }
 
-  Future<void> _openAddressSearch({required bool isPickup}) async {
+  void _maybeShowLocationFallbackPrompt(LocationProvider locProv) {
+    if (!mounted) return;
+    if (locProv.issueType == LocationIssueType.none) return;
+    if (_isFallbackPromptOpen) return;
+    if (_lastShownIssueVersion == locProv.issueVersion) return;
+
+    _lastShownIssueVersion = locProv.issueVersion;
+    _isFallbackPromptOpen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) {
+        _isFallbackPromptOpen = false;
+        return;
+      }
+      try {
+        await LocationFallbackPrompt.show(
+          context,
+          locationProvider: locProv,
+          onEnterManually: () {
+            if (mounted) {
+              _openAddressSearch(isPickup: true, autoFocusSearch: true);
+            }
+          },
+        );
+      } finally {
+        _isFallbackPromptOpen = false;
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.resumed) {
+      final locProv = _attachedLocProv;
+      if (locProv != null && locProv.issueType != LocationIssueType.none) {
+        locProv.evaluateLocationState().then((issue) {
+          if (!mounted) return;
+          if (issue == LocationIssueType.none &&
+              locProv.hasRealFix &&
+              !_userCustomPickup) {
+            _viewModel.initializeFromCoordinates(
+              locProv.latitude,
+              locProv.longitude,
+            );
+          }
+        });
+      }
+    }
+  }
+
+  Future<void> _openAddressSearch({
+    required bool isPickup,
+    bool autoFocusSearch = true,
+  }) async {
     final result = await Navigator.of(context).push<dynamic>(
       MaterialPageRoute(
         builder: (_) => AddressSearchScreen(
@@ -268,6 +330,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
               ? (_userCustomPickup ? _viewModel.pickupController.text : '')
               : _viewModel.dropoffLocation?.address ?? _viewModel.dropoffController.text,
           isPickup: isPickup,
+          autoFocusSearch: autoFocusSearch,
         ),
       ),
     );
@@ -433,6 +496,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _gpsFallbackTimer?.cancel();
     _locDebounceTimer?.cancel();
     _cameraIdleDebounce?.cancel();

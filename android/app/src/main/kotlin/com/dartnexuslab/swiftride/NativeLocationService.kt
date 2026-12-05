@@ -26,6 +26,9 @@ import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.ResolvableApiException
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -87,6 +90,7 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
         const val KEY_IS_DRIVER_ONLINE = "is_driver_online"
         const val KEY_DRIVER_UID = "driver_uid"
         const val KEY_HAS_ACTIVE_RIDE = "has_active_ride"
+        const val KEY_HAS_REQUESTED_PERMISSION = "has_requested_location_permission"
 
         const val NOTIFICATION_CHANNEL_ID = "swift_ride_driver_location"
         const val NOTIFICATION_ID = 8801
@@ -388,7 +392,10 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
 
         try {
             getFusedClient().requestLocationUpdates(request, callback, Looper.getMainLooper())
-        } catch (_: SecurityException) {} catch (_: Exception) {}
+        } catch (_: SecurityException) {
+        } catch (_: ApiException) {
+        } catch (_: IllegalStateException) {
+        } catch (_: Exception) {}
 
         // Parallel fallback via LocationManager for aggressive OEMs (Infinix, Xiaomi, etc.)
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
@@ -554,6 +561,9 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
         locationCallback?.let {
             try {
                 getFusedClient().removeLocationUpdates(it)
+            } catch (_: SecurityException) {
+            } catch (_: ApiException) {
+            } catch (_: IllegalStateException) {
             } catch (_: Exception) {}
         }
         locationCallback = null
@@ -591,6 +601,73 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
         return hasLocationPermission()
     }
 
+    fun isPermissionPermanentlyDenied(): Boolean {
+        if (hasLocationPermission()) return false
+        val ctx = getActiveContext()
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val hasRequestedBefore = prefs.getBoolean(KEY_HAS_REQUESTED_PERMISSION, false)
+        if (!hasRequestedBefore) return false
+        val act = currentActivity?.get() ?: return false
+        val showFine = ActivityCompat.shouldShowRequestPermissionRationale(
+            act, Manifest.permission.ACCESS_FINE_LOCATION
+        )
+        val showCoarse = ActivityCompat.shouldShowRequestPermissionRationale(
+            act, Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+        return !showFine && !showCoarse
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isLocationServicesEnabled(ctx: Context): Boolean {
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return lm?.isLocationEnabled ?: false
+        }
+        val mode = try {
+            Settings.Secure.getInt(
+                ctx.contentResolver,
+                Settings.Secure.LOCATION_MODE,
+                Settings.Secure.LOCATION_MODE_OFF
+            )
+        } catch (_: Exception) {
+            Settings.Secure.LOCATION_MODE_OFF
+        }
+        val gpsEnabled = lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) ?: false
+        val networkEnabled = lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ?: false
+        return mode != Settings.Secure.LOCATION_MODE_OFF || gpsEnabled || networkEnabled
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isDeviceOnlyLocationMode(ctx: Context): Boolean {
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val gpsEnabled = lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) ?: false
+        val networkEnabled = lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ?: false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            val mode = try {
+                Settings.Secure.getInt(
+                    ctx.contentResolver,
+                    Settings.Secure.LOCATION_MODE,
+                    Settings.Secure.LOCATION_MODE_OFF
+                )
+            } catch (_: Exception) {
+                Settings.Secure.LOCATION_MODE_OFF
+            }
+            if (mode == Settings.Secure.LOCATION_MODE_SENSORS_ONLY) {
+                return true
+            }
+        }
+        return gpsEnabled && !networkEnabled
+    }
+
+    private fun isPlayServicesAvailable(ctx: Context): Boolean {
+        return try {
+            GoogleApiAvailability.getInstance()
+                .isGooglePlayServicesAvailable(ctx) == ConnectionResult.SUCCESS
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun handleRequestPermissionsResult(
         requestCode: Int,
         grantResults: IntArray
@@ -626,6 +703,10 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
                 } else {
                     val act = currentActivity?.get()
                     if (act != null) {
+                        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putBoolean(KEY_HAS_REQUESTED_PERMISSION, true)
+                            .apply()
                         pendingPermissionResult = result
                         ActivityCompat.requestPermissions(
                             act,
@@ -647,8 +728,13 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
 
             "getCurrentLocation" -> {
                 if (!hasLocationPermission()) {
+                    val code = if (isPermissionPermanentlyDenied()) {
+                        "PERMISSION_PERMANENTLY_DENIED"
+                    } else {
+                        "PERMISSION_DENIED"
+                    }
                     result.error(
-                        "PERMISSION_DENIED",
+                        code,
                         "Location permission not granted.",
                         null
                     )
@@ -768,6 +854,14 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
                 openOemAutoStartSettings(result)
             }
 
+            "openAppSettings" -> {
+                openAppSettings(result)
+            }
+
+            "openLocationSettings" -> {
+                openLocationSettings(result)
+            }
+
             else -> result.notImplemented()
         }
     }
@@ -783,23 +877,41 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
         } catch (_: Exception) {}
     }
 
-    private fun isValidFix(loc: Location?): Boolean {
+    private fun isValidFix(loc: Location?, maxAccuracyMeters: Float = 200f): Boolean {
         if (loc == null) return false
         if (loc.latitude == 0.0 && loc.longitude == 0.0) return false
-        if (loc.accuracy <= 0f || loc.accuracy > 200f) return false
+        if (loc.accuracy <= 0f || loc.accuracy > maxAccuracyMeters) return false
         return true
     }
 
     private fun fetchCurrentLocation(result: MethodChannel.Result) {
         if (!hasLocationPermission()) {
-            result.error("PERMISSION_DENIED", "Location permission missing", null)
+            val code = if (isPermissionPermanentlyDenied()) {
+                "PERMISSION_PERMANENTLY_DENIED"
+            } else {
+                "PERMISSION_DENIED"
+            }
+            result.error(code, "Location permission missing", null)
             return
         }
 
         val ctx = getActiveContext()
-        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (!isLocationServicesEnabled(ctx)) {
+            result.error(
+                "LOCATION_SERVICES_DISABLED",
+                "Location services are turned off on this device.",
+                null
+            )
+            return
+        }
 
-        // 1. Instant Cache Seed Check: Inspect fusedClient + GPS_PROVIDER + NETWORK_PROVIDER
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val isLegacyOrDeviceOnly = Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q ||
+            isDeviceOnlyLocationMode(ctx)
+        val maxCacheAgeMs = if (isLegacyOrDeviceOnly) 600_000L else 120_000L
+        val maxCacheAccuracy = if (isLegacyOrDeviceOnly) 350f else 200f
+
+        // 1. Instant Cache Seed Check: Inspect GPS_PROVIDER + NETWORK_PROVIDER + PASSIVE_PROVIDER
         val cachedCandidates = mutableListOf<Location>()
         try {
             lm?.let {
@@ -807,24 +919,31 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
                 it.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { l -> cachedCandidates.add(l) }
                 @Suppress("MissingPermission")
                 it.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let { l -> cachedCandidates.add(l) }
+                @Suppress("MissingPermission")
+                it.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)?.let { l -> cachedCandidates.add(l) }
             }
         } catch (_: Exception) {}
 
         val now = System.currentTimeMillis()
         val freshCache = cachedCandidates
-            .filter { isValidFix(it) && (now - it.time) < 120_000L }
+            .filter { isValidFix(it, maxCacheAccuracy) && (now - it.time) <= maxCacheAgeMs }
             .minByOrNull { it.accuracy }
 
         if (freshCache != null) {
             result.success(serializeLocation(freshCache))
-            // Keep provider warm in background
+            // Keep provider warm in background with a fresh-fix request
             try {
-                getFusedClient().getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                if (isPlayServicesAvailable(ctx)) {
+                    getFusedClient().getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                }
+            } catch (_: SecurityException) {
+            } catch (_: ApiException) {
+            } catch (_: IllegalStateException) {
             } catch (_: Exception) {}
             return
         }
 
-        // 2. Parallel Dual-Engine Race: FusedLocationProviderClient + LocationManager (GPS + Network)
+        // 2. Parallel Triple-Source Race: FusedLocationProviderClient + LocationManager (GPS + Network)
         val completed = AtomicBoolean(false)
         val handler = Handler(Looper.getMainLooper())
         val cancellationTokenSource = CancellationTokenSource()
@@ -846,8 +965,9 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
                 if (loc != null) {
                     result.success(serializeLocation(loc))
                 } else if (errCode != null) {
-                    // Safe fallback to any cached coordinate before erroring
-                    val fallback = cachedCandidates.filter { it.latitude != 0.0 && it.longitude != 0.0 }
+                    // Safe fallback to any valid cached coordinate before erroring
+                    val fallback = cachedCandidates
+                        .filter { isValidFix(it, 350f) && (System.currentTimeMillis() - it.time) <= 600_000L }
                         .minByOrNull { it.accuracy }
                     if (fallback != null) {
                         result.success(serializeLocation(fallback))
@@ -860,7 +980,7 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
 
         val lmListener = object : android.location.LocationListener {
             override fun onLocationChanged(loc: Location) {
-                if (isValidFix(loc)) {
+                if (isValidFix(loc, maxCacheAccuracy)) {
                     cleanupAndFinish(loc, null, null)
                 }
             }
@@ -871,7 +991,7 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
         }
         lmListenerRef = lmListener
 
-        // Start LocationManager race
+        // Start LocationManager race (GPS_PROVIDER + NETWORK_PROVIDER)
         try {
             lm?.let {
                 @Suppress("MissingPermission")
@@ -883,39 +1003,62 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
                     it.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 500L, 0f, lmListener, Looper.getMainLooper())
                 }
             }
+        } catch (_: SecurityException) {
         } catch (_: Exception) {}
 
-        // Simultaneously query FusedLocationProviderClient
-        try {
-            getFusedClient().lastLocation.addOnSuccessListener { lastLoc ->
-                if (lastLoc != null && isValidFix(lastLoc) && (System.currentTimeMillis() - lastLoc.time) < 120_000L) {
-                    cleanupAndFinish(lastLoc, null, null)
+        // Simultaneously query FusedLocationProviderClient (guarded against Play Services gaps)
+        if (isPlayServicesAvailable(ctx)) {
+            try {
+                getFusedClient().lastLocation.addOnSuccessListener { lastLoc ->
+                    if (lastLoc != null && isValidFix(lastLoc, maxCacheAccuracy) &&
+                        (System.currentTimeMillis() - lastLoc.time) <= maxCacheAgeMs) {
+                        cleanupAndFinish(lastLoc, null, null)
+                    }
+                }.addOnFailureListener {
+                    // LocationManager continues racing
                 }
-            }
-        } catch (_: Exception) {}
+            } catch (_: SecurityException) {
+            } catch (_: ApiException) {
+            } catch (_: IllegalStateException) {
+            } catch (_: Exception) {}
 
-        try {
-            getFusedClient().getCurrentLocation(
-                Priority.PRIORITY_HIGH_ACCURACY,
-                cancellationTokenSource.token
-            ).addOnSuccessListener { loc ->
-                if (loc != null && isValidFix(loc)) {
-                    cleanupAndFinish(loc, null, null)
+            try {
+                getFusedClient().getCurrentLocation(
+                    Priority.PRIORITY_HIGH_ACCURACY,
+                    cancellationTokenSource.token
+                ).addOnSuccessListener { loc ->
+                    if (loc != null && isValidFix(loc, maxCacheAccuracy)) {
+                        cleanupAndFinish(loc, null, null)
+                    }
+                }.addOnFailureListener {
+                    // LocationManager continues racing
                 }
-            }.addOnFailureListener {
-                // LocationManager continues racing
-            }
-        } catch (_: Exception) {}
+            } catch (_: SecurityException) {
+            } catch (_: ApiException) {
+            } catch (_: IllegalStateException) {
+            } catch (_: Exception) {}
+        }
 
-        // Timeout cutoff at 8 seconds
+        // Extended cold-start window (12.0s) on older SDKs (<= 29) or Device Only mode
+        val timeoutMs = if (isLegacyOrDeviceOnly) 12_000L else 8_000L
         handler.postDelayed({
-            cleanupAndFinish(null, "LOCATION_TIMEOUT", "No valid GPS fix received within 8 seconds")
-        }, 8_000L)
+            cleanupAndFinish(
+                null,
+                "GPS_HARDWARE_TIMEOUT",
+                "No valid GPS fix received within ${timeoutMs / 1000} seconds"
+            )
+        }, timeoutMs)
     }
 
     private fun promptLocationAccuracy(result: MethodChannel.Result) {
         val act = currentActivity?.get()
         if (act == null) {
+            result.success(false)
+            return
+        }
+
+        if (!isPlayServicesAvailable(act)) {
+            openDeviceLocationSettings(act)
             result.success(false)
             return
         }
@@ -928,25 +1071,77 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
             .addLocationRequest(highAccuracyReq)
             .setAlwaysShow(true)
 
-        val client = LocationServices.getSettingsClient(act)
-        val task = client.checkLocationSettings(settingsBuilder.build())
+        try {
+            val client = LocationServices.getSettingsClient(act)
+            val task = client.checkLocationSettings(settingsBuilder.build())
 
-        task.addOnSuccessListener {
-            result.success(true)
-        }
+            task.addOnSuccessListener {
+                result.success(true)
+            }
 
-        task.addOnFailureListener { exception ->
-            if (exception is ResolvableApiException) {
-                try {
-                    pendingSettingsResult = result
-                    exception.startResolutionForResult(act, REQUEST_CHECK_SETTINGS)
-                } catch (sendEx: Exception) {
-                    pendingSettingsResult = null
+            task.addOnFailureListener { exception ->
+                if (exception is ResolvableApiException) {
+                    try {
+                        pendingSettingsResult = result
+                        exception.startResolutionForResult(act, REQUEST_CHECK_SETTINGS)
+                    } catch (_: Exception) {
+                        pendingSettingsResult = null
+                        openDeviceLocationSettings(act)
+                        result.success(false)
+                    }
+                } else {
+                    openDeviceLocationSettings(act)
                     result.success(false)
                 }
-            } else {
-                result.success(false)
             }
+        } catch (_: ApiException) {
+            openDeviceLocationSettings(act)
+            result.success(false)
+        } catch (_: IllegalStateException) {
+            openDeviceLocationSettings(act)
+            result.success(false)
+        } catch (_: Exception) {
+            openDeviceLocationSettings(act)
+            result.success(false)
+        }
+    }
+
+    private fun openDeviceLocationSettings(ctx: Context) {
+        try {
+            val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val act = currentActivity?.get()
+            if (act != null) act.startActivity(intent) else ctx.startActivity(intent)
+        } catch (_: Exception) {}
+    }
+
+    private fun openLocationSettings(result: MethodChannel.Result) {
+        val ctx = getActiveContext()
+        try {
+            val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val act = currentActivity?.get()
+            if (act != null) act.startActivity(intent) else ctx.startActivity(intent)
+            result.success(true)
+        } catch (_: Exception) {
+            result.success(false)
+        }
+    }
+
+    private fun openAppSettings(result: MethodChannel.Result) {
+        val ctx = getActiveContext()
+        try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:${ctx.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val act = currentActivity?.get()
+            if (act != null) act.startActivity(intent) else ctx.startActivity(intent)
+            result.success(true)
+        } catch (_: Exception) {
+            result.success(false)
         }
     }
 
@@ -971,9 +1166,12 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
         ) == PackageManager.PERMISSION_GRANTED
 
         val isApprox = hasCoarse && !hasFine
-
         val gpsEnabled = lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) ?: false
         val networkEnabled = lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ?: false
+        val locationEnabled = isLocationServicesEnabled(ctx)
+        val deviceOnlyMode = isDeviceOnlyLocationMode(ctx)
+        val playServicesAvailable = isPlayServicesAvailable(ctx)
+        val permanentlyDenied = isPermissionPermanentlyDenied()
 
         val isIgnoringBattery = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             pm?.isIgnoringBatteryOptimizations(ctx.packageName) ?: false
@@ -987,6 +1185,10 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
             "sdkInt" to Build.VERSION.SDK_INT,
             "isTranssionXos" to isTranssion,
             "isAggressiveOem" to isAggressive,
+            "isLocationEnabled" to locationEnabled,
+            "isDeviceOnlyMode" to deviceOnlyMode,
+            "isGooglePlayServicesAvailable" to playServicesAvailable,
+            "isPermissionPermanentlyDenied" to permanentlyDenied,
             "gpsProviderEnabled" to gpsEnabled,
             "networkProviderEnabled" to networkEnabled,
             "hasFineLocation" to hasFine,

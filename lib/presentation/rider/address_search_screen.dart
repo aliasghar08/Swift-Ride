@@ -46,12 +46,14 @@ class AddressSearchScreen extends StatefulWidget {
   final String title;
   final String initialQuery;
   final bool isPickup;
+  final bool autoFocusSearch;
 
   const AddressSearchScreen({
     super.key,
     this.title = 'Select Address',
     this.initialQuery = '',
     this.isPickup = false,
+    this.autoFocusSearch = true,
   });
 
   @override
@@ -843,7 +845,7 @@ class _AddressSearchScreenState extends State<AddressSearchScreen> {
                               Expanded(
                                 child: TextField(
                                   controller: _searchController,
-                                  autofocus: true,
+                                  autofocus: widget.autoFocusSearch,
                                   style: TextStyle(
                                     color: c.textPrimary,
                                     fontSize: searchFontSize,

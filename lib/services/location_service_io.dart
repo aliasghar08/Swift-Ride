@@ -202,6 +202,20 @@ class LocationService {
     return res ?? false;
   }
 
+  Future<bool> openAppSettings() async {
+    final res = await _invokeSafe<bool>(
+      NativeChannelConstants.methodOpenAppSettings,
+    );
+    return res ?? false;
+  }
+
+  Future<bool> openLocationSettings() async {
+    final res = await _invokeSafe<bool>(
+      NativeChannelConstants.methodOpenLocationSettings,
+    );
+    return res ?? false;
+  }
+
   Future<LocationFetchResult>? _inFlightFetch;
 
   /// Single-shot fetch with explicit status and deduplication. Never invents coordinates.
@@ -224,21 +238,58 @@ class LocationService {
     // per Google Play's Prominent Disclosure & Consent policy.
     final hasPermission = await checkPermission();
     if (!hasPermission) {
+      final diag = await getLocationDiagnostics();
+      if (diag.isPermissionPermanentlyDenied) {
+        return const LocationFetchResult(
+          LocationFetchStatus.permissionPermanentlyDenied,
+        );
+      }
       return const LocationFetchResult(LocationFetchStatus.permissionDenied);
     }
 
-    final res = await _invokeMapSafe(
-      NativeChannelConstants.methodGetCurrentLocation,
-    );
-    if (res == null) {
-      // Either the platform call failed, permission was denied, or it timed
-      // out. Re-check the permission bit so we can tell them apart.
-      final granted = await checkPermission();
-      return LocationFetchResult(
-        granted
-            ? LocationFetchStatus.timeout
-            : LocationFetchStatus.permissionDenied,
+    Map<String, dynamic>? res;
+    try {
+      res = await _channel.invokeMapMethod<String, dynamic>(
+        NativeChannelConstants.methodGetCurrentLocation,
       );
+    } on MissingPluginException {
+      return const LocationFetchResult(LocationFetchStatus.error);
+    } on PlatformException catch (e) {
+      debugPrint('[LocationService.io] getCurrentLocation failed: ${e.code} ${e.message}');
+      switch (e.code) {
+        case 'LOCATION_SERVICES_DISABLED':
+          return const LocationFetchResult(LocationFetchStatus.serviceDisabled);
+        case 'PERMISSION_PERMANENTLY_DENIED':
+          return const LocationFetchResult(
+            LocationFetchStatus.permissionPermanentlyDenied,
+          );
+        case 'PERMISSION_DENIED':
+          return const LocationFetchResult(LocationFetchStatus.permissionDenied);
+        case 'GPS_HARDWARE_TIMEOUT':
+        case 'LOCATION_TIMEOUT':
+          return const LocationFetchResult(LocationFetchStatus.timeout);
+        default:
+          return const LocationFetchResult(LocationFetchStatus.error);
+      }
+    } catch (e) {
+      debugPrint('[LocationService.io] getCurrentLocation failed: $e');
+      return const LocationFetchResult(LocationFetchStatus.error);
+    }
+
+    if (res == null) {
+      final diag = await getLocationDiagnostics();
+      if (diag.isLocationCompletelyDisabled) {
+        return const LocationFetchResult(LocationFetchStatus.serviceDisabled);
+      }
+      final granted = await checkPermission();
+      if (!granted) {
+        return LocationFetchResult(
+          diag.isPermissionPermanentlyDenied
+              ? LocationFetchStatus.permissionPermanentlyDenied
+              : LocationFetchStatus.permissionDenied,
+        );
+      }
+      return const LocationFetchResult(LocationFetchStatus.timeout);
     }
 
     final lat = (res['latitude'] as num?)?.toDouble();

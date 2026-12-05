@@ -28,6 +28,8 @@ class NativeChannelConstants {
   static const String methodGetLocationDiagnostics = 'getLocationDiagnostics';
   static const String methodRequestIgnoreBatteryOptimizations = 'requestIgnoreBatteryOptimizations';
   static const String methodOpenOemAutoStartSettings = 'openOemAutoStartSettings';
+  static const String methodOpenAppSettings = 'openAppSettings';
+  static const String methodOpenLocationSettings = 'openLocationSettings';
 
   // Payment methods
   static const String methodProcessPayment = 'processPayment';

@@ -81,6 +81,8 @@ class LocationService {
       const OemLocationDiagnostics();
   Future<bool> requestIgnoreBatteryOptimizations() async => false;
   Future<bool> openOemAutoStartSettings() async => false;
+  Future<bool> openAppSettings() async => false;
+  Future<bool> openLocationSettings() async => false;
 
   Future<bool> requestPermission() async {
     debugPrint('[WEB] requestPermission: called');

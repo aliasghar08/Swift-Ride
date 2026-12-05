@@ -33,6 +33,10 @@ class LocationProvider extends ChangeNotifier {
   OemLocationDiagnostics _diagnostics = const OemLocationDiagnostics();
   bool _isGpsStalled = false;
   Timer? _stallTimer;
+  LocationIssueType _issueType = LocationIssueType.none;
+  String _issueTitle = '';
+  String _issueMessage = '';
+  int _issueVersion = 0;
 
   /// Invoked on every location update. The driver cockpit uses this to publish
   /// telemetry to the backend while a trip is active.
@@ -54,6 +58,12 @@ class LocationProvider extends ChangeNotifier {
       _hasRealFix = true;
       _stallTimer?.cancel();
       _isGpsStalled = false;
+      if (_issueType != LocationIssueType.none &&
+          _issueType != LocationIssueType.approximateOnly) {
+        _issueType = LocationIssueType.none;
+        _issueTitle = '';
+        _issueMessage = '';
+      }
       notifyListeners();
       if (wasFirst) {
         debugPrint('[LocationProvider] first real fix: '
@@ -109,6 +119,16 @@ class LocationProvider extends ChangeNotifier {
   OemLocationDiagnostics get diagnostics => _diagnostics;
   bool get isApproximateOnly => _diagnostics.isApproximateOnly;
   bool get isGpsStalled => _isGpsStalled;
+  LocationIssueType get issueType => _issueType;
+  String get issueTitle => _issueTitle;
+  String get issueMessage => _issueMessage;
+  int get issueVersion => _issueVersion;
+  bool get hasResolvedRealLocation => _hasRealFix;
+  LocationIssue get currentIssue => LocationIssue(
+        type: _issueType,
+        title: _issueTitle,
+        message: _issueMessage,
+      );
 
   /// Visible for testing to seed geocoded details.
   @visibleForTesting
@@ -128,6 +148,65 @@ class LocationProvider extends ChangeNotifier {
   void setGpsStalledForTesting(bool stalled) {
     _isGpsStalled = stalled;
     notifyListeners();
+  }
+
+  /// Maps a [LocationIssueType] to its user-facing title and message and
+  /// notifies listeners.
+  void setLocationIssue(LocationIssueType type, {String? customMessage}) {
+    final nextTitle = switch (type) {
+      LocationIssueType.none => '',
+      LocationIssueType.serviceDisabled => 'Location is Turned Off',
+      LocationIssueType.permissionDenied => 'Location Permission Needed',
+      LocationIssueType.permissionPermanentlyDenied =>
+        'Location Permission Blocked',
+      LocationIssueType.approximateOnly => 'Precise Location Turned Off',
+      LocationIssueType.hardwareOrTimeout => 'Location Unavailable',
+    };
+    final nextMessage = customMessage ??
+        switch (type) {
+          LocationIssueType.none => '',
+          LocationIssueType.serviceDisabled =>
+            'Location is turned off on your phone. Please turn on Location to detect your pickup spot automatically, or enter your location manually.',
+          LocationIssueType.permissionDenied =>
+            'Location permission is required to find your pickup point automatically.',
+          LocationIssueType.permissionPermanentlyDenied =>
+            'Location permission is blocked in your phone settings. Allow Location access in Settings or enter your location manually.',
+          LocationIssueType.approximateOnly =>
+            'Precise Location is turned off, so your pickup pin may be inaccurate.',
+          LocationIssueType.hardwareOrTimeout =>
+            'Location is not working on your phone right now (GPS signal could not be acquired). Please enter your location manually.',
+        };
+
+    final changed = _issueType != type ||
+        _issueTitle != nextTitle ||
+        _issueMessage != nextMessage;
+    _issueType = type;
+    _issueTitle = nextTitle;
+    _issueMessage = nextMessage;
+    if (type != LocationIssueType.none && changed) {
+      _issueVersion++;
+    }
+    if (changed) {
+      notifyListeners();
+    }
+  }
+
+  void clearLocationIssue() {
+    setLocationIssue(LocationIssueType.none);
+  }
+
+  static LocationIssueType mapFetchStatusToIssueType(LocationFetchStatus status) {
+    return switch (status) {
+      LocationFetchStatus.ok => LocationIssueType.none,
+      LocationFetchStatus.serviceDisabled => LocationIssueType.serviceDisabled,
+      LocationFetchStatus.permissionDenied => LocationIssueType.permissionDenied,
+      LocationFetchStatus.permissionPermanentlyDenied =>
+        LocationIssueType.permissionPermanentlyDenied,
+      LocationFetchStatus.approximateOnly => LocationIssueType.approximateOnly,
+      LocationFetchStatus.timeout ||
+      LocationFetchStatus.error =>
+        LocationIssueType.hardwareOrTimeout,
+    };
   }
 
   /// Resolved city of current location (defaults to 'Jhang' if unavailable).
@@ -192,8 +271,15 @@ class LocationProvider extends ChangeNotifier {
       _longitude = fix.longitude;
       _heading = fix.heading;
       _speed = fix.speed;
+      if (_diagnostics.isApproximateOnly) {
+        setLocationIssue(LocationIssueType.approximateOnly);
+      } else {
+        clearLocationIssue();
+      }
       unawaited(refreshAddress(force: true));
       notifyListeners();
+    } else {
+      await evaluateLocationState(fetchIfReady: false, markTimeoutOnReady: true);
     }
     return fix;
   }
@@ -343,11 +429,117 @@ class LocationProvider extends ChangeNotifier {
   Future<bool> promptLocationAccuracy() =>
       _locationService.promptLocationAccuracy();
 
+  Future<bool> openAppSettings() => _locationService.openAppSettings();
+
+  Future<bool> openLocationSettings() =>
+      _locationService.openLocationSettings();
+
   Future<bool> requestIgnoreBatteryOptimizations() =>
       _locationService.requestIgnoreBatteryOptimizations();
 
   Future<bool> openOemAutoStartSettings() =>
       _locationService.openOemAutoStartSettings();
+
+  /// Evaluates permissions, device location services, and GPS acquisition
+  /// status, updating [issueType] with the exact root cause if unavailable.
+  Future<LocationIssueType> evaluateLocationState({
+    bool fetchIfReady = true,
+    bool markTimeoutOnReady = false,
+  }) async {
+    try {
+      final permStatus = await _locationService.permissionStatus();
+      if (permStatus == null) {
+        // Headless unit test without native channel handler: do not emit
+        // spurious platform errors unless already set.
+        return _issueType;
+      }
+
+      final diag = await _locationService.getLocationDiagnostics();
+      _diagnostics = diag;
+
+      if (diag.isLocationCompletelyDisabled) {
+        setLocationIssue(LocationIssueType.serviceDisabled);
+        return _issueType;
+      }
+
+      if (diag.isPermissionPermanentlyDenied) {
+        setLocationIssue(LocationIssueType.permissionPermanentlyDenied);
+        return _issueType;
+      }
+
+      if (!permStatus) {
+        setLocationIssue(LocationIssueType.permissionDenied);
+        return _issueType;
+      }
+
+      if (diag.isApproximateOnly) {
+        setLocationIssue(LocationIssueType.approximateOnly);
+        return _issueType;
+      }
+
+      if (fetchIfReady) {
+        final res = await _locationService.fetchCurrentPositionDetailed();
+        if (res.isOk && res.point != null) {
+          _hasRealFix = true;
+          _latitude = res.point!.latitude;
+          _longitude = res.point!.longitude;
+          _heading = res.point!.heading;
+          _speed = res.point!.speed;
+          clearLocationIssue();
+          unawaited(refreshAddress(force: true));
+          notifyListeners();
+          return LocationIssueType.none;
+        } else {
+          final mapped = mapFetchStatusToIssueType(res.status);
+          setLocationIssue(mapped);
+          return mapped;
+        }
+      }
+
+      if (markTimeoutOnReady && !_hasRealFix) {
+        setLocationIssue(LocationIssueType.hardwareOrTimeout);
+        return _issueType;
+      }
+
+      if (_hasRealFix) {
+        clearLocationIssue();
+      }
+      return _issueType;
+    } catch (_) {
+      setLocationIssue(LocationIssueType.hardwareOrTimeout);
+      return _issueType;
+    }
+  }
+
+  /// Retries GPS acquisition and returns the resulting [LocationFetchResult].
+  Future<LocationFetchResult> retryLocationResolution() async {
+    final issue = await evaluateLocationState(fetchIfReady: true);
+    if (issue == LocationIssueType.none && _hasRealFix) {
+      return LocationFetchResult(
+        LocationFetchStatus.ok,
+        NativeLocationPoint(
+          latitude: _latitude,
+          longitude: _longitude,
+          heading: _heading,
+          speed: _speed,
+        ),
+      );
+    }
+    return LocationFetchResult(
+      switch (issue) {
+        LocationIssueType.none => LocationFetchStatus.ok,
+        LocationIssueType.serviceDisabled =>
+          LocationFetchStatus.serviceDisabled,
+        LocationIssueType.permissionDenied =>
+          LocationFetchStatus.permissionDenied,
+        LocationIssueType.permissionPermanentlyDenied =>
+          LocationFetchStatus.permissionPermanentlyDenied,
+        LocationIssueType.approximateOnly =>
+          LocationFetchStatus.approximateOnly,
+        LocationIssueType.hardwareOrTimeout => LocationFetchStatus.timeout,
+      },
+    );
+  }
 
   Future<bool> checkAndPromptOemFixIfNeeded(
     BuildContext context, {

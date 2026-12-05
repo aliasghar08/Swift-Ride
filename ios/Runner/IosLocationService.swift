@@ -1,6 +1,7 @@
 import Flutter
 import CoreLocation
 import Foundation
+import UIKit
 
 /// Dedicated native iOS Location service managing CoreLocation hardware lifecycle.
 /// Mirrors Android's NativeLocationService.kt architecture.
@@ -92,17 +93,30 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
             }
 
         case "getCurrentLocation":
-            let status = locationManager.authorizationStatus
-            if status == .denied || status == .restricted {
-                result(FlutterError(code: "PERMISSION_DENIED", message: "Location permission not granted.", details: nil))
+            guard CLLocationManager.locationServicesEnabled() else {
+                result(FlutterError(
+                    code: "LOCATION_SERVICES_DISABLED",
+                    message: "Location Services are turned off on this device.",
+                    details: nil
+                ))
                 return
             }
 
-            // 1. FAST-PATH: Return immediate valid cached location (< 120s old) instantly
-            // while simultaneously requesting a fresh GPS fix (mirroring Android's lastLocation + FusedClient)
+            let status = locationManager.authorizationStatus
+            if status == .denied || status == .restricted {
+                result(FlutterError(
+                    code: "PERMISSION_PERMANENTLY_DENIED",
+                    message: "Location permission is blocked in Settings.",
+                    details: nil
+                ))
+                return
+            }
+
+            // 1. FAST-PATH: Return immediate valid cached location (< 300s old, <= 300m accuracy)
+            // for older iPhones with slow GNSS cold starts while refining in the background.
             if let loc = locationManager.location ?? lastKnownLocation, loc.horizontalAccuracy >= 0 {
                 let age = abs(loc.timestamp.timeIntervalSinceNow)
-                if age < 120.0 && loc.horizontalAccuracy <= 1000.0 {
+                if age < 300.0 && loc.horizontalAccuracy <= 300.0 {
                     lastKnownLocation = loc
                     result(Self.serialize(loc))
                     // Trigger a background single-shot location request to refine accuracy silently
@@ -113,12 +127,10 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
                 }
             }
 
-            // 2. COLD START: Wait for GPS acquisition with an 8-second deadline
+            // 2. COLD START: Wait for GPS acquisition with a 12.0-second deadline for older iPhones
             let id = UUID()
             pendingLocationRequests.append((id: id, result: result))
 
-            // Queue pending request when authorization is not determined yet,
-            // automatically resuming inside locationManagerDidChangeAuthorization once granted
             if status == .notDetermined {
                 locationManager.requestWhenInUseAuthorization()
             } else if status == .authorizedWhenInUse || status == .authorizedAlways {
@@ -126,16 +138,19 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
                 locationManager.requestLocation()
             }
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12.0) { [weak self] in
                 guard let self = self else { return }
                 if let idx = self.pendingLocationRequests.firstIndex(where: { $0.id == id }) {
                     let req = self.pendingLocationRequests.remove(at: idx)
-                    if let fallback = self.locationManager.location ?? self.lastKnownLocation, fallback.horizontalAccuracy >= 0 {
-                        req.result(Self.serialize(fallback))
-                    } else if let fallback = self.locationManager.location ?? self.lastKnownLocation {
+                    if let fallback = self.locationManager.location ?? self.lastKnownLocation,
+                       fallback.horizontalAccuracy >= 0 && fallback.horizontalAccuracy <= 300.0 {
                         req.result(Self.serialize(fallback))
                     } else {
-                        req.result(FlutterError(code: "LOCATION_TIMEOUT", message: "No GPS fix within timeout.", details: nil))
+                        req.result(FlutterError(
+                            code: "GPS_HARDWARE_TIMEOUT",
+                            message: "No GPS fix received within 12 seconds.",
+                            details: nil
+                        ))
                     }
                 }
             }
@@ -210,6 +225,44 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
             IosGeocodingService.shared.cancelPendingGeocode()
             result(true)
 
+        case "getLocationDiagnostics":
+            let servicesEnabled = CLLocationManager.locationServicesEnabled()
+            let status = locationManager.authorizationStatus
+            let authorized = (status == .authorizedWhenInUse || status == .authorizedAlways)
+            let permanentlyDenied = (status == .denied || status == .restricted)
+            var isApproximate = false
+            if #available(iOS 14.0, *), authorized {
+                isApproximate = (locationManager.accuracyAuthorization == .reducedAccuracy)
+            }
+            result([
+                "manufacturer": "apple",
+                "model": UIDevice.current.model,
+                "sdkInt": 0,
+                "isTranssionXos": false,
+                "isAggressiveOem": false,
+                "isLocationEnabled": servicesEnabled,
+                "isDeviceOnlyMode": false,
+                "isGooglePlayServicesAvailable": false,
+                "isPermissionPermanentlyDenied": permanentlyDenied,
+                "gpsProviderEnabled": servicesEnabled,
+                "networkProviderEnabled": servicesEnabled,
+                "hasFineLocation": authorized && !isApproximate,
+                "hasCoarseLocation": authorized,
+                "isApproximateOnly": isApproximate,
+                "isIgnoringBatteryOptimizations": true,
+            ])
+
+        case "openAppSettings", "openLocationSettings", "promptLocationAccuracy":
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                DispatchQueue.main.async {
+                    UIApplication.shared.open(url, options: [:]) { opened in
+                        result(opened)
+                    }
+                }
+            } else {
+                result(false)
+            }
+
         default:
             result(FlutterMethodNotImplemented)
         }
@@ -237,6 +290,8 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
         }
         let status = manager.authorizationStatus
         if status == .denied || status == .restricted {
+            failAllPendingLocationRequests(code: "PERMISSION_PERMANENTLY_DENIED", message: error.localizedDescription)
+        } else if status == .notDetermined {
             failAllPendingLocationRequests(code: "PERMISSION_DENIED", message: error.localizedDescription)
         }
     }
@@ -263,7 +318,7 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
             }
         }
         if status == .denied || status == .restricted {
-            failAllPendingLocationRequests(code: "PERMISSION_DENIED", message: "Location permission was denied.")
+            failAllPendingLocationRequests(code: "PERMISSION_PERMANENTLY_DENIED", message: "Location permission was denied in Settings.")
         }
     }
 

@@ -44,14 +44,10 @@
 -dontwarn com.google.android.gms.internal.ads.**
 -dontwarn com.google.android.ump.**
 
-# 5. TensorFlow Lite
--keep class org.tensorflow.lite.** { *; }
--dontwarn org.tensorflow.lite.**
-
-# 6. Google Play Core / Deferred Components
+# 5. Google Play Core / Deferred Components
 -dontwarn com.google.android.play.core.**
 
-# 7. Reflection & Crashlytics Line Numbers
+# 6. Reflection & Crashlytics Line Numbers
 -keepattributes *Annotation*
 -keepattributes SourceFile,LineNumberTable
 -keepattributes Signature

@@ -155,8 +155,11 @@ class RouteStep {
   final int distanceMeters;
   final String distanceText; // e.g. "1.5 km", "52 m"
   final double durationMin;
-  final String durationText; // e.g. "4 mins", "1 min"
+  final String durationText; // e.g. "4 min", "1 min"
   final String? roadName;
+  final String? landmarkCue; // Extracted "Pass by..." / "Near..." cue
+  final String? roundaboutExit; // e.g. "2nd Exit"
+  final String? highwayCode; // e.g. "M-2", "N-5"
   final LatLng? startLocation;
   final LatLng? endLocation;
   final String? encodedPolyline;
@@ -173,17 +176,112 @@ class RouteStep {
     required this.durationMin,
     required this.durationText,
     this.roadName,
+    this.landmarkCue,
+    this.roundaboutExit,
+    this.highwayCode,
     this.startLocation,
     this.endLocation,
     this.encodedPolyline,
     this.isToll = false,
   });
 
+  /// Clean bold primary action for turn banners and step cards.
+  String get primaryAction => primaryInstruction;
+
+  /// Effective step distance in meters (falling back to distanceKm * 1000).
+  double get effectiveDistanceMeters =>
+      distanceMeters > 0 ? distanceMeters.toDouble() : distanceKm * 1000.0;
+
+  /// Unified meter-first formatted distance (< 1,000 m in meters, >= 1,000 m in km).
+  String get formattedDistance =>
+      MapService.formatDistance(effectiveDistanceMeters);
+
   List<LatLng> get stepPoints {
     if (encodedPolyline != null && encodedPolyline!.isNotEmpty) {
       return PolylineService.decodePolyline(encodedPolyline!);
     }
     return const [];
+  }
+
+  static String? extractRoadName(String instruction) {
+    final ontoMatch = RegExp(
+      r'(?:onto|on|toward|towards|via)\s+([^,\n(]+)',
+      caseSensitive: false,
+    ).firstMatch(instruction);
+    if (ontoMatch != null) {
+      final candidate = ontoMatch.group(1)?.trim();
+      if (candidate != null && candidate.isNotEmpty) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  static String? extractLandmarkCue(String rawInstruction, String? secondary) {
+    final sources = [
+      if (secondary != null && secondary.trim().isNotEmpty) secondary.trim(),
+      rawInstruction,
+    ];
+    for (final src in sources) {
+      final match = RegExp(
+        r'((?:pass by|near|opposite|next to|adjacent to|beside)\s+[^\n·]+)',
+        caseSensitive: false,
+      ).firstMatch(src);
+      if (match != null) {
+        return match.group(1)?.trim();
+      }
+    }
+    return null;
+  }
+
+  static String? extractRoundaboutExit(String maneuver, String rawInstruction) {
+    final isRoundabout = maneuver.toUpperCase().contains('ROUNDABOUT') ||
+        rawInstruction.toLowerCase().contains('roundabout') ||
+        rawInstruction.toLowerCase().contains('traffic circle');
+    if (!isRoundabout) return null;
+
+    final ordinalMatch = RegExp(
+      r'\b(\d+(?:st|nd|rd|th))\s+exit\b',
+      caseSensitive: false,
+    ).firstMatch(rawInstruction);
+    if (ordinalMatch != null) {
+      return '${ordinalMatch.group(1)} Exit';
+    }
+
+    final exitNumMatch = RegExp(
+      r'\bexit\s+(\d+)\b',
+      caseSensitive: false,
+    ).firstMatch(rawInstruction);
+    if (exitNumMatch != null) {
+      final n = int.tryParse(exitNumMatch.group(1) ?? '');
+      if (n != null) {
+        return '${_ordinal(n)} Exit';
+      }
+    }
+    return null;
+  }
+
+  static String _ordinal(int n) {
+    if (n % 100 >= 11 && n % 100 <= 13) return '${n}th';
+    return switch (n % 10) {
+      1 => '${n}st',
+      2 => '${n}nd',
+      3 => '${n}rd',
+      _ => '${n}th',
+    };
+  }
+
+  static String? extractHighwayCode(String rawInstruction, String? roadName) {
+    final combined = '${roadName ?? ''} $rawInstruction';
+    final match = RegExp(
+      r'\b([MNEmne])[- ]?(\d{1,3})\b',
+    ).firstMatch(combined);
+    if (match != null) {
+      final prefix = match.group(1)!.toUpperCase();
+      final numPart = match.group(2)!;
+      return '$prefix-$numPart';
+    }
+    return null;
   }
 
   factory RouteStep.fromJson(Map<dynamic, dynamic> json) {
@@ -216,11 +314,15 @@ class RouteStep {
 
     final locValues =
         json['localizedValues'] is Map ? json['localizedValues'] as Map : null;
-    final distText = (json['distanceText'] as String?) ??
-        (locValues?['distance'] is Map
-            ? locValues!['distance']['text'] as String?
-            : null) ??
-        (distKm >= 1.0 ? '${distKm.toStringAsFixed(1)} km' : '$distMeters m');
+    // Always enforce meter-first formatting from distanceMeters when < 1,000 m
+    // (never show Google's decimal km strings like "0.3 km" for short segments).
+    final distText = distMeters > 0
+        ? MapService.formatDistance(distMeters.toDouble())
+        : ((json['distanceText'] as String?) ??
+            (locValues?['distance'] is Map
+                ? locValues!['distance']['text'] as String?
+                : null) ??
+            MapService.formatDistance(distKm * 1000.0));
 
     var durMin = (json['durationMin'] as num?)?.toDouble() ?? 0.0;
     if (durMin == 0.0 && json['staticDuration'] is String) {
@@ -260,7 +362,13 @@ class RouteStep {
     final encPoly = (json['encodedPolyline'] as String?) ??
         (polyObj?['encodedPolyline'] as String?);
 
-    final roadName = (json['roadName'] as String?);
+    final roadName = (json['roadName'] as String?) ?? extractRoadName(primary);
+    final landmarkCue = (json['landmarkCue'] as String?) ??
+        extractLandmarkCue(rawInstruction, secondary);
+    final roundaboutExit = (json['roundaboutExit'] as String?) ??
+        extractRoundaboutExit(maneuver, rawInstruction);
+    final highwayCode = (json['highwayCode'] as String?) ??
+        extractHighwayCode(rawInstruction, roadName);
     final isToll = (json['isToll'] as bool?) ??
         rawInstruction.toLowerCase().contains('toll');
 
@@ -275,6 +383,9 @@ class RouteStep {
       durationMin: durMin,
       durationText: durText,
       roadName: roadName,
+      landmarkCue: landmarkCue,
+      roundaboutExit: roundaboutExit,
+      highwayCode: highwayCode,
       startLocation: startLoc,
       endLocation: endLoc,
       encodedPolyline: encPoly,
@@ -293,6 +404,9 @@ class RouteStep {
     'durationMin': durationMin,
     'durationText': durationText,
     'roadName': roadName,
+    'landmarkCue': landmarkCue,
+    'roundaboutExit': roundaboutExit,
+    'highwayCode': highwayCode,
     'startLocation': startLocation != null
         ? {'latitude': startLocation!.latitude, 'longitude': startLocation!.longitude}
         : null,
@@ -332,6 +446,12 @@ class RouteOption {
     required this.economics,
     this.isEstimated = false,
   });
+
+  /// Unified meter-first formatted total route distance.
+  String get formattedDistance => MapService.formatDistance(distanceKm * 1000.0);
+
+  /// Alias for [formattedDistance].
+  String get distanceText => formattedDistance;
 
   factory RouteOption.fromJson(
     Map<dynamic, dynamic> json,
@@ -432,6 +552,52 @@ class MapService {
   factory MapService() => _instance;
   static MapService get instance => _instance;
   MapService._internal();
+
+  /// Unified meter-first distance formatter:
+  /// - `< 100 m`: rounded to nearest 5 m with a minimum of 10 m (`"45 m"`).
+  /// - `100 <= m < 1000`: rounded to nearest 10 m (`"320 m"`, `"990 m"`).
+  /// - `>= 1000 m`: kilometers with 1 decimal, stripping trailing `.0` (`"1 km"`, `"1.4 km"`).
+  static String formatDistance(double meters) {
+    if (meters.isNaN || meters.isInfinite || meters <= 0) {
+      return '10 m';
+    }
+    if (meters < 100.0) {
+      final rounded = math.max(10, (meters / 5.0).round() * 5);
+      return '$rounded m';
+    }
+    if (meters < 1000.0) {
+      final rounded = math.min(990, (meters / 10.0).round() * 10);
+      return '$rounded m';
+    }
+    final km = meters / 1000.0;
+    final fixed = km.toStringAsFixed(1);
+    if (fixed.endsWith('.0')) {
+      return '${fixed.substring(0, fixed.length - 2)} km';
+    }
+    return '$fixed km';
+  }
+
+  /// Spoken distance helper for TTS announcements (uses meters under 1 km).
+  static String formatSpokenDistance(double meters) {
+    if (meters.isNaN || meters.isInfinite || meters <= 0) {
+      return '10 meters';
+    }
+    if (meters < 100.0) {
+      final rounded = math.max(10, (meters / 5.0).round() * 5);
+      return '$rounded meters';
+    }
+    if (meters < 1000.0) {
+      final rounded = math.min(990, (meters / 10.0).round() * 10);
+      return '$rounded meters';
+    }
+    final km = meters / 1000.0;
+    final fixed = km.toStringAsFixed(1);
+    if (fixed.endsWith('.0')) {
+      final intPart = fixed.substring(0, fixed.length - 2);
+      return intPart == '1' ? '1 kilometer' : '$intPart kilometers';
+    }
+    return '$fixed kilometers';
+  }
 
   /// Centralized Google Maps API key for direct Google Places & Geocoding REST calls.
   /// On iOS & Android, uses the working key with Places API (New) enabled.
@@ -2658,12 +2824,12 @@ class MapService {
                     secondaryInstruction: streetName.isNotEmpty ? streetName : null,
                     distanceKm: sDistKm,
                     distanceMeters: sDistMeters,
-                    distanceText: sDistKm >= 1.0
-                        ? '${sDistKm.toStringAsFixed(1)} km'
-                        : '$sDistMeters m',
+                    distanceText: MapService.formatDistance(sDistMeters.toDouble()),
                     durationMin: sDurMin,
-                    durationText: '${sDurMin.ceil()} mins',
+                    durationText: '${sDurMin.ceil()} min',
                     roadName: streetName.isNotEmpty ? streetName : null,
+                    roundaboutExit: RouteStep.extractRoundaboutExit(maneuverCode, instruction),
+                    highwayCode: RouteStep.extractHighwayCode(instruction, streetName.isNotEmpty ? streetName : null),
                     startLocation: startLoc,
                     encodedPolyline: s['geometry'] as String?,
                   ),
@@ -2770,7 +2936,7 @@ class MapService {
           secondaryInstruction: 'Estimated ${distKm.toStringAsFixed(1)} km',
           distanceKm: distKm,
           distanceMeters: (distKm * 1000).round(),
-          distanceText: '${distKm.toStringAsFixed(1)} km',
+          distanceText: MapService.formatDistance(distKm * 1000.0),
           durationMin: durMin,
           durationText: '${durMin.round()} mins',
           startLocation: origin,
@@ -3074,7 +3240,7 @@ class MapService {
               secondaryInstruction: 'Stay in lane · Milestone reached at $completedKm km',
               distanceKm: segmentDist,
               distanceMeters: (segmentDist * 1000).round(),
-              distanceText: '${segmentDist.toStringAsFixed(1)} km',
+              distanceText: MapService.formatDistance(segmentDist * 1000.0),
               durationMin: segmentDur,
               durationText: '${segmentDur.round()} mins',
               roadName: step.roadName,

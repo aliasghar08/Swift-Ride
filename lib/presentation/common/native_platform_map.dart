@@ -3,6 +3,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import '../../core/services/runtime_device_profiler.dart';
 import '../../services/native_map_service.dart';
 
 export '../../services/native_map_service.dart';
@@ -50,10 +51,22 @@ class _NativePlatformMapState extends State<NativePlatformMap> with WidgetsBindi
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    RuntimeDeviceProfiler.instance.addListener(_onProfilerChanged);
+  }
+
+  void _onProfilerChanged() {
+    final ctrl = _controller;
+    if (ctrl == null) return;
+    final profiler = RuntimeDeviceProfiler.instance;
+    ctrl.setBuildingsEnabled(profiler.enable3dMapBuildings);
+    if (widget.polylines.isNotEmpty) {
+      ctrl.setPolylines(widget.polylines);
+    }
   }
 
   @override
   void dispose() {
+    RuntimeDeviceProfiler.instance.removeListener(_onProfilerChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -74,6 +87,8 @@ class _NativePlatformMapState extends State<NativePlatformMap> with WidgetsBindi
         'initialZoom': widget.initialZoom,
         'darkMode': widget.darkMode,
         'showTraffic': widget.showTraffic,
+        'enable3dBuildings':
+            RuntimeDeviceProfiler.instance.enable3dMapBuildings,
         if (widget.mapStyle != null) 'mapStyle': widget.mapStyle,
       };
 

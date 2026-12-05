@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../domain/models/location_point_model.dart';
@@ -139,16 +140,37 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
     }
 
     if (targetLoc != null && _mapController != null) {
+      final bearing = _computeStepBearing(step, targetLoc);
       _mapController?.animateCamera(
         CameraUpdate.newCameraPosition(
           CameraPosition(
             target: targetLoc,
             zoom: 17.0,
             tilt: 25,
+            bearing: bearing,
           ),
         ),
       );
     }
+  }
+
+  double _computeStepBearing(RouteStep step, LatLng fallbackStart) {
+    final start = step.startLocation ??
+        (step.stepPoints.isNotEmpty ? step.stepPoints.first : fallbackStart);
+    final end = step.endLocation ??
+        (step.stepPoints.length >= 2 ? step.stepPoints.last : null);
+    if (end == null ||
+        (start.latitude == end.latitude && start.longitude == end.longitude)) {
+      return 0.0;
+    }
+    final lat1 = start.latitude * math.pi / 180.0;
+    final lat2 = end.latitude * math.pi / 180.0;
+    final dLng = (end.longitude - start.longitude) * math.pi / 180.0;
+    final y = math.sin(dLng) * math.cos(lat2);
+    final x = math.cos(lat1) * math.sin(lat2) -
+        math.sin(lat1) * math.cos(lat2) * math.cos(dLng);
+    final brng = math.atan2(y, x) * 180.0 / math.pi;
+    return (brng + 360.0) % 360.0;
   }
 
   void _clearFocusedStep(RouteOption? route) {
@@ -382,7 +404,7 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
             ),
             infoWindow: InfoWindow(
               title: step.primaryInstruction,
-              snippet: step.secondaryInstruction ?? step.distanceText,
+              snippet: step.secondaryInstruction ?? step.formattedDistance,
             ),
           ),
         );
@@ -535,7 +557,7 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
                                         borderRadius: BorderRadius.circular(6),
                                       ),
                                       child: Text(
-                                        '${selected.distanceKm.toStringAsFixed(1)} km',
+                                        selected.formattedDistance,
                                         style: const TextStyle(
                                           color: Colors.white,
                                           fontSize: 13,
@@ -724,19 +746,27 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
                       )
                     else
                       // 2. Continuous Vertical Navigation Timeline
-                      ...List.generate(selected.steps.length, (idx) {
-                        final step = selected.steps[idx];
-                        final isFocused = _selectedStepIndex == idx;
-                        final isLast = idx == selected.steps.length - 1;
+                      ...() {
+                        double cumMeters = 0.0;
+                        double cumMinutes = 0.0;
+                        return List.generate(selected.steps.length, (idx) {
+                          final step = selected.steps[idx];
+                          cumMeters += step.effectiveDistanceMeters;
+                          cumMinutes += step.durationMin;
+                          final isFocused = _selectedStepIndex == idx;
+                          final isLast = idx == selected.steps.length - 1;
 
-                        return _buildStepItem(
-                          step: step,
-                          stepIndex: idx,
-                          isFocused: isFocused,
-                          isLast: isLast,
-                          onTap: () => _focusStep(idx, selected),
-                        );
-                      }),
+                          return _buildStepItem(
+                            step: step,
+                            stepIndex: idx,
+                            isFocused: isFocused,
+                            isLast: isLast,
+                            cumulativeDistanceMeters: cumMeters,
+                            cumulativeDurationMin: cumMinutes,
+                            onTap: () => _focusStep(idx, selected),
+                          );
+                        });
+                      }(),
 
                     // 3. Destination Arrival Landmark Card (Google Maps Style)
                     _buildArrivalCard(etaTimeStr),
@@ -864,6 +894,44 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
                           ),
                         ),
                       ),
+                      // Full Route reset pill when zoomed into an individual turn
+                      if (_selectedStepIndex != null) ...[
+                        const SizedBox(width: 8),
+                        Material(
+                          key: const Key('route_preview_full_route_pill'),
+                          color: AppTheme.primaryNavy.withValues(alpha: 0.90),
+                          borderRadius: BorderRadius.circular(20),
+                          elevation: 4,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: () => _clearFocusedStep(selected),
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.fit_screen_rounded,
+                                    color: AppTheme.accentCyan,
+                                    size: 16,
+                                  ),
+                                  SizedBox(width: 5),
+                                  Text(
+                                    'Full Route',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
               ],
@@ -1008,7 +1076,7 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
-                          step.distanceText,
+                          step.formattedDistance,
                           style: const TextStyle(
                             color: AppTheme.accentCyan,
                             fontSize: 12,
@@ -1157,6 +1225,8 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
     required int stepIndex,
     required bool isFocused,
     required bool isLast,
+    double cumulativeDistanceMeters = 0.0,
+    double cumulativeDurationMin = 0.0,
     required VoidCallback onTap,
   }) {
     return InkWell(
@@ -1177,31 +1247,59 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Timeline connector + maneuver icon
+            // Timeline connector + step number + maneuver icon
             Column(
               children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: isFocused
-                        ? AppTheme.accentCyan
-                        : AppTheme.slateMuted.withValues(alpha: 0.25),
-                    shape: BoxShape.circle,
-                    boxShadow: isFocused
-                        ? [
-                            BoxShadow(
-                              color: AppTheme.accentCyan.withValues(alpha: 0.4),
-                              blurRadius: 8,
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Icon(
-                    _maneuverIcon(step.maneuver),
-                    color: isFocused ? AppTheme.primaryNavy : AppTheme.accentCyan,
-                    size: 18,
-                  ),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: isFocused
+                            ? AppTheme.accentCyan
+                            : AppTheme.slateMuted.withValues(alpha: 0.25),
+                        shape: BoxShape.circle,
+                        boxShadow: isFocused
+                            ? [
+                                BoxShadow(
+                                  color: AppTheme.accentCyan.withValues(alpha: 0.4),
+                                  blurRadius: 8,
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: Icon(
+                        _maneuverIcon(step.maneuver),
+                        color: isFocused ? AppTheme.primaryNavy : AppTheme.accentCyan,
+                        size: 18,
+                      ),
+                    ),
+                    Positioned(
+                      top: -4,
+                      left: -4,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: isFocused ? Colors.white : AppTheme.primaryNavy,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: AppTheme.accentCyan.withValues(alpha: 0.6),
+                            width: 1,
+                          ),
+                        ),
+                        child: Text(
+                          '${stepIndex + 1}',
+                          style: TextStyle(
+                            color: isFocused ? AppTheme.primaryNavy : AppTheme.accentCyan,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 Container(
                   width: 2.5,
@@ -1233,7 +1331,8 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
                     ),
 
                     // Secondary cues & landmarks (Signature Google Maps details)
-                    if (step.secondaryInstruction != null) ...[
+                    if (step.secondaryInstruction != null &&
+                        step.secondaryInstruction != step.landmarkCue) ...[
                       const SizedBox(height: 3),
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1267,7 +1366,7 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
                       spacing: 6,
                       runSpacing: 4,
                       children: [
-                        // Distance pill
+                        // Distance & duration pill
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 7,
@@ -1278,7 +1377,7 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
                             borderRadius: BorderRadius.circular(5),
                           ),
                           child: Text(
-                            'In ${step.distanceText} · ${step.durationText}',
+                            '${step.formattedDistance} · ~${step.durationText}',
                             style: const TextStyle(
                               color: AppTheme.accentCyan,
                               fontSize: 11.5,
@@ -1286,6 +1385,78 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
                             ),
                           ),
                         ),
+
+                        // Roundabout exit badge
+                        if (step.roundaboutExit != null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.accentCyan.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(
+                                color: AppTheme.accentCyan.withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Text(
+                              step.roundaboutExit!,
+                              style: const TextStyle(
+                                color: AppTheme.accentCyan,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+
+                        // Highway shield badge
+                        if (step.highwayCode != null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF10B981).withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(
+                                color: const Color(0xFF10B981).withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Text(
+                              step.highwayCode!,
+                              style: const TextStyle(
+                                color: Color(0xFF34D399),
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+
+                        // Landmark cue chip
+                        if (step.landmarkCue != null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFBBF24).withValues(alpha: 0.15),
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(
+                                color: const Color(0xFFFBBF24).withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Text(
+                              step.landmarkCue!,
+                              style: const TextStyle(
+                                color: Color(0xFFFBBF24),
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
 
                         // Toll indicator
                         if (step.isToll)
@@ -1328,6 +1499,27 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
                               style: const TextStyle(
                                 color: Colors.white70,
                                 fontSize: 10.5,
+                              ),
+                            ),
+                          ),
+
+                        // Cumulative distance / ETA indicator for major turns
+                        if (cumulativeDistanceMeters >= 500 || isLast)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              'Total ${MapService.formatDistance(cumulativeDistanceMeters)} · ${cumulativeDurationMin.round()} min',
+                              style: const TextStyle(
+                                color: Colors.white54,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w500,
                               ),
                             ),
                           ),

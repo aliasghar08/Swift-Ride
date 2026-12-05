@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/services/runtime_device_profiler.dart';
 
 /// Reusable staggered entrance animation widget that gracefully cascades
 /// UI elements into view with combined fade, subtle upward slide, and scale transitions.
@@ -112,23 +113,54 @@ class _PulsingGlowWidgetState extends State<PulsingGlowWidget>
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(vsync: this, duration: widget.duration)
-      ..repeat(reverse: true);
+    _controller = AnimationController(vsync: this, duration: widget.duration);
+    if (RuntimeDeviceProfiler.instance.enableContinuousAnimations) {
+      _controller.repeat(reverse: true);
+    }
 
     _glowAnimation = Tween<double>(
       begin: widget.minSpread,
       end: widget.maxSpread,
     ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
+
+    RuntimeDeviceProfiler.instance.addListener(_onProfilerChanged);
+  }
+
+  void _onProfilerChanged() {
+    if (!mounted) return;
+    if (RuntimeDeviceProfiler.instance.enableContinuousAnimations) {
+      if (!_controller.isAnimating) {
+        _controller.repeat(reverse: true);
+      }
+    } else {
+      if (_controller.isAnimating) {
+        _controller.stop();
+      }
+    }
+    setState(() {});
   }
 
   @override
   void dispose() {
+    RuntimeDeviceProfiler.instance.removeListener(_onProfilerChanged);
     _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!RuntimeDeviceProfiler.instance.enableContinuousAnimations) {
+      return Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(100),
+          border: Border.all(
+            color: widget.glowColor.withValues(alpha: 0.45),
+            width: 1.0,
+          ),
+        ),
+        child: widget.child,
+      );
+    }
     return AnimatedBuilder(
       animation: _glowAnimation,
       builder: (context, child) {

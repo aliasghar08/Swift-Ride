@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'core/provider/custom_provider.dart';
 import 'core/routing/app_router.dart';
+import 'core/services/runtime_device_profiler.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_provider.dart';
 import 'providers/admin_provider.dart';
@@ -50,42 +51,58 @@ Future<void> main() async {
     ).timeout(const Duration(milliseconds: 2500));
 
     if (!kIsWeb) {
-      FirebaseFirestore.instance.settings = const Settings(
+      unawaited(RuntimeDeviceProfiler.instance.initialize());
+      FirebaseFirestore.instance.settings = Settings(
         persistenceEnabled: true,
-        cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
+        cacheSizeBytes: RuntimeDeviceProfiler.instance.firestoreCacheMaxBytes,
       );
     }
-
-    // App Check is non-blocking so Play Integrity token generation never impedes
-    // application startup or causes ANR dialogs on devices with slow Play Services.
-    FirebaseAppCheck.instance.activate(
-      providerAndroid: kDebugMode
-          ? const AndroidDebugProvider()
-          : const AndroidPlayIntegrityProvider(),
-      providerApple: kDebugMode
-          ? const AppleDebugProvider()
-          : const AppleDeviceCheckProvider(),
-    ).then((_) {
-      debugPrint('[AppCheck] Activated successfully');
-    }).catchError((appCheckError) {
-      debugPrint('[AppCheck] Non-fatal App Check initialization notice: $appCheckError');
-    });
   } catch (e) {
     debugPrint('[FirebaseInit] Running in local/test profile: $e');
   }
 
-  // Trigger non-blocking background services immediately after the first frame has rendered,
-  // without artificial delays, keeping frame rendering fluid and non-blocking.
+  // Stagger non-critical post-frame startup warmups sequentially (1.5s, 3.0s, 4.5s)
+  // with strict 6s timeouts so cold-boot frames remain responsive on low-RAM devices.
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    debugPrint('[Main] First UI frame rendered successfully. Triggering background services...');
-    FuelPriceService().fetchLivePrices();
-    AdService.instance.initialize().catchError((adErr) {
-      debugPrint('[AdService] Background init notice: $adErr');
+    debugPrint('[Main] First UI frame rendered. Scheduling staggered warmups...');
+    Future<void>.delayed(const Duration(milliseconds: 1500), () async {
+      try {
+        await PushNotificationService.instance
+            .initialize(onNotificationTap: AppRouter.handleNotificationTap)
+            .timeout(const Duration(seconds: 6));
+      } catch (pushErr) {
+        debugPrint('[FCM] PushNotificationService init notice: $pushErr');
+      }
     });
-    PushNotificationService.instance.initialize(
-      onNotificationTap: AppRouter.handleNotificationTap,
-    ).catchError((pushErr) {
-      debugPrint('[FCM] PushNotificationService init notice: $pushErr');
+    Future<void>.delayed(const Duration(milliseconds: 3000), () async {
+      try {
+        await FuelPriceService()
+            .fetchLivePrices()
+            .timeout(const Duration(seconds: 6));
+      } catch (fuelErr) {
+        debugPrint('[FuelPrice] Warmup notice: $fuelErr');
+      }
+    });
+    Future<void>.delayed(const Duration(milliseconds: 4500), () async {
+      try {
+        await FirebaseAppCheck.instance
+            .activate(
+              providerAndroid: kDebugMode
+                  ? const AndroidDebugProvider()
+                  : const AndroidPlayIntegrityProvider(),
+              providerApple: kDebugMode
+                  ? const AppleDebugProvider()
+                  : const AppleDeviceCheckProvider(),
+            )
+            .timeout(const Duration(seconds: 6));
+      } catch (appCheckError) {
+        debugPrint('[AppCheck] Non-fatal App Check notice: $appCheckError');
+      }
+      try {
+        await AdService.instance.initialize().timeout(const Duration(seconds: 6));
+      } catch (adErr) {
+        debugPrint('[AdService] Background init notice: $adErr');
+      }
     });
   });
 

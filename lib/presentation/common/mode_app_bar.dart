@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/provider/custom_provider.dart';
 import '../../core/routing/app_router.dart';
+import '../../core/services/runtime_device_profiler.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../domain/models/user_role.dart';
@@ -37,7 +38,9 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final c = AppColors.of(context);
 
-    final useBlur = defaultTargetPlatform != TargetPlatform.android;
+    final profiler = RuntimeDeviceProfiler.instance;
+    final useBlur = profiler.enableBackdropBlur &&
+        defaultTargetPlatform != TargetPlatform.android;
     final barBg = Container(
       decoration: BoxDecoration(
         color: useBlur ? c.mapChrome : c.surface.withValues(alpha: 0.96),

@@ -50,6 +50,7 @@ class NativeMapView(
     private val initialZoom = (args?.get("initialZoom") as? Number)?.toFloat() ?: 15.0f
     private val isDark = args?.get("darkMode") as? Boolean ?: false
     private val showTraffic = args?.get("showTraffic") as? Boolean ?: true
+    private val enable3dBuildings = args?.get("enable3dBuildings") as? Boolean ?: true
     private val mapStyleJson = args?.get("mapStyle") as? String
 
     init {
@@ -105,7 +106,8 @@ class NativeMapView(
             map.isMyLocationEnabled = false
         } catch (_: SecurityException) {}
         map.isTrafficEnabled = showTraffic
-        map.isBuildingsEnabled = true
+        map.isBuildingsEnabled = enable3dBuildings
+        map.isIndoorEnabled = enable3dBuildings
 
         if (!mapStyleJson.isNullOrBlank()) {
             try {
@@ -303,6 +305,13 @@ class NativeMapView(
             "setTrafficEnabled" -> {
                 val enabled = call.argument<Boolean>("enabled") ?: false
                 map?.isTrafficEnabled = enabled
+                result.success(true)
+            }
+
+            "setBuildingsEnabled" -> {
+                val enabled = call.argument<Boolean>("enabled") ?: true
+                map?.isBuildingsEnabled = enabled
+                map?.isIndoorEnabled = enabled
                 result.success(true)
             }
 

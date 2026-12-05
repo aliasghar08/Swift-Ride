@@ -1,11 +1,15 @@
 package com.dartnexuslab.swiftride
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -13,6 +17,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.speech.tts.TextToSpeech
@@ -25,6 +30,7 @@ import com.android.installreferrer.api.InstallReferrerStateListener
 import com.android.installreferrer.api.ReferrerDetails
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.util.Locale
 import java.util.UUID
@@ -40,6 +46,12 @@ class MainActivity : FlutterFragmentActivity(), TextToSpeech.OnInitListener {
     private val audioChannel = "com.swiftride.app/audio"
     private val referralChannel = "com.dartnexuslab.swiftride/referral"
     private val referralChannelApp = "com.swiftride.app/referral"
+    private val deviceHealthChannel = "com.dartnexuslab.swiftride/device_health"
+    private val deviceHealthEventChannel = "com.dartnexuslab.swiftride/device_health_events"
+
+    private var deviceHealthEventSink: EventChannel.EventSink? = null
+    private var powerSaveReceiver: BroadcastReceiver? = null
+    private var thermalStatusListener: Any? = null
 
     private var referralMethodChannel: MethodChannel? = null
     private var pendingReferralCode: String? = null
@@ -546,6 +558,133 @@ class MainActivity : FlutterFragmentActivity(), TextToSpeech.OnInitListener {
         val refChan2 = MethodChannel(messenger, referralChannelApp)
         refChan2.setMethodCallHandler(refHandler)
         referralMethodChannel = refChan1
+
+        // 11. Native Device Health & Condition Profiler Channel
+        MethodChannel(messenger, deviceHealthChannel).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getDeviceSpecs" -> result.success(buildDeviceHealthSnapshot())
+                else -> result.notImplemented()
+            }
+        }
+
+        EventChannel(messenger, deviceHealthEventChannel).setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    deviceHealthEventSink = events
+                    registerDeviceHealthMonitors()
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    unregisterDeviceHealthMonitors()
+                    deviceHealthEventSink = null
+                }
+            }
+        )
+    }
+
+    private fun buildDeviceHealthSnapshot(
+        event: String? = null,
+        trimLevel: Int? = null
+    ): Map<String, Any> {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+
+        val thermal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                pm?.currentThermalStatus ?: 0
+            } catch (_: Exception) {
+                0
+            }
+        } else {
+            0
+        }
+
+        val map = mutableMapOf<String, Any>(
+            "totalRamBytes" to memInfo.totalMem,
+            "availRamBytes" to memInfo.availMem,
+            "isLowRamDevice" to (am?.isLowRamDevice ?: false),
+            "cpuCores" to Runtime.getRuntime().availableProcessors(),
+            "sdkInt" to Build.VERSION.SDK_INT,
+            "manufacturer" to Build.MANUFACTURER.lowercase(Locale.US),
+            "model" to Build.MODEL,
+            "isPowerSaveMode" to (pm?.isPowerSaveMode ?: false),
+            "thermalStatus" to thermal
+        )
+        if (event != null) map["event"] = event
+        if (trimLevel != null) map["trimLevel"] = trimLevel
+        return map
+    }
+
+    private fun registerDeviceHealthMonitors() {
+        if (powerSaveReceiver == null) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (intent?.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
+                        runOnUiThread {
+                            deviceHealthEventSink?.success(
+                                buildDeviceHealthSnapshot(event = "power_save_changed")
+                            )
+                        }
+                    }
+                }
+            }
+            powerSaveReceiver = receiver
+            try {
+                registerReceiver(
+                    receiver,
+                    IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+                )
+            } catch (_: Exception) {}
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermalStatusListener == null) {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val listener = PowerManager.OnThermalStatusChangedListener { status ->
+                runOnUiThread {
+                    val snapshot = buildDeviceHealthSnapshot(event = "thermal_changed")
+                        .toMutableMap()
+                    snapshot["thermalStatus"] = status
+                    deviceHealthEventSink?.success(snapshot)
+                }
+            }
+            thermalStatusListener = listener
+            try {
+                pm?.addThermalStatusListener(listener)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun unregisterDeviceHealthMonitors() {
+        powerSaveReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (_: Exception) {}
+        }
+        powerSaveReceiver = null
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val listener = thermalStatusListener as? PowerManager.OnThermalStatusChangedListener
+            if (listener != null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                try {
+                    pm?.removeThermalStatusListener(listener)
+                } catch (_: Exception) {}
+            }
+        }
+        thermalStatusListener = null
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            runOnUiThread {
+                deviceHealthEventSink?.success(
+                    buildDeviceHealthSnapshot(event = "memory_pressure", trimLevel = level)
+                )
+            }
+        }
     }
 
     private fun readDouble(prefs: android.content.SharedPreferences, key: String): Double? {
@@ -612,6 +751,7 @@ class MainActivity : FlutterFragmentActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        unregisterDeviceHealthMonitors()
         tts?.shutdown()
         nativeLocationService?.onActivityDestroyed()
         super.onDestroy()

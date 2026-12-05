@@ -12,6 +12,10 @@ class NativeChannelConstants {
   static const String mapChannel = 'com.swiftride.app/map';
   static const String referralChannel = 'com.dartnexuslab.swiftride/referral';
   static const String referralChannelApp = 'com.swiftride.app/referral';
+  static const String deviceHealthMethodChannel =
+      'com.dartnexuslab.swiftride/device_health';
+  static const String deviceHealthEventChannel =
+      'com.dartnexuslab.swiftride/device_health_events';
 
   // Location methods
   static const String methodGetCurrentLocation = 'getCurrentLocation';

@@ -64,7 +64,9 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
     super.init()
 
     mapView.delegate = self
-    mapView.isBuildingsEnabled = true
+    let enable3dBuildings = params?["enable3dBuildings"] as? Bool ?? true
+    mapView.isBuildingsEnabled = enable3dBuildings
+    mapView.isIndoorEnabled = enable3dBuildings
     mapView.isMyLocationEnabled = false
     mapView.settings.myLocationButton = false
     mapView.settings.compassButton = false
@@ -270,6 +272,12 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
     case "setTrafficEnabled":
       let enabled = (call.arguments as? [String: Any])?["enabled"] as? Bool ?? false
       mapView.isTrafficEnabled = enabled
+      result(true)
+
+    case "setBuildingsEnabled":
+      let enabled = (call.arguments as? [String: Any])?["enabled"] as? Bool ?? true
+      mapView.isBuildingsEnabled = enabled
+      mapView.isIndoorEnabled = enabled
       result(true)
 
     case "setMapStyle":

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/services/runtime_device_profiler.dart';
 import 'coordinate_parser.dart';
 import 'polyline_service.dart';
 
@@ -580,10 +581,30 @@ class NativeMapController {
 
   Future<void> setPolylines(Set<Polyline> polylines) async {
     try {
-      final list = polylines.map((p) => p.toJson()).toList();
+      final maxPts = RuntimeDeviceProfiler.instance.maxPolylinePoints;
+      final list = polylines.map((p) {
+        final decimated = PolylineSimplifier.decimate(p.points, maxPts);
+        return Polyline(
+          polylineId: p.polylineId,
+          points: decimated,
+          color: p.color,
+          width: p.width,
+          geodesic: p.geodesic,
+          patterns: p.patterns,
+          zIndex: p.zIndex,
+        ).toJson();
+      }).toList();
       await _channel.invokeMethod('setPolylines', {'polylines': list});
     } catch (e) {
       debugPrint('[NativeMapController] setPolylines failed: $e');
+    }
+  }
+
+  Future<void> setBuildingsEnabled(bool enabled) async {
+    try {
+      await _channel.invokeMethod('setBuildingsEnabled', {'enabled': enabled});
+    } catch (e) {
+      debugPrint('[NativeMapController] setBuildingsEnabled failed: $e');
     }
   }
 
@@ -635,6 +656,70 @@ class NativeMapController {
 
 /// Backwards compatibility alias
 typedef GoogleMapController = NativeMapController;
+
+class PolylineSimplifier {
+  /// Simplifies a polyline to at most [maxPoints] vertices using Douglas-Peucker
+  /// decimation (with iterative tolerance escalation if needed).
+  static List<LatLng> decimate(List<LatLng> points, int maxPoints) {
+    if (points.length <= maxPoints || maxPoints < 2) return points;
+
+    double tolerance = 0.00005; // ~5m
+    var simplified = _douglasPeucker(points, tolerance);
+    while (simplified.length > maxPoints && tolerance < 0.05) {
+      tolerance *= 1.8;
+      simplified = _douglasPeucker(points, tolerance);
+    }
+    if (simplified.length <= maxPoints) return simplified;
+
+    // Uniform stride fallback preserving start and end
+    final out = <LatLng>[points.first];
+    final step = (simplified.length - 1) / (maxPoints - 1);
+    for (int i = 1; i < maxPoints - 1; i++) {
+      out.add(simplified[(i * step).round()]);
+    }
+    out.add(points.last);
+    return out;
+  }
+
+  static List<LatLng> _douglasPeucker(List<LatLng> pts, double epsilon) {
+    if (pts.length < 3) return pts;
+    double maxDist = 0.0;
+    int index = 0;
+    final start = pts.first;
+    final end = pts.last;
+
+    for (int i = 1; i < pts.length - 1; i++) {
+      final d = _perpendicularDist(pts[i], start, end);
+      if (d > maxDist) {
+        maxDist = d;
+        index = i;
+      }
+    }
+
+    if (maxDist > epsilon) {
+      final left = _douglasPeucker(pts.sublist(0, index + 1), epsilon);
+      final right = _douglasPeucker(pts.sublist(index), epsilon);
+      return [...left.sublist(0, left.length - 1), ...right];
+    }
+    return [start, end];
+  }
+
+  static double _perpendicularDist(LatLng p, LatLng a, LatLng b) {
+    final dx = b.longitude - a.longitude;
+    final dy = b.latitude - a.latitude;
+    if (dx == 0 && dy == 0) {
+      final px = p.longitude - a.longitude;
+      final py = p.latitude - a.latitude;
+      return math.sqrt(px * px + py * py);
+    }
+    final num = (dy * p.longitude -
+            dx * p.latitude +
+            b.longitude * a.latitude -
+            b.latitude * a.longitude)
+        .abs();
+    return num / math.sqrt(dy * dy + dx * dx);
+  }
+}
 
 /// Service interacting with native platform MethodChannels for
 /// Map utilities, location telemetry, and reverse geocoding.

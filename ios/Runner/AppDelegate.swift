@@ -21,6 +21,7 @@ import Network
   private var mapService: NativeMapService?
   private var pendingReferralCode: String?
   private var referralMethodChannel: FlutterMethodChannel?
+  private var deviceHealthStreamHandler: DeviceHealthStreamHandler?
 
   override func application(
     _ application: UIApplication,
@@ -365,6 +366,22 @@ import Network
     }
     referralChannel1.setMethodCallHandler(referralHandler)
     referralChannel2.setMethodCallHandler(referralHandler)
+
+    // 10. Device Health & Condition Profiler Channel
+    let deviceHealthChannel = FlutterMethodChannel(name: "com.dartnexuslab.swiftride/device_health", binaryMessenger: binaryMessenger)
+    deviceHealthChannel.setMethodCallHandler { (call: FlutterMethodCall, result: @escaping FlutterResult) in
+      switch call.method {
+      case "getDeviceSpecs":
+        result(DeviceHealthStreamHandler.buildSnapshot())
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
+    let deviceHealthEvents = FlutterEventChannel(name: "com.dartnexuslab.swiftride/device_health_events", binaryMessenger: binaryMessenger)
+    let streamHandler = DeviceHealthStreamHandler()
+    self.deviceHealthStreamHandler = streamHandler
+    deviceHealthEvents.setStreamHandler(streamHandler)
   }
 
   private func startSpeechRecognition(result: @escaping FlutterResult) {
@@ -445,5 +462,74 @@ import Network
     recognitionRequest = nil
     recognitionTask?.cancel()
     recognitionTask = nil
+  }
+}
+
+private final class DeviceHealthStreamHandler: NSObject, FlutterStreamHandler {
+  private var eventSink: FlutterEventSink?
+  private var observers: [NSObjectProtocol] = []
+
+  static func buildSnapshot(event: String? = nil) -> [String: Any] {
+    let info = ProcessInfo.processInfo
+    let totalRam = Int64(info.physicalMemory)
+    var availRam: Int64 = 0
+    if #available(iOS 13.0, *) {
+      availRam = Int64(os_proc_available_memory())
+    }
+    var dict: [String: Any] = [
+      "totalRamBytes": totalRam,
+      "availRamBytes": availRam,
+      "isLowRamDevice": totalRam <= 2_147_483_648,
+      "cpuCores": info.processorCount,
+      "sdkInt": 0,
+      "manufacturer": "apple",
+      "isPowerSaveMode": info.isLowPowerModeEnabled,
+      "thermalStatus": info.thermalState.rawValue,
+    ]
+    if let event = event {
+      dict["event"] = event
+    }
+    return dict
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    self.eventSink = events
+    let center = NotificationCenter.default
+
+    observers.append(center.addObserver(
+      forName: UIApplication.didReceiveMemoryWarningNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      self?.eventSink?(Self.buildSnapshot(event: "memory_pressure"))
+    })
+
+    observers.append(center.addObserver(
+      forName: ProcessInfo.thermalStateDidChangeNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      self?.eventSink?(Self.buildSnapshot(event: "thermal_changed"))
+    })
+
+    observers.append(center.addObserver(
+      forName: Notification.Name.NSProcessInfoPowerStateDidChange,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      self?.eventSink?(Self.buildSnapshot(event: "power_save_changed"))
+    })
+
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    let center = NotificationCenter.default
+    for obs in observers {
+      center.removeObserver(obs)
+    }
+    observers.removeAll()
+    eventSink = nil
+    return nil
   }
 }

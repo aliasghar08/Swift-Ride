@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:tflite_flutter/tflite_flutter.dart';
+import '../../core/services/runtime_device_profiler.dart';
 import '../../domain/models/trip_economics_model.dart';
 import '../../domain/models/vehicle_type.dart';
 
@@ -21,10 +22,21 @@ class PricingMLService {
   Interpreter? _economicsInterpreter;
   bool _isEconomicsInitialized = false;
   bool _isEconomicsLoading = false;
+  bool _modelDisabledForSession = false;
   String? _activeModelVersion;
 
   String get activeModelVersion => _activeModelVersion ?? 'bundled_v1';
   bool get isUsingOtaModel => _activeModelVersion != null && _activeModelVersion != 'bundled_v1';
+  bool get isModelDisabledForSession => _modelDisabledForSession;
+
+  @visibleForTesting
+  void resetSessionForTesting() {
+    _modelDisabledForSession = false;
+    _isInitialized = false;
+    _isEconomicsInitialized = false;
+    _interpreter = null;
+    _economicsInterpreter = null;
+  }
 
   // Single-target Pricing model normalization bounds
   static const double _distMin = 1.0;
@@ -82,13 +94,19 @@ class PricingMLService {
 
   /// Loads the single-target TFLite fare model from bundled app assets
   Future<void> initialize() async {
-    if (_isInitialized || _isLoading) return;
+    if (_modelDisabledForSession || _isInitialized || _isLoading) return;
     _isLoading = true;
     try {
-      _interpreter = await Interpreter.fromAsset('assets/ml/pricing_model.tflite');
+      final options = InterpreterOptions()
+        ..threads = RuntimeDeviceProfiler.instance.tfliteThreads;
+      _interpreter = await Interpreter.fromAsset(
+        'assets/ml/pricing_model.tflite',
+        options: options,
+      );
       _isInitialized = true;
       debugPrint('[PricingMLService] TensorFlow Lite pricing model loaded successfully.');
     } catch (e) {
+      _modelDisabledForSession = true;
       debugPrint('[PricingMLService] Notice: Could not load TFLite model ($e). Using algorithmic fallback.');
     } finally {
       _isLoading = false;
@@ -97,12 +115,17 @@ class PricingMLService {
 
   /// Loads the multi-output TFLite economics neural network from app assets or optional OTA path
   Future<void> initializeEconomics({String? otaModelPath, Map<String, dynamic>? manifest}) async {
-    if (_isEconomicsInitialized || _isEconomicsLoading) return;
+    if (_modelDisabledForSession || _isEconomicsInitialized || _isEconomicsLoading) return;
     _isEconomicsLoading = true;
     try {
+      final options = InterpreterOptions()
+        ..threads = RuntimeDeviceProfiler.instance.tfliteThreads;
       if (otaModelPath != null && otaModelPath.isNotEmpty && File(otaModelPath).existsSync()) {
         try {
-          _economicsInterpreter = Interpreter.fromFile(File(otaModelPath));
+          _economicsInterpreter = Interpreter.fromFile(
+            File(otaModelPath),
+            options: options,
+          );
           _isEconomicsInitialized = true;
           _activeModelVersion = manifest?['version']?.toString() ?? 'ota_dynamic';
           debugPrint('[PricingMLService] OTA Economics model ($activeModelVersion) loaded successfully.');
@@ -112,11 +135,15 @@ class PricingMLService {
         }
       }
 
-      _economicsInterpreter = await Interpreter.fromAsset('assets/ml/economics_model.tflite');
+      _economicsInterpreter = await Interpreter.fromAsset(
+        'assets/ml/economics_model.tflite',
+        options: options,
+      );
       _isEconomicsInitialized = true;
       _activeModelVersion = 'bundled_v1';
       debugPrint('[PricingMLService] Multi-output Economics TFLite model loaded successfully.');
     } catch (e) {
+      _modelDisabledForSession = true;
       debugPrint('[PricingMLService] Notice: Could not load economics TFLite model ($e). Using algorithmic physics fallback.');
     } finally {
       _isEconomicsLoading = false;
@@ -240,6 +267,7 @@ class PricingMLService {
           return math.max(minFloor, rounded.toDouble());
         }
       } catch (e) {
+        _modelDisabledForSession = true;
         debugPrint('[PricingMLService] Inference error ($e), using calibrated fallback.');
       }
     }
@@ -293,7 +321,7 @@ class PricingMLService {
     double? fuelAverageKmPerL,
     double? platformFeeRate,
   }) async {
-    if (!_isEconomicsInitialized && !_isEconomicsLoading) {
+    if (!_modelDisabledForSession && !_isEconomicsInitialized && !_isEconomicsLoading) {
       await initializeEconomics();
     }
 
@@ -392,6 +420,7 @@ class PricingMLService {
           predictedFarePkr = predictedFarePkr * 0.68;
         }
       } catch (e) {
+        _modelDisabledForSession = true;
         debugPrint('[PricingMLService] Multi-output inference notice: $e. Falling back to calibrated physics.');
       }
     }

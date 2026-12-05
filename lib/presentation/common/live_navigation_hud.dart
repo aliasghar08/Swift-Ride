@@ -34,6 +34,7 @@ class LiveNavigationHud extends StatefulWidget {
   final ValueChanged<bool> onToggle3D;
   final ValueChanged<bool> onToggleTraffic;
   final VoidCallback? onExitNavigation;
+  final VoidCallback? onOffRoute;
 
   const LiveNavigationHud({
     super.key,
@@ -52,6 +53,7 @@ class LiveNavigationHud extends StatefulWidget {
     required this.onToggle3D,
     required this.onToggleTraffic,
     this.onExitNavigation,
+    this.onOffRoute,
   });
 
   @override
@@ -63,23 +65,93 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
   final NativeDeviceService _deviceService = NativeDeviceService();
 
   bool _isVoiceMuted = false;
-  int _lastAnnouncedStepIndex = -1;
+  int _currentStepIndex = 0;
+  final Map<int, Set<int>> _spokenMilestones = {};
+  int _consecutiveOffRouteUpdates = 0;
+  bool _isOffRoute = false;
+
+  @override
+  void didUpdateWidget(covariant LiveNavigationHud oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeRoute?.id != widget.activeRoute?.id) {
+      _currentStepIndex = 0;
+      _spokenMilestones.clear();
+      _consecutiveOffRouteUpdates = 0;
+      _isOffRoute = false;
+    }
+    if (oldWidget.currentVehicleLocation != widget.currentVehicleLocation ||
+        oldWidget.activeRoute?.id != widget.activeRoute?.id) {
+      _updateNavigationProgress();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _updateNavigationProgress(fromInit: true);
+  }
+
+  void _updateNavigationProgress({bool fromInit = false}) {
+    final route = widget.activeRoute;
+    if (route == null) return;
+
+    // 1. Auto-advance step when within 30m of current step endpoint
+    if (route.steps.isNotEmpty) {
+      if (_currentStepIndex >= route.steps.length) {
+        _currentStepIndex = route.steps.length - 1;
+      }
+      while (_currentStepIndex < route.steps.length - 1) {
+        final step = route.steps[_currentStepIndex];
+        final endTarget = step.endLocation ??
+            (step.stepPoints.isNotEmpty ? step.stepPoints.last : null);
+        if (endTarget != null &&
+            _distanceMeters(widget.currentVehicleLocation, endTarget) <= 30.0) {
+          _currentStepIndex++;
+        } else {
+          break;
+        }
+      }
+    }
+
+    // 2. Off-route check (> 55m from polyline for 2 consecutive updates)
+    if (route.polylinePoints.length >= 2) {
+      final distFromPoly = _minDistanceToPolylineMeters(
+        widget.currentVehicleLocation,
+        route.polylinePoints,
+      );
+      if (distFromPoly > 55.0) {
+        _consecutiveOffRouteUpdates++;
+        if (_consecutiveOffRouteUpdates >= 2 && !_isOffRoute) {
+          _isOffRoute = true;
+          widget.onOffRoute?.call();
+          if (!fromInit && mounted) setState(() {});
+        }
+      } else {
+        _consecutiveOffRouteUpdates = 0;
+        if (_isOffRoute) {
+          _isOffRoute = false;
+          if (!fromInit && mounted) setState(() {});
+        }
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final route = widget.activeRoute;
     final nextStepInfo = _calculateNextStep(route, widget.currentVehicleLocation);
     final nextStep = nextStepInfo.step;
+    final thenStep = nextStepInfo.thenStep;
     final distToStepMeters = nextStepInfo.distanceMeters;
 
-    // Trigger voice announcement when approaching next turn (<= 160m)
+    // Trigger voice announcement at 500m, 150m, and 30m milestones
     _maybeAnnounceStep(nextStepInfo);
 
     final trafficStatus = _getTrafficStatus(route);
 
     return Stack(
       children: [
-        // 1. Top Navigation Card (Turn Guidance Bar)
+        // 1. Top Navigation Card (Turn Guidance Bar + Next+Then + Off-Route)
         Positioned(
           top: 0,
           left: 0,
@@ -88,11 +160,57 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
             bottom: false,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: _buildTurnGuidanceBanner(
-                context,
-                nextStep: nextStep,
-                distanceMeters: distToStepMeters,
-                trafficStatus: trafficStatus,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildTurnGuidanceBanner(
+                    context,
+                    nextStep: nextStep,
+                    thenStep: thenStep,
+                    distanceMeters: distToStepMeters,
+                    trafficStatus: trafficStatus,
+                  ),
+                  if (_isOffRoute) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      key: const Key('hud_off_route_banner'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF991B1B),
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.3),
+                            blurRadius: 8,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.alt_route_rounded,
+                            color: Colors.white,
+                            size: 15,
+                          ),
+                          SizedBox(width: 6),
+                          Text(
+                            'Off route — Recalculating...',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           ),
@@ -149,16 +267,20 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
   Widget _buildTurnGuidanceBanner(
     BuildContext context, {
     required RouteStep? nextStep,
-    required int distanceMeters,
+    required RouteStep? thenStep,
+    required double distanceMeters,
     required _TrafficStatus trafficStatus,
   }) {
     final maneuver = nextStep?.maneuver ?? 'STRAIGHT';
-    final primaryInstruction = nextStep?.primaryInstruction ?? 'Head towards destination';
+    final primaryInstruction =
+        nextStep?.primaryAction ?? 'Head towards destination';
     final roadName = nextStep?.roadName ?? widget.destinationAddress;
+    final landmarkCue = nextStep?.landmarkCue;
+    final roundaboutExit = nextStep?.roundaboutExit;
+    final highwayCode = nextStep?.highwayCode;
+    final isToll = nextStep?.isToll ?? false;
 
-    final distanceStr = distanceMeters >= 1000
-        ? '${(distanceMeters / 1000.0).toStringAsFixed(1)} km'
-        : '$distanceMeters m';
+    final distanceStr = MapService.formatDistance(distanceMeters);
 
     return Container(
       decoration: BoxDecoration(
@@ -242,6 +364,42 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ],
+                    if (landmarkCue != null ||
+                        roundaboutExit != null ||
+                        highwayCode != null ||
+                        isToll) ...[
+                      const SizedBox(height: 5),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          if (roundaboutExit != null)
+                            _buildCueBadge(
+                              roundaboutExit,
+                              AppTheme.accentCyan,
+                              Icons.roundabout_left_rounded,
+                            ),
+                          if (highwayCode != null)
+                            _buildCueBadge(
+                              highwayCode,
+                              const Color(0xFF10B981),
+                              Icons.add_road_rounded,
+                            ),
+                          if (isToll)
+                            _buildCueBadge(
+                              'Toll',
+                              const Color(0xFFF59E0B),
+                              Icons.toll_rounded,
+                            ),
+                          if (landmarkCue != null)
+                            _buildCueBadge(
+                              landmarkCue,
+                              const Color(0xFFFBBF24),
+                              Icons.place_rounded,
+                            ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -286,6 +444,7 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
 
                   // Mute / Unmute Button
                   InkWell(
+                    key: const Key('hud_voice_mute_toggle'),
                     onTap: () {
                       _deviceService.triggerHaptic('selection');
                       setState(() => _isVoiceMuted = !_isVoiceMuted);
@@ -305,6 +464,50 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
               ),
             ],
           ),
+
+          if (thenStep != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              key: const Key('hud_then_banner'),
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: [
+                  const Text(
+                    'Then',
+                    style: TextStyle(
+                      color: AppTheme.accentCyan,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    _getManeuverIcon(thenStep.maneuver),
+                    color: Colors.white,
+                    size: 15,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '${thenStep.primaryAction} in ${thenStep.formattedDistance}',
+                      style: const TextStyle(
+                        color: Color(0xFFE2E8F0),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
 
           const SizedBox(height: 10),
           const Divider(height: 1, color: Colors.white12),
@@ -327,7 +530,7 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    '(${widget.remainingDistanceKm.toStringAsFixed(1)} km)',
+                    '(${MapService.formatDistance(widget.remainingDistanceKm * 1000.0)})',
                     style: const TextStyle(
                       color: Color(0xFF94A3B8),
                       fontSize: 13,
@@ -478,53 +681,97 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
     );
   }
 
-  /// Calculates the next upcoming turn step based on proximity
+  Widget _buildCueBadge(String text, Color color, IconData icon) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11, color: color),
+          const SizedBox(width: 4),
+          Text(
+            text,
+            style: TextStyle(
+              color: color,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Calculates the next upcoming turn step based on live GPS proximity
   _NextStepInfo _calculateNextStep(RouteOption? route, LatLng vehicleLoc) {
     if (route == null || route.steps.isEmpty) {
-      return const _NextStepInfo(step: null, distanceMeters: 450, stepIndex: 0);
+      return const _NextStepInfo(
+        step: null,
+        thenStep: null,
+        distanceMeters: 450,
+        stepIndex: 0,
+      );
     }
 
-    double minDistance = double.infinity;
-    int closestIndex = 0;
+    int idx = _currentStepIndex.clamp(0, route.steps.length - 1);
+    final currentStep = route.steps[idx];
+    final target = currentStep.endLocation ??
+        (currentStep.stepPoints.isNotEmpty
+            ? currentStep.stepPoints.last
+            : currentStep.startLocation);
 
-    for (int i = 0; i < route.steps.length; i++) {
-      final step = route.steps[i];
-      final target = step.startLocation ?? (step.stepPoints.isNotEmpty ? step.stepPoints.first : null);
-      if (target != null) {
-        final d = _distanceMeters(vehicleLoc, target);
-        if (d < minDistance) {
-          minDistance = d;
-          closestIndex = i;
-        }
-      }
+    double distMeters;
+    if (target != null) {
+      distMeters = _distanceMeters(vehicleLoc, target);
+    } else {
+      distMeters = currentStep.effectiveDistanceMeters;
     }
 
-    // If already at or past the closest step, navigate to the subsequent step
-    final nextIndex = (closestIndex < route.steps.length - 1 && minDistance < 40)
-        ? closestIndex + 1
-        : closestIndex;
-
-    final targetStep = route.steps[nextIndex];
-    final stepTarget = targetStep.startLocation ??
-        (targetStep.stepPoints.isNotEmpty ? targetStep.stepPoints.first : null);
-    final finalDist = stepTarget != null
-        ? _distanceMeters(vehicleLoc, stepTarget).round()
-        : targetStep.distanceMeters;
+    final thenStep =
+        (idx + 1 < route.steps.length) ? route.steps[idx + 1] : null;
 
     return _NextStepInfo(
-      step: targetStep,
-      distanceMeters: finalDist > 0 ? finalDist : 200,
-      stepIndex: nextIndex,
+      step: currentStep,
+      thenStep: thenStep,
+      distanceMeters: distMeters > 0 ? distMeters : currentStep.effectiveDistanceMeters,
+      stepIndex: idx,
     );
   }
 
   void _maybeAnnounceStep(_NextStepInfo info) {
     if (_isVoiceMuted || info.step == null) return;
-    if (info.distanceMeters <= 180 && _lastAnnouncedStepIndex != info.stepIndex) {
-      _lastAnnouncedStepIndex = info.stepIndex;
-      final distStr = info.distanceMeters <= 50 ? 'Now' : 'In ${info.distanceMeters} meters';
-      _audioService.speak('$distStr, ${info.step!.primaryInstruction}');
+    final spoken = _spokenMilestones.putIfAbsent(info.stepIndex, () => <int>{});
+    final dist = info.distanceMeters;
+
+    int? milestone;
+    if (dist <= 30 && !spoken.contains(30)) {
+      milestone = 30;
+    } else if (dist <= 150 && dist > 30 && !spoken.contains(150)) {
+      milestone = 150;
+    } else if (dist <= 500 && dist > 150 && !spoken.contains(500)) {
+      milestone = 500;
     }
+
+    if (milestone != null) {
+      spoken.add(milestone);
+      final spokenDist = MapService.formatSpokenDistance(dist);
+      final prefix = milestone <= 30 ? 'In $spokenDist' : 'In $spokenDist';
+      _audioService.speak('$prefix, ${info.step!.primaryAction}');
+    }
+  }
+
+  double _minDistanceToPolylineMeters(LatLng p, List<LatLng> polyline) {
+    double minDist = double.infinity;
+    for (final pt in polyline) {
+      final d = _distanceMeters(p, pt);
+      if (d < minDist) minDist = d;
+    }
+    return minDist;
   }
 
   _TrafficStatus _getTrafficStatus(RouteOption? route) {
@@ -595,11 +842,13 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
 
 class _NextStepInfo {
   final RouteStep? step;
-  final int distanceMeters;
+  final RouteStep? thenStep;
+  final double distanceMeters;
   final int stepIndex;
 
   const _NextStepInfo({
     required this.step,
+    required this.thenStep,
     required this.distanceMeters,
     required this.stepIndex,
   });

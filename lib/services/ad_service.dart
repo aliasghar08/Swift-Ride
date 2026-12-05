@@ -1,6 +1,11 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:gma_mediation_inmobi/gma_mediation_inmobi.dart';
+import 'package:gma_mediation_liftoffmonetize/gma_mediation_liftoffmonetize.dart';
+import 'package:gma_mediation_meta/gma_mediation_meta.dart';
+import 'package:gma_mediation_mintegral/gma_mediation_mintegral.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../domain/models/ride_status.dart';
 import '../domain/models/user_role.dart';
@@ -9,15 +14,24 @@ import 'native/native_storage_service.dart';
 /// Centralized ad visibility policy for Swift Ride.
 ///
 /// Core Rule:
-/// Ads are shown on EVERY screen, EXCEPT when isDriverMode == true AND the driver
-/// is actively driving:
-/// - Has an active trip in [RideStatus.accepted], [RideStatus.driverArrived], or [RideStatus.inProgress]
-/// - OR has the turn-by-turn navigation HUD / route actively running.
+/// - Inline Native Advanced cards appear on high-dwell non-map surfaces (Rider Idle sheet,
+///   Passenger Active Ride sheet, Trip Economics, Ride History, Driver Khata).
+/// - Docked bottom Adaptive Banners ([ReservedBottomAdBar]) render ONLY on full-screen,
+///   non-map utility routes ([utilityBannerRoutes]) and stay hidden (0 dp) on map/feed/auth/SOS screens.
+/// - Driver Cockpit (map), Fare Bidding, Auth, Admin, and Emergency SOS stay 100% ad-free.
 class AdVisibilityPolicy {
   AdVisibilityPolicy._();
 
-  /// Evaluates whether an ad should be displayed given user role, active ride status,
-  /// and navigation state.
+  /// Full-screen, non-map utility routes allowed to host [ReservedBottomAdBar].
+  static const Set<String> utilityBannerRoutes = {
+    'AddressSearchScreen',
+    'ProfileScreen',
+    'WalletScreen',
+    'SettingsScreen',
+  };
+
+  /// Evaluates whether general ads are permitted given user role, active ride status,
+  /// navigation state, and SOS state.
   static bool shouldShowAds({
     required UserRole? role,
     RideStatus? tripStatus,
@@ -44,10 +58,33 @@ class AdVisibilityPolicy {
       }
     }
 
-    // All Rider screens (idle, searching, bidding, active trip, history, profile),
-    // Auth, Onboarding, Settings, Vehicle Setup, Verification, Khata,
-    // and idle Drivers all show ads.
     return true;
+  }
+
+  /// Evaluates whether the docked [ReservedBottomAdBar] should render.
+  ///
+  /// Returns `true` ONLY on full-screen, non-map utility routes ([utilityBannerRoutes])
+  /// when [shouldShowAds] also permits ads.
+  static bool shouldShowBottomBanner({
+    required UserRole? role,
+    RideStatus? tripStatus,
+    bool isNavigationActive = false,
+    bool isSosActive = false,
+    bool isDriverMode = false,
+    bool isUtilityRoute = false,
+    String? routeName,
+  }) {
+    final allowedRoute = isUtilityRoute ||
+        (routeName != null && utilityBannerRoutes.contains(routeName));
+    if (!allowedRoute) return false;
+
+    return shouldShowAds(
+      role: role,
+      tripStatus: tripStatus,
+      isNavigationActive: isNavigationActive,
+      isSosActive: isSosActive,
+      isDriverMode: isDriverMode,
+    );
   }
 }
 
@@ -83,7 +120,13 @@ class AdService {
   int _prewarmRetryCount = 0;
   Timer? _prewarmRetryTimer;
 
+  NativeAd? _prewarmedNativeAd;
+  bool _isNativePrewarming = false;
+  int _nativePrewarmRetryCount = 0;
+  Timer? _nativePrewarmRetryTimer;
+
   BannerAd? get prewarmedBannerAd => _prewarmedBannerAd;
+  NativeAd? get prewarmedNativeAd => _prewarmedNativeAd;
 
   /// Returns and detaches the pre-warmed banner ad instance so a widget can mount it.
   BannerAd? consumePrewarmedBannerAd() {
@@ -91,6 +134,66 @@ class AdService {
     _prewarmedBannerAd = null;
     return ad;
   }
+
+  /// Returns and detaches the pre-warmed [TemplateType.small] native ad instance
+  /// so inline native cards render in 0ms on mount.
+  NativeAd? consumePrewarmedNativeAd() {
+    final ad = _prewarmedNativeAd;
+    _prewarmedNativeAd = null;
+    return ad;
+  }
+
+  /// Shared Swift Ride template styling for Native Advanced ads (`#141B2D` dark / `#FFFFFF` light).
+  static NativeTemplateStyle buildNativeTemplateStyle({
+    required TemplateType templateType,
+    required bool isDark,
+    Color? primaryTextColor,
+    Color? secondaryTextColor,
+    Color? tertiaryTextColor,
+  }) {
+    final cardBg = isDark ? const Color(0xFF141B2D) : Colors.white;
+    final primaryText =
+        primaryTextColor ?? (isDark ? Colors.white : const Color(0xFF0F172A));
+    final secondaryText = secondaryTextColor ??
+        (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569));
+    final tertiaryText = tertiaryTextColor ??
+        (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8));
+
+    return NativeTemplateStyle(
+      templateType: templateType,
+      mainBackgroundColor: cardBg,
+      cornerRadius: 16.0,
+      primaryTextStyle: NativeTemplateTextStyle(
+        textColor: primaryText,
+        size: templateType == TemplateType.medium ? 15.0 : 14.0,
+        style: NativeTemplateFontStyle.bold,
+      ),
+      secondaryTextStyle: NativeTemplateTextStyle(
+        textColor: secondaryText,
+        size: 12.0,
+        style: NativeTemplateFontStyle.normal,
+      ),
+      tertiaryTextStyle: NativeTemplateTextStyle(
+        textColor: tertiaryText,
+        size: 10.0,
+        style: NativeTemplateFontStyle.normal,
+      ),
+      callToActionTextStyle: NativeTemplateTextStyle(
+        textColor: Colors.white,
+        backgroundColor: const Color(0xFF2563EB),
+        size: 13.0,
+        style: NativeTemplateFontStyle.bold,
+      ),
+    );
+  }
+
+  /// Shared GPU-friendly [NativeAdOptions] preventing heavy video autoplay jank on MediaTek devices.
+  static NativeAdOptions get defaultNativeAdOptions => NativeAdOptions(
+        videoOptions: VideoOptions(
+          startMuted: true,
+          clickToExpandRequested: true,
+        ),
+      );
 
   /// Exposes SDK readiness directly so widgets can await without polling or sleeping.
   Future<void> ensureInitialized() => initialize();
@@ -105,19 +208,52 @@ class AdService {
     return _initFuture!;
   }
 
+  Future<void> _configureMediationConsent() async {
+    try {
+      await MobileAds.instance.updateRequestConfiguration(
+        RequestConfiguration(
+          ageRestrictedTreatment: AgeRestrictedTreatment.unspecified,
+        ),
+      );
+    } catch (e) {
+      debugPrint('[AdService] RequestConfiguration update skipped: $e');
+    }
+
+    // Liftoff Monetize (Vungle) exposes explicit GDPR/CCPA consent flags in Dart.
+    try {
+      final liftoff = GmaMediationLiftoffmonetize();
+      await liftoff.setGDPRStatus(true, '1.0');
+      await liftoff.setCCPAStatus(true);
+    } catch (e) {
+      debugPrint('[AdService] Liftoff consent configuration skipped: $e');
+    }
+
+    // Meta Audience Network, InMobi, and Mintegral adapters sync consent/ATT
+    // natively via the GMA SDK & UMP; instantiate markers to retain adapter bindings.
+    debugPrint(
+      '[AdService] Mediation adapters bound: '
+      '$GmaMediationMeta, $GmaMediationInMobi, $GmaMediationMintegral',
+    );
+  }
+
   Future<void> _doInitialize() async {
     try {
       if (!Platform.isAndroid && !Platform.isIOS) return;
-      debugPrint('[AdService] Starting non-blocking MobileAds initialization...');
+      debugPrint('[AdService] Configuring mediation consent & starting MobileAds initialization...');
+      await _configureMediationConsent();
       final initStatus = await MobileAds.instance.initialize();
       _initialized = true;
       debugPrint('[AdService] MobileAds initialized successfully. Adapters count: ${initStatus.adapterStatuses.length}');
       initStatus.adapterStatuses.forEach((key, status) {
-        debugPrint('[AdService] Adapter [$key]: state=${status.state}, desc=${status.description}');
+        final ready = status.state == AdapterInitializationState.ready;
+        debugPrint(
+          '[AdService] Adapter [$key]: state=${status.state} (ready=$ready), desc=${status.description}',
+        );
       });
 
-      // Background pre-warm first banner for instant zero-latency display
+      // Background pre-warm first banner and first small native ad for instant 0ms display
       prewarmBannerAd();
+      prewarmNativeAd();
     } catch (e) {
       debugPrint('[AdService] MobileAds initialization skipped or failed: $e');
     }
@@ -186,6 +322,79 @@ class AdService {
     debugPrint('[AdService] Scheduling banner prewarm reload in ${delaySeconds}s (attempt $_prewarmRetryCount/${retryBackoffSeconds.length}, code=${error?.code}, domain=${error?.domain})');
     _prewarmRetryTimer = Timer(Duration(seconds: delaySeconds), () {
       prewarmBannerAd(width: width);
+    });
+  }
+
+  /// Pre-warms a loaded [TemplateType.small] [NativeAd] in memory ahead of screen transitions.
+  Future<void> prewarmNativeAd({bool isDark = true}) async {
+    if (kIsWeb || _isNativePrewarming || _prewarmedNativeAd != null) return;
+    try {
+      if (!Platform.isAndroid && !Platform.isIOS) return;
+      if (NativeStorageService.isTestEnvironment) return;
+    } catch (_) {
+      return;
+    }
+
+    _isNativePrewarming = true;
+    try {
+      await ensureInitialized();
+      late final NativeAd prewarmAd;
+      prewarmAd = NativeAd(
+        adUnitId: nativeAdUnitId,
+        request: const AdRequest(),
+        nativeAdOptions: defaultNativeAdOptions,
+        nativeTemplateStyle: buildNativeTemplateStyle(
+          templateType: TemplateType.small,
+          isDark: isDark,
+        ),
+        listener: NativeAdListener(
+          onAdLoaded: (ad) {
+            debugPrint(
+              '[AdService] Pre-warmed native ad loaded successfully (${ad.responseInfo?.responseId}).',
+            );
+            _prewarmedNativeAd = prewarmAd;
+            _nativePrewarmRetryCount = 0;
+            _isNativePrewarming = false;
+          },
+          onAdImpression: (ad) {
+            debugPrint(
+              '[NativeAdCardWidget] Native ad impression recorded (${ad.responseInfo?.responseId}).',
+            );
+          },
+          onAdFailedToLoad: (ad, error) {
+            debugPrint(
+              '[AdService] Pre-warmed native ad failed to load: code=${error.code}, domain=${error.domain}, message=${error.message}',
+            );
+            ad.dispose();
+            _prewarmedNativeAd = null;
+            _isNativePrewarming = false;
+            _scheduleNativePrewarmRetry(isDark: isDark, error: error);
+          },
+        ),
+      );
+      prewarmAd.load();
+    } catch (e) {
+      _isNativePrewarming = false;
+      debugPrint('[AdService] Native prewarm error: $e');
+    }
+  }
+
+  void _scheduleNativePrewarmRetry({bool isDark = true, LoadAdError? error}) {
+    if (NativeStorageService.isTestEnvironment) return;
+    _nativePrewarmRetryTimer?.cancel();
+    if (_nativePrewarmRetryCount >= retryBackoffSeconds.length) {
+      debugPrint(
+        '[AdService] Max native prewarm retries reached ($_nativePrewarmRetryCount). Halting prewarm.',
+      );
+      return;
+    }
+    final delaySeconds = retryBackoffSeconds[_nativePrewarmRetryCount];
+    _nativePrewarmRetryCount++;
+    debugPrint(
+      '[AdService] Scheduling native prewarm reload in ${delaySeconds}s (attempt $_nativePrewarmRetryCount/${retryBackoffSeconds.length}, code=${error?.code}, domain=${error?.domain})',
+    );
+    _nativePrewarmRetryTimer = Timer(Duration(seconds: delaySeconds), () {
+      prewarmNativeAd(isDark: isDark);
     });
   }
 

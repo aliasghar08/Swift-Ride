@@ -30,7 +30,6 @@ import '../common/location_fallback_prompt.dart';
 import '../common/prominent_disclosure_dialog.dart';
 import '../common/google_map_view.dart';
 import '../common/map_markers.dart';
-import '../common/reserved_bottom_ad_bar.dart';
 import '../common/staggered_animation.dart';
 import '../rider/route_preview_screen.dart';
 import '../../services/location_models.dart';
@@ -96,7 +95,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
   double _lastStationaryLat = 0.0;
   double _lastStationaryLng = 0.0;
   double _bottomCardHeight = 0.0;
-  double _bottomAdHeight = 0.0;
+  final double _bottomAdHeight = 0.0;
   List<LatLng> _coPilotRoutePoints = const [];
 
   @override
@@ -741,14 +740,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
           key: _scaffoldKey,
           drawer: const DriverAnalyticsDrawer(),
           backgroundColor: c.canvas,
-          bottomNavigationBar: MeasureSize(
-            onChange: (size) {
-              if ((_bottomAdHeight - size.height).abs() > 1.0 && mounted) {
-                setState(() => _bottomAdHeight = size.height);
-              }
-            },
-            child: const ReservedBottomAdBar(),
-          ),
           body: Stack(
             children: [
               // 1. Dark Mode Real Google Maps View with Live Navigation

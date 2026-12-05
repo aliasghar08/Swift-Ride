@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:swiftride/presentation/common/ad_banner_widget.dart';
 import 'package:swiftride/presentation/common/native_ad_card_widget.dart';
 import 'package:swiftride/services/ad_service.dart';
@@ -57,13 +58,52 @@ void main() {
         const MaterialApp(
           home: Scaffold(
             body: Center(
-              child: NativeAdCardWidget(),
+              child: NativeAdCardWidget(templateType: TemplateType.small),
             ),
           ),
         ),
       );
 
       expect(find.byType(NativeAdCardWidget), findsOneWidget);
+    });
+
+    testWidgets('NativeAdCardWidget supports TemplateType.medium safely in test environment', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: NativeAdCardWidget(templateType: TemplateType.medium),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(NativeAdCardWidget), findsOneWidget);
+    });
+
+    test('Native ad prewarm cache and GPU-friendly options behave safely', () async {
+      final service = AdService.instance;
+      expect(service.prewarmedNativeAd, isNull);
+      expect(service.consumePrewarmedNativeAd(), isNull);
+      await expectLater(service.prewarmNativeAd(), completes);
+
+      final opts = AdService.defaultNativeAdOptions;
+      expect(opts.videoOptions?.startMuted, isTrue);
+      expect(opts.videoOptions?.clickToExpandRequested, isTrue);
+
+      final darkSmall = AdService.buildNativeTemplateStyle(
+        templateType: TemplateType.small,
+        isDark: true,
+      );
+      expect(darkSmall.templateType, TemplateType.small);
+      expect(darkSmall.mainBackgroundColor, const Color(0xFF141B2D));
+
+      final lightMedium = AdService.buildNativeTemplateStyle(
+        templateType: TemplateType.medium,
+        isDark: false,
+      );
+      expect(lightMedium.templateType, TemplateType.medium);
+      expect(lightMedium.mainBackgroundColor, Colors.white);
     });
   });
 }

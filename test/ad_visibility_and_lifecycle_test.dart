@@ -234,7 +234,7 @@ void main() {
             ),
             child: const Scaffold(
               body: Center(child: TextField()),
-              bottomNavigationBar: ReservedBottomAdBar(),
+              bottomNavigationBar: ReservedBottomAdBar(isUtilityRoute: true),
             ),
           ),
         ),
@@ -369,6 +369,59 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsNothing);
+    });
+
+    test('AdVisibilityPolicy.shouldShowBottomBanner allows ONLY utility routes and hides map/feed/auth/SOS', () {
+      for (final route in [
+        'AddressSearchScreen',
+        'ProfileScreen',
+        'WalletScreen',
+        'SettingsScreen',
+      ]) {
+        expect(
+          AdVisibilityPolicy.shouldShowBottomBanner(
+            role: UserRole.rider,
+            routeName: route,
+          ),
+          isTrue,
+        );
+      }
+
+      for (final route in [
+        'RiderHomeScreen',
+        'DriverHomeScreen',
+        'RoutePreviewScreen',
+        'RideHistoryScreen',
+        'DriverKhataSheet',
+        'PhoneAuthScreen',
+      ]) {
+        expect(
+          AdVisibilityPolicy.shouldShowBottomBanner(
+            role: UserRole.rider,
+            routeName: route,
+          ),
+          isFalse,
+        );
+      }
+
+      // Utility route still suppressed during Emergency SOS or active driving
+      expect(
+        AdVisibilityPolicy.shouldShowBottomBanner(
+          role: UserRole.rider,
+          routeName: 'AddressSearchScreen',
+          isSosActive: true,
+        ),
+        isFalse,
+      );
+      expect(
+        AdVisibilityPolicy.shouldShowBottomBanner(
+          role: UserRole.driver,
+          routeName: 'WalletScreen',
+          tripStatus: RideStatus.inProgress,
+          isDriverMode: true,
+        ),
+        isFalse,
+      );
     });
   });
 }

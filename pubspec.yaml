@@ -1,7 +1,7 @@
 name: swiftride
 description: "SwiftRide - 2% Commission Ride-Hailing Platform"
 publish_to: 'none'
-version: 2.0.0+53
+version: 2.0.1+55
 
 environment:
   sdk: ^3.13.4
@@ -20,6 +20,10 @@ dependencies:
   google_sign_in: ^6.2.2
   image_picker: ^1.2.4
   google_mobile_ads: ^9.2.0
+  gma_mediation_meta: ^1.7.2
+  gma_mediation_inmobi: ^2.4.1
+  gma_mediation_liftoffmonetize: ^1.6.0
+  gma_mediation_mintegral: ^2.2.0
 
 dev_dependencies:
   flutter_test:

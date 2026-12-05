@@ -2,22 +2,24 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../services/ad_service.dart';
 import '../../services/native/native_storage_service.dart';
 
 /// Reusable non-blocking Native Advanced Ad card widget.
 ///
-/// Designed for scrollable content feeds (e.g. RideHistoryScreen, DriverKhataSheet).
-/// Styled dynamically to match Swift Ride's dark and light surfaces and typography.
+/// Designed for high-dwell scrollable surfaces (Rider Idle sheet, Active Ride sheet,
+/// Trip Economics, Ride History, Driver Khata).
+/// Supports [TemplateType.small] (with 0ms pre-warmed cache) and [TemplateType.medium].
 /// Safely degrades to [SizedBox.shrink] on web, desktop, test runners, or when no ad fills.
 class NativeAdCardWidget extends StatefulWidget {
   final EdgeInsetsGeometry margin;
+  final TemplateType templateType;
 
   const NativeAdCardWidget({
     super.key,
     this.margin = const EdgeInsets.symmetric(vertical: 8),
+    this.templateType = TemplateType.small,
   });
 
   @override
@@ -56,6 +58,26 @@ class _NativeAdCardWidgetState extends State<NativeAdCardWidget> {
         _isLoading = false;
         return;
       }
+
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      if (widget.templateType == TemplateType.small) {
+        final prewarmed = AdService.instance.consumePrewarmedNativeAd();
+        if (prewarmed != null) {
+          debugPrint(
+            '[NativeAdCardWidget] Attaching pre-warmed native ad (${prewarmed.responseInfo?.responseId}).',
+          );
+          _nativeAd = prewarmed;
+          _isLoaded = true;
+          _isLoading = false;
+          if (mounted) {
+            setState(() {});
+          }
+          // Asynchronously replenish small native prewarm cache
+          AdService.instance.prewarmNativeAd(isDark: isDark);
+          return;
+        }
+      }
+
       _loadNativeAd();
     } catch (e) {
       _isLoading = false;
@@ -75,55 +97,40 @@ class _NativeAdCardWidgetState extends State<NativeAdCardWidget> {
           (isDark ? AppColors.dark : AppColors.light);
 
       final unitId = AdService.instance.nativeAdUnitId;
-      debugPrint('[NativeAdCardWidget] Loading NativeAd with adUnitId: $unitId (debug=$kDebugMode)');
-
-      final cardBg = isDark ? const Color(0xFF141B2D) : Colors.white;
-      final primaryText = isDark ? Colors.white : c.textPrimary;
-      final secondaryText = isDark ? const Color(0xFF94A3B8) : c.textSecondary;
-      final tertiaryText = isDark ? const Color(0xFF64748B) : c.textMuted;
+      debugPrint(
+        '[NativeAdCardWidget] Loading NativeAd (${widget.templateType.name}) with adUnitId: $unitId (debug=$kDebugMode)',
+      );
 
       _nativeAd = NativeAd(
         adUnitId: unitId,
         request: const AdRequest(),
-        nativeTemplateStyle: NativeTemplateStyle(
-          templateType: TemplateType.small,
-          mainBackgroundColor: cardBg,
-          cornerRadius: 16.0,
-          primaryTextStyle: NativeTemplateTextStyle(
-            textColor: primaryText,
-            size: 14.0,
-            style: NativeTemplateFontStyle.bold,
-          ),
-          secondaryTextStyle: NativeTemplateTextStyle(
-            textColor: secondaryText,
-            size: 12.0,
-            style: NativeTemplateFontStyle.normal,
-          ),
-          tertiaryTextStyle: NativeTemplateTextStyle(
-            textColor: tertiaryText,
-            size: 10.0,
-            style: NativeTemplateFontStyle.normal,
-          ),
-          callToActionTextStyle: NativeTemplateTextStyle(
-            textColor: Colors.white,
-            backgroundColor: AppTheme.primaryBlue,
-            size: 13.0,
-            style: NativeTemplateFontStyle.bold,
-          ),
+        nativeAdOptions: AdService.defaultNativeAdOptions,
+        nativeTemplateStyle: AdService.buildNativeTemplateStyle(
+          templateType: widget.templateType,
+          isDark: isDark,
+          primaryTextColor: isDark ? Colors.white : c.textPrimary,
+          secondaryTextColor: isDark ? const Color(0xFF94A3B8) : c.textSecondary,
+          tertiaryTextColor: isDark ? const Color(0xFF64748B) : c.textMuted,
         ),
         listener: NativeAdListener(
           onAdLoaded: (ad) {
-            debugPrint('[NativeAdCardWidget] Native ad loaded (${ad.responseInfo?.responseId}). Rendering card.');
+            debugPrint(
+              '[NativeAdCardWidget] Native ad loaded (${ad.responseInfo?.responseId}). Rendering card.',
+            );
             _isLoading = false;
             if (mounted) {
               setState(() => _isLoaded = true);
             }
           },
           onAdImpression: (ad) {
-            debugPrint('[NativeAdCardWidget] Native ad impression recorded (${ad.responseInfo?.responseId}).');
+            debugPrint(
+              '[NativeAdCardWidget] Native ad impression recorded (${ad.responseInfo?.responseId}).',
+            );
           },
           onAdFailedToLoad: (ad, error) {
-            debugPrint('[NativeAdCardWidget] Native ad failed to load: code=${error.code}, message=${error.message}');
+            debugPrint(
+              '[NativeAdCardWidget] Native ad failed to load: code=${error.code}, message=${error.message}',
+            );
             ad.dispose();
             _nativeAd = null;
             _isLoading = false;
@@ -156,12 +163,17 @@ class _NativeAdCardWidgetState extends State<NativeAdCardWidget> {
     final c = Theme.of(context).extension<AppColors>() ??
         (isDark ? AppColors.dark : AppColors.light);
 
+    final isMedium = widget.templateType == TemplateType.medium;
+    final minH = isMedium ? 280.0 : 90.0;
+    final maxH = isMedium ? 340.0 : 120.0;
+    final adH = isMedium ? 310.0 : 100.0;
+
     return Container(
       key: const Key('native_ad_card'),
       margin: widget.margin,
-      constraints: const BoxConstraints(
-        minHeight: 90,
-        maxHeight: 120,
+      constraints: BoxConstraints(
+        minHeight: minH,
+        maxHeight: maxH,
       ),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF141B2D) : Colors.white,
@@ -180,7 +192,7 @@ class _NativeAdCardWidgetState extends State<NativeAdCardWidget> {
       ),
       clipBehavior: Clip.antiAlias,
       child: SizedBox(
-        height: 100,
+        height: adH,
         child: AdWidget(ad: _nativeAd!),
       ),
     );

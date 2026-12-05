@@ -12,7 +12,16 @@ import 'ad_banner_widget.dart';
 /// prevents layout jumps by reserving an explicit, unobstructed bar, and strictly hides
 /// during active driving for drivers, emergency SOS, or when the keyboard is open.
 class ReservedBottomAdBar extends StatelessWidget {
-  const ReservedBottomAdBar({super.key});
+  /// Only full-screen, non-map utility routes (e.g. AddressSearchScreen, Profile,
+  /// Wallet, Settings) set this to `true` so maps stay 100% edge-to-edge.
+  final bool isUtilityRoute;
+  final String? routeName;
+
+  const ReservedBottomAdBar({
+    super.key,
+    this.isUtilityRoute = false,
+    this.routeName,
+  });
 
   /// The reserved height for the bottom ad slot (50 dp banner + 10 dp padding/border).
   static const double barHeight = 60.0;
@@ -34,12 +43,14 @@ class ReservedBottomAdBar extends StatelessWidget {
     final isKeyboardOpen = mediaQuery.viewInsets.bottom > 0;
     final bottomInset = mediaQuery.padding.bottom;
 
-    // Evaluate centralized visibility policy
-    final policyAllows = AdVisibilityPolicy.shouldShowAds(
+    // Evaluate centralized bottom-banner policy
+    final policyAllows = AdVisibilityPolicy.shouldShowBottomBanner(
       role: auth?.activeRole,
       tripStatus: rideProv?.currentRide?.status,
       isNavigationActive: rideProv?.isNavigationActive ?? false,
       isSosActive: rideProv?.activeSos != null,
+      isUtilityRoute: isUtilityRoute,
+      routeName: routeName,
     );
 
     final shouldHide = isKeyboardOpen || !policyAllows;

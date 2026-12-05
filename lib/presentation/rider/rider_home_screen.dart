@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import '../../core/provider/custom_provider.dart';
 import '../../core/theme/app_theme.dart';
@@ -32,7 +33,7 @@ import '../common/glass_container.dart';
 import '../common/google_map_view.dart';
 import '../common/location_fallback_prompt.dart';
 import '../common/map_markers.dart';
-import '../common/reserved_bottom_ad_bar.dart';
+import '../common/native_ad_card_widget.dart';
 import '../common/staggered_animation.dart';
 import '../view_models/responsive_layout_helper.dart';
 import '../view_models/rider_view_model.dart';
@@ -74,7 +75,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
   bool _isFallbackPromptOpen = false;
   double _topHeaderHeight = 0.0;
   double _bottomSheetHeight = 0.0;
-  double _bottomAdHeight = 0.0;
+  final double _bottomAdHeight = 0.0;
 
   // Choose on Map & Camera Pinning State
   bool _isPinningOnMap = false;
@@ -801,14 +802,6 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
         final isAskAiDocked = askAiMode == AskAiDisplayMode.dockedInHeader;
 
         return Scaffold(
-          bottomNavigationBar: MeasureSize(
-            onChange: (size) {
-              if ((_bottomAdHeight - size.height).abs() > 1.0 && mounted) {
-                setState(() => _bottomAdHeight = size.height);
-              }
-            },
-            child: const ReservedBottomAdBar(),
-          ),
           body: Stack(
             children: [
               Listener(
@@ -1220,6 +1213,33 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   ),
                 ),
               ],
+
+              if (!_isPinningOnMap &&
+                  !_viewModel.isPinMode &&
+                  currentRide == null &&
+                  _viewModel.dropoffLocation == null)
+                SafeArea(
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: layout.maxCardWidth,
+                      ),
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          layout.horizontalPadding,
+                          12,
+                          layout.horizontalPadding,
+                          layout.scale(12),
+                        ),
+                        child: const NativeAdCardWidget(
+                          templateType: TemplateType.small,
+                          margin: EdgeInsets.zero,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
 
               if (!_isPinningOnMap &&
                   !_viewModel.isPinMode &&
@@ -3244,6 +3264,13 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                 ),
               ),
             ],
+            const SizedBox(height: 12),
+            NativeAdCardWidget(
+              templateType: MediaQuery.sizeOf(context).height >= 700
+                  ? TemplateType.medium
+                  : TemplateType.small,
+              margin: EdgeInsets.zero,
+            ),
             ],
           ),
         ),

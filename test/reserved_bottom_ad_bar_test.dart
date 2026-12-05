@@ -20,6 +20,8 @@ void main() {
     required AuthProvider auth,
     DriverProvider? driver,
     RideProvider? ride,
+    bool isUtilityRoute = true,
+    String? routeName,
   }) {
     return MaterialApp(
       home: CustomMultiProvider(
@@ -39,9 +41,12 @@ void main() {
                   child: child,
                 ),
         ],
-        child: const Scaffold(
-          body: Center(child: Text('Main Content')),
-          bottomNavigationBar: ReservedBottomAdBar(),
+        child: Scaffold(
+          body: const Center(child: Text('Main Content')),
+          bottomNavigationBar: ReservedBottomAdBar(
+            isUtilityRoute: isUtilityRoute,
+            routeName: routeName,
+          ),
         ),
       ),
     );
@@ -248,6 +253,64 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsNothing);
+    });
+
+    testWidgets('Hides (0 dp) on full-bleed map, feed, and auth routes when isUtilityRoute is false', (tester) async {
+      final user = AppUser(
+        id: 'rider_1',
+        phone: '+923001234567',
+        fullName: 'Rider User',
+        role: UserRole.rider,
+        createdAt: DateTime.now(),
+      );
+      final auth = AuthProvider(initialUser: user, initialRole: UserRole.rider);
+
+      for (final route in [
+        'RiderHomeScreen',
+        'DriverHomeScreen',
+        'RoutePreviewScreen',
+        'RideHistoryScreen',
+        'DriverKhataSheet',
+        'PhoneAuthScreen',
+      ]) {
+        await tester.pumpWidget(
+          buildTestHost(
+            auth: auth,
+            isUtilityRoute: false,
+            routeName: route,
+          ),
+        );
+        await tester.pump();
+        expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsNothing);
+      }
+    });
+
+    testWidgets('Shows 60 dp bar on named utility routes', (tester) async {
+      final user = AppUser(
+        id: 'rider_1',
+        phone: '+923001234567',
+        fullName: 'Rider User',
+        role: UserRole.rider,
+        createdAt: DateTime.now(),
+      );
+      final auth = AuthProvider(initialUser: user, initialRole: UserRole.rider);
+
+      for (final route in [
+        'AddressSearchScreen',
+        'ProfileScreen',
+        'WalletScreen',
+        'SettingsScreen',
+      ]) {
+        await tester.pumpWidget(
+          buildTestHost(
+            auth: auth,
+            isUtilityRoute: false,
+            routeName: route,
+          ),
+        );
+        await tester.pump();
+        expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsOneWidget);
+      }
     });
   });
 }

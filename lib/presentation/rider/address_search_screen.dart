@@ -731,7 +731,8 @@ class _AddressSearchScreenState extends State<AddressSearchScreen> {
     return Scaffold(
       backgroundColor: c.canvas,
       resizeToAvoidBottomInset: true,
-      bottomNavigationBar: isKeyboardOpen ? null : const ReservedBottomAdBar(),
+      bottomNavigationBar:
+          isKeyboardOpen ? null : const ReservedBottomAdBar(isUtilityRoute: true),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,

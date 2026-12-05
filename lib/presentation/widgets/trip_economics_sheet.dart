@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../domain/models/trip_economics_model.dart';
 import '../../domain/models/vehicle_type.dart';
 import '../../services/fuel_price_service.dart';
 import '../../services/pricing_ml_service.dart';
+import '../common/native_ad_card_widget.dart';
 import '../view_models/responsive_layout_helper.dart';
 
 /// Modal bottom sheet and inline card displaying real-time trip economics:
@@ -853,6 +855,12 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
                   fontWeight: FontWeight.w700,
                 ),
               ),
+            ),
+
+            const SizedBox(height: 12),
+            const NativeAdCardWidget(
+              templateType: TemplateType.medium,
+              margin: EdgeInsets.zero,
             ),
           ],
         ),

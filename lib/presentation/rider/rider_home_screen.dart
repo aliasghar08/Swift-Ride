@@ -26,6 +26,7 @@ import '../../services/map_service.dart';
 import '../../services/coordinate_parser.dart';
 
 import '../common/prominent_disclosure_dialog.dart';
+import '../common/adaptive_ask_ai_button.dart';
 import '../common/confirm_action.dart';
 import '../common/glass_container.dart';
 import '../common/google_map_view.dart';
@@ -71,6 +72,9 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
   Timer? _locDebounceTimer;
   int _lastShownIssueVersion = -1;
   bool _isFallbackPromptOpen = false;
+  double _topHeaderHeight = 0.0;
+  double _bottomSheetHeight = 0.0;
+  double _bottomAdHeight = 0.0;
 
   // Choose on Map & Camera Pinning State
   bool _isPinningOnMap = false;
@@ -774,8 +778,37 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
           );
         }
 
+        final screenHeight = MediaQuery.sizeOf(context).height;
+        final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+        final isPinning = _isPinningOnMap || _viewModel.isPinMode;
+        final isNavigating = currentRide != null;
+        final effectiveBottomHeight =
+            (!isPinning && (currentRide != null || _viewModel.dropoffLocation != null))
+                ? (_bottomSheetHeight > 0 ? _bottomSheetHeight : screenHeight * 0.45)
+                : 0.0;
+        final askAiMode = AdaptiveAskAiButton.resolveDisplayMode(
+          availableMapGap: AdaptiveAskAiButton.computeAvailableMapGap(
+            screenHeight: screenHeight,
+            topHeaderHeight: _topHeaderHeight,
+            bottomCardHeight: effectiveBottomHeight,
+            bottomAdInset: _bottomAdHeight,
+            keyboardInset: keyboardInset,
+          ),
+          isPinningOnMap: isPinning,
+          isNavigating: isNavigating,
+          keyboardInset: keyboardInset,
+        );
+        final isAskAiDocked = askAiMode == AskAiDisplayMode.dockedInHeader;
+
         return Scaffold(
-          bottomNavigationBar: const ReservedBottomAdBar(),
+          bottomNavigationBar: MeasureSize(
+            onChange: (size) {
+              if ((_bottomAdHeight - size.height).abs() > 1.0 && mounted) {
+                setState(() => _bottomAdHeight = size.height);
+              }
+            },
+            child: const ReservedBottomAdBar(),
+          ),
           body: Stack(
             children: [
               Listener(
@@ -1090,19 +1123,27 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                           horizontal: layout.horizontalPadding,
                           vertical: layout.scale(8),
                         ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _buildAddressCard(layout),
-                            if (locProv.isApproximateOnly) ...[
-                              SizedBox(height: layout.scale(6)),
-                              _buildApproximateLocationBanner(layout),
+                        child: MeasureSize(
+                          onChange: (size) {
+                            if ((_topHeaderHeight - size.height).abs() > 1.0 &&
+                                mounted) {
+                              setState(() => _topHeaderHeight = size.height);
+                            }
+                          },
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _buildAddressCard(layout),
+                              if (locProv.isApproximateOnly) ...[
+                                SizedBox(height: layout.scale(6)),
+                                _buildApproximateLocationBanner(layout),
+                              ],
+                              if (_waitingForGps) ...[
+                                SizedBox(height: layout.scale(6)),
+                                _buildGpsBanner(layout),
+                              ],
                             ],
-                            if (_waitingForGps) ...[
-                              SizedBox(height: layout.scale(6)),
-                              _buildGpsBanner(layout),
-                            ],
-                          ],
+                          ),
                         ),
                       ),
                     ),
@@ -1184,23 +1225,47 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   !_viewModel.isPinMode &&
                   (currentRide != null || _viewModel.dropoffLocation != null))
                 Positioned.fill(
-                  child: currentRide == null
-                      ? _buildFareProposalSheet(
-                          layout,
-                          rideProv,
-                          authProv,
-                          driverProv,
-                        )
-                      : _buildActiveRideSheet(
-                          layout: layout,
-                          ride: currentRide,
-                          offers: rideProv.activeOffers,
-                          rideProv: rideProv,
-                          safetyProv: safetyProv,
-                          authProv: authProv,
-                          locProv: locProv,
-                        ),
+                  child: NotificationListener<DraggableScrollableNotification>(
+                    onNotification: (notification) {
+                      final h = notification.extent * screenHeight;
+                      if ((_bottomSheetHeight - h).abs() > 2.0 && mounted) {
+                        setState(() => _bottomSheetHeight = h);
+                      }
+                      return false;
+                    },
+                    child: currentRide == null
+                        ? _buildFareProposalSheet(
+                            layout,
+                            rideProv,
+                            authProv,
+                            driverProv,
+                          )
+                        : _buildActiveRideSheet(
+                            layout: layout,
+                            ride: currentRide,
+                            offers: rideProv.activeOffers,
+                            rideProv: rideProv,
+                            safetyProv: safetyProv,
+                            authProv: authProv,
+                            locProv: locProv,
+                          ),
+                  ),
                 ),
+
+              AdaptiveAskAiButton(
+                screenHeight: screenHeight,
+                topHeaderHeight: _topHeaderHeight,
+                bottomCardHeight: effectiveBottomHeight,
+                bottomAdInset: _bottomAdHeight,
+                keyboardInset: keyboardInset,
+                isPinningOnMap: isPinning,
+                isNavigating: isNavigating,
+                onPressed: () async {
+                  final allowed = await AiConsentDialog.ensureConsent(context);
+                  if (!allowed || !context.mounted) return;
+                  Navigator.of(context).pushNamed('/ai-chat');
+                },
+              ),
 
               // Subtle AdMob Banner is rendered only inside DriverKhataSheet and post-ride
               // interstitials so RiderHomeScreen never stacks two concurrent Android
@@ -1342,27 +1407,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                 child: const Icon(Icons.history_rounded, size: 20),
                 onPressed: () => Navigator.of(context).pushNamed('/history'),
               ),
-              const SizedBox(height: 12),
-              PulsingGlowWidget(
-                glowColor: AppTheme.accentCyan,
-                minSpread: 1.0,
-                maxSpread: 5.0,
-                child: FloatingActionButton.extended(
-                  heroTag: 'ai_chat_btn',
-                  onPressed: () async {
-                    final allowed = await AiConsentDialog.ensureConsent(context);
-                    if (!allowed || !context.mounted) return;
-                    Navigator.of(context).pushNamed('/ai-chat');
-                  },
-                  backgroundColor: AppTheme.primaryNavy,
-                  foregroundColor: AppTheme.accentCyan,
-                  icon: const Icon(Icons.auto_awesome, size: 20),
-                  label: const Text(
-                    'Ask AI',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ),
+              if (!isAskAiDocked) const SizedBox(height: 60),
             ],
           ),
         );

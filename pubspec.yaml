@@ -18,7 +18,6 @@ dependencies:
   firebase_storage: ^13.0.0
   firebase_messaging: ^16.7.0
   google_sign_in: ^6.2.2
-  tflite_flutter: ^0.12.1
   image_picker: ^1.2.4
   google_mobile_ads: ^9.2.0
 
@@ -31,7 +30,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/
-    - assets/ml/
 
   # Inter (SIL Open Font License 1.1) — see assets/fonts/LICENSE.txt.
   # Bundled as static instances so `fontWeight` maps deterministically instead of

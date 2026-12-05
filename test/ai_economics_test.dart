@@ -24,7 +24,7 @@ void main() {
         fuelPrice: 377.71,
       );
 
-      expect(econ.isAiPredicted, isTrue);
+      expect(econ.isAiPredicted, isFalse);
       expect(econ.vehicleType, equals(VehicleType.bike));
       expect(econ.bookedSeats, equals(1));
       expect(econ.totalSeats, equals(1));
@@ -63,8 +63,8 @@ void main() {
         fuelPrice: 377.71,
       );
 
-      expect(econSolo.isAiPredicted, isTrue);
-      expect(econFull.isAiPredicted, isTrue);
+      expect(econSolo.isAiPredicted, isFalse);
+      expect(econFull.isAiPredicted, isFalse);
       expect(econFull.bookedSeats, equals(2));
 
       // Passenger payload increases fuel burn and market clearing fare
@@ -129,8 +129,8 @@ void main() {
         fuelPrice: 332.0,
       );
 
-      expect(altoEcon.isAiPredicted, isTrue);
-      expect(corollaEcon.isAiPredicted, isTrue);
+      expect(altoEcon.isAiPredicted, isFalse);
+      expect(corollaEcon.isAiPredicted, isFalse);
 
       // Alto (660cc) burns significantly less petrol than Corolla (1300cc)
       expect(altoEcon.fuelConsumedLiters, lessThan(corollaEcon.fuelConsumedLiters));

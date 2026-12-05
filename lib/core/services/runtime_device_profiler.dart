@@ -115,9 +115,6 @@ class RuntimeDeviceProfiler extends ChangeNotifier with WidgetsBindingObserver {
     };
   }
 
-  int get tfliteThreads =>
-      _tier == DevicePerformanceTier.ultra ? 2 : 1;
-
   int get imageCacheMaxBytes {
     return switch (_tier) {
       DevicePerformanceTier.ultra => 60 << 20, // 60 MB

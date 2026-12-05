@@ -30,3 +30,7 @@ export {
 export {
   verifyDriverDocument,
 } from './verifyDriverDocument';
+
+export {
+  getCaptainCoPilotAdvice,
+} from './captainCoPilot';

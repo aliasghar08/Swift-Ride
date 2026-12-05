@@ -173,40 +173,67 @@ def retrain_model():
         raise ValueError(f"Safety guardrail violated! Candidate Fare MAE ({fare_mae:.2f}) regressed beyond threshold.")
     print("✅ Model passed safety regression guardrail.")
 
-    # Convert to Quantized TFLite
-    converter = tf.lite.TFLiteConverter.from_keras_model(model)
-    converter.optimizations = [tf.lite.Optimize.DEFAULT]
-    tflite_bytes = converter.convert()
+    # Export Keras Dense layer weights + normalization bounds as JSON
+    layers_payload = []
+    for layer in model.layers:
+        if isinstance(layer, tf.keras.layers.Dense):
+            kernel, bias = layer.get_weights()
+            act_name = getattr(layer.activation, '__name__', 'linear')
+            layers_payload.append({
+                'name': layer.name,
+                'activation': act_name,
+                'weights': kernel.tolist(),
+                'bias': bias.tolist(),
+            })
 
-    tflite_out_path = os.path.join(dist_dir, 'ota_economics_model.tflite')
-    with open(tflite_out_path, 'wb') as f:
-        f.write(tflite_bytes)
-
-    sha256_hash = hashlib.sha256(tflite_bytes).hexdigest()
     model_version = f"ota_v{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-
-    manifest = {
+    weights_artifact = {
         'version': model_version,
         'createdAt': datetime.now().isoformat(),
-        'modelFileName': 'ota_economics_model.tflite',
-        'sha256': sha256_hash,
-        'sizeBytes': len(tflite_bytes),
+        'features': features,
+        'targets': targets,
+        'feature_min': [float(norm_params['features'][f]['min']) for f in features],
+        'feature_max': [float(norm_params['features'][f]['max']) for f in features],
+        'target_min': [float(norm_params['targets'][t]['min']) for t in targets],
+        'target_max': [float(norm_params['targets'][t]['max']) for t in targets],
         'metrics': {
             'fareMaePkr': round(fare_mae, 2),
             'fuelMaeLiters': round(fuel_mae, 4),
             'maintenanceMaePkr': round(maint_mae, 2),
         },
-        'normalization': norm_params
+        'layers': layers_payload,
     }
 
-    manifest_path = os.path.join(dist_dir, 'ota_model_manifest.json')
-    with open(manifest_path, 'w') as f:
-        json.dump(manifest, f, indent=2)
+    weights_out_path = os.path.join(dist_dir, 'pricing_model_weights.json')
+    with open(weights_out_path, 'w') as f:
+        json.dump(weights_artifact, f, indent=2)
 
-    print(f"✅ Exported OTA Model: {tflite_out_path} ({len(tflite_bytes)/1024:.2f} KB)")
-    print(f"✅ Exported OTA Manifest: {manifest_path} (SHA-256: {sha256_hash[:12]}...)")
+    project_root = os.path.abspath(os.path.join(current_dir, '..'))
+    functions_pricing_dir = os.path.join(project_root, 'functions', 'src', 'modules', 'pricing')
+    os.makedirs(functions_pricing_dir, exist_ok=True)
+    functions_weights_path = os.path.join(functions_pricing_dir, 'defaultPricingWeights.json')
+    with open(functions_weights_path, 'w') as f:
+        json.dump(weights_artifact, f, indent=2)
+
+    print(f"✅ Exported OTA JSON weights: {weights_out_path} & {functions_weights_path}")
     print("=" * 60)
-    return manifest
+    return weights_artifact
+
+
+def publish_weights_to_firestore(weights_artifact: dict) -> bool:
+    """Publishes updated JSON weights to Firestore system_config/pricing_model_weights."""
+    try:
+        import firebase_admin
+        from firebase_admin import firestore
+        if not firebase_admin._apps:
+            firebase_admin.initialize_app()
+        db = firestore.client()
+        db.collection('system_config').document('pricing_model_weights').set(weights_artifact)
+        print(f"✅ Published weights {weights_artifact.get('version')} to Firestore.")
+        return True
+    except Exception as exc:
+        print(f"⚠️ Firestore publish skipped: {exc}")
+        return False
 
 if __name__ == '__main__':
     retrain_model()

@@ -116,13 +116,40 @@ print(f"  • Maintenance Wear MAE:  PKR {maint_mae:.2f}")
 print(f"  • Sweet-Spot Fare MAE:   PKR {fare_mae:.2f}")
 print("=" * 55 + "\n")
 
-# Export quantized TFLite model
-converter = tf.lite.TFLiteConverter.from_keras_model(model)
-converter.optimizations = [tf.lite.Optimize.DEFAULT]
-tflite_model = converter.convert()
+# Export Keras Dense layer weights + normalization bounds as self-contained JSON
+layers_payload = []
+for layer in model.layers:
+    if isinstance(layer, tf.keras.layers.Dense):
+        kernel, bias = layer.get_weights()
+        act_name = getattr(layer.activation, '__name__', 'linear')
+        layers_payload.append({
+            'name': layer.name,
+            'activation': act_name,
+            'weights': kernel.tolist(),
+            'bias': bias.tolist(),
+        })
 
-tflite_path = os.path.join(assets_ml_dir, 'economics_model.tflite')
-with open(tflite_path, 'wb') as f:
-    f.write(tflite_model)
+weights_artifact = {
+    'version': 'cloud_v1',
+    'features': features,
+    'targets': targets,
+    'feature_min': [float(norm_params['features'][f]['min']) for f in features],
+    'feature_max': [float(norm_params['features'][f]['max']) for f in features],
+    'target_min': [float(norm_params['targets'][t]['min']) for t in targets],
+    'target_max': [float(norm_params['targets'][t]['max']) for t in targets],
+    'layers': layers_payload,
+}
 
-print(f"✅ Exported {tflite_path} ({len(tflite_model)/1024:.2f} KB)")
+dist_dir = os.path.join(current_dir, 'dist')
+os.makedirs(dist_dir, exist_ok=True)
+dist_weights_path = os.path.join(dist_dir, 'pricing_model_weights.json')
+with open(dist_weights_path, 'w') as f:
+    json.dump(weights_artifact, f, indent=2)
+
+functions_pricing_dir = os.path.join(project_root, 'functions', 'src', 'modules', 'pricing')
+os.makedirs(functions_pricing_dir, exist_ok=True)
+functions_weights_path = os.path.join(functions_pricing_dir, 'defaultPricingWeights.json')
+with open(functions_weights_path, 'w') as f:
+    json.dump(weights_artifact, f, indent=2)
+
+print(f"✅ Exported JSON weights to {dist_weights_path} and {functions_weights_path}")

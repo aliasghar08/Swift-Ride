@@ -563,5 +563,11 @@ service cloud.firestore {
       // Locked down completely from client SDKs; backend admin / Cloud Functions only
       allow read, write: if false;
     }
+
+    // System Config: Pricing Model Weights
+    match /system_config/pricing_model_weights {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
   }
 }

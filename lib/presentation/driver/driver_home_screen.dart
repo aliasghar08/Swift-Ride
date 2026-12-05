@@ -7,6 +7,7 @@ import '../../core/constants/app_constants.dart';
 import '../../core/provider/custom_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/design_tokens.dart';
+import '../common/adaptive_ask_ai_button.dart';
 import '../common/ai_consent_dialog.dart';
 import '../common/confirm_action.dart';
 import '../../core/utils/currency_formatter.dart';
@@ -38,6 +39,7 @@ import '../view_models/driver_view_model.dart';
 import '../view_models/responsive_layout_helper.dart';
 import '../../services/driver_khata_service.dart';
 import 'widgets/driver_khata_sheet.dart';
+import 'widgets/captain_co_pilot_sheet.dart';
 import 'widgets/captain_rewards_sheet.dart';
 import '../common/exact_change_dialog.dart';
 import '../../services/route_corridor_service.dart';
@@ -93,6 +95,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
   DateTime _lastMovedTime = DateTime.now();
   double _lastStationaryLat = 0.0;
   double _lastStationaryLng = 0.0;
+  double _bottomCardHeight = 0.0;
+  double _bottomAdHeight = 0.0;
+  List<LatLng> _coPilotRoutePoints = const [];
 
   @override
   void initState() {
@@ -358,6 +363,40 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
         locProv.evaluateLocationState();
       }
     }
+  }
+
+  String _coPilotPillLabel(double lat, double lng) {
+    final active = _viewModel.demandHotspots.where((h) => !h.isExpired).toList();
+    if (active.isEmpty) return 'AI Co-Pilot • Where to Go';
+    active.sort((a, b) => b.demandScore.compareTo(a.demandScore));
+    final distKm = active.first.distanceToKm(lat, lng);
+    return 'AI Co-Pilot • ${distKm.toStringAsFixed(1)} km';
+  }
+
+  Future<void> _navigateToCoPilotZone(
+    CoPilotRecommendedZone zone,
+    double driverLat,
+    double driverLng,
+  ) async {
+    final origin = LatLng(driverLat, driverLng);
+    final dest = LatLng(zone.lat, zone.lng);
+    try {
+      final plan = await MapService().fetchRoute(origin, dest);
+      final pts = plan?.routes.firstOrNull?.polylinePoints;
+      if (mounted) {
+        setState(() {
+          _coPilotRoutePoints =
+              (pts != null && pts.isNotEmpty) ? pts : [origin, dest];
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _coPilotRoutePoints = [origin, dest]);
+      }
+    }
+    _mapController?.animateCamera(
+      CameraUpdate.newLatLngZoom(dest, 15.0),
+    );
   }
 
   @override
@@ -681,11 +720,35 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     return ListenableBuilder(
       listenable: _viewModel,
       builder: (context, _) {
+        final screenHeight = MediaQuery.sizeOf(context).height;
+        final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+        final isNavigating = currentRide != null;
+        final askAiMode = AdaptiveAskAiButton.resolveDisplayMode(
+          availableMapGap: AdaptiveAskAiButton.computeAvailableMapGap(
+            screenHeight: screenHeight,
+            topHeaderHeight: kToolbarHeight,
+            bottomCardHeight: _bottomCardHeight,
+            bottomAdInset: _bottomAdHeight,
+            keyboardInset: keyboardInset,
+          ),
+          isPinningOnMap: false,
+          isNavigating: isNavigating,
+          keyboardInset: keyboardInset,
+        );
+        final isAskAiDocked = askAiMode == AskAiDisplayMode.dockedInHeader;
+
         return Scaffold(
           key: _scaffoldKey,
           drawer: const DriverAnalyticsDrawer(),
           backgroundColor: c.canvas,
-          bottomNavigationBar: const ReservedBottomAdBar(),
+          bottomNavigationBar: MeasureSize(
+            onChange: (size) {
+              if ((_bottomAdHeight - size.height).abs() > 1.0 && mounted) {
+                setState(() => _bottomAdHeight = size.height);
+              }
+            },
+            child: const ReservedBottomAdBar(),
+          ),
           body: Stack(
             children: [
               // 1. Dark Mode Real Google Maps View with Live Navigation
@@ -746,6 +809,13 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                     ],
                   },
                   polylines: {
+                    if (currentRide == null && _coPilotRoutePoints.length >= 2)
+                      Polyline(
+                        polylineId: const PolylineId('driver_copilot_route'),
+                        points: _coPilotRoutePoints,
+                        color: AppTheme.accentCyan,
+                        width: 5,
+                      ),
                     if (currentRide != null) ...[
                       ...() {
                         final cachedPlan =
@@ -1406,12 +1476,25 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                       ),
                                     ),
                                     const SizedBox(width: 6),
-                                    // AI Advisor Quick Pill
+                                    // AI Co-Pilot • Where to Go Quick Pill
                                     InkWell(
-                                      onTap: () async {
-                                        final allowed = await AiConsentDialog.ensureConsent(context);
-                                        if (!allowed || !context.mounted) return;
-                                        Navigator.of(context).pushNamed('/earnings-advisor');
+                                      key: const Key('driver_ai_copilot_pill'),
+                                      onTap: () {
+                                        CaptainCoPilotSheet.show(
+                                          context,
+                                          viewModel: _viewModel,
+                                          driverProvider: driverProv,
+                                          driverLat: locProv.latitude,
+                                          driverLng: locProv.longitude,
+                                          isOnline: driverProv.isOnline,
+                                          onNavigateToZone: (zone) async {
+                                            await _navigateToCoPilotZone(
+                                              zone,
+                                              locProv.latitude,
+                                              locProv.longitude,
+                                            );
+                                          },
+                                        );
                                       },
                                       borderRadius: BorderRadius.circular(16),
                                       child: Container(
@@ -1433,7 +1516,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                             ),
                                             const SizedBox(width: 4),
                                             Text(
-                                              'AI Advisor',
+                                              _coPilotPillLabel(locProv.latitude, locProv.longitude),
                                               style: TextStyle(
                                                 fontSize: layout.fontSize(10),
                                                 fontWeight: FontWeight.w700,
@@ -1553,7 +1636,14 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                       maxWidth: layout.maxCardWidth,
                       maxHeight: layout.screenHeight * (layout.isHeightCompact ? 0.36 : 0.44),
                     ),
-                    child: GlassContainer(
+                    child: MeasureSize(
+                      onChange: (size) {
+                        if ((_bottomCardHeight - size.height).abs() > 1.0 &&
+                            mounted) {
+                          setState(() => _bottomCardHeight = size.height);
+                        }
+                      },
+                      child: GlassContainer(
                       borderRadius: 24,
                       blur: 24,
                       shadows: isDark ? AppTheme.darkElevation : AppTheme.premiumElevation,
@@ -1582,8 +1672,23 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                               ),
                       ),
                     ),
+                    ),
                   ),
                 ),
+              ),
+              AdaptiveAskAiButton(
+                screenHeight: screenHeight,
+                topHeaderHeight: kToolbarHeight,
+                bottomCardHeight: _bottomCardHeight,
+                bottomAdInset: _bottomAdHeight,
+                keyboardInset: keyboardInset,
+                isPinningOnMap: false,
+                isNavigating: isNavigating,
+                onPressed: () async {
+                  final allowed = await AiConsentDialog.ensureConsent(context);
+                  if (!allowed || !context.mounted) return;
+                  Navigator.of(context).pushNamed('/ai-chat');
+                },
               ),
             ],
           ),
@@ -1614,21 +1719,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                         child: const Icon(Icons.history_rounded, size: 20),
                         onPressed: () => Navigator.of(context).pushNamed('/history'),
                       ),
-                      const SizedBox(height: 8),
-                      FloatingActionButton.small(
-                        heroTag: 'driver_ai_chat_btn',
-                        tooltip: 'AI Assistant',
-                        backgroundColor: AppTheme.primaryNavy,
-                        foregroundColor: AppTheme.accentCyan,
-                        child: const Icon(Icons.auto_awesome, size: 20),
-                        onPressed: () async {
-                          final allowed = await AiConsentDialog.ensureConsent(
-                            context,
-                          );
-                          if (!allowed || !context.mounted) return;
-                          Navigator.of(context).pushNamed('/ai-chat');
-                        },
-                      ),
+                      if (!isAskAiDocked) const SizedBox(height: 60),
                     ],
                   ),
                 ),

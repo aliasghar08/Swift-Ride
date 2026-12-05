@@ -82,4 +82,8 @@ export {
   weeklyMaintenanceSchedule,
   routeOptimizer,
   verifyDriverDocument,
+  getCaptainCoPilotAdvice,
 } from './modules/ai';
+
+// 11. Neural Pricing & Trip Economics Module (Gen 2)
+export { predictTripEconomics } from './modules/pricing/predictTripEconomics';

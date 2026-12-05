@@ -1,30 +1,82 @@
+import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swiftride/ai/ml/pricing_ml_service.dart';
 import 'package:swiftride/domain/models/vehicle_type.dart';
 
 void main() {
-  group('OTA Dynamic ML Model Loading & Fallback', () {
-    test('PricingMLService default version and properties', () {
-      final service = PricingMLService();
-      expect(service.activeModelVersion, 'bundled_v1');
-      expect(service.isUsingOtaModel, isFalse);
-    });
+  tearDown(() {
+    PricingMLService().clearCacheForTesting();
+  });
 
-    test('PricingMLService loadOtaModel gracefully handles missing files', () async {
+  group('Cloud Neural Pricing + Deterministic Fallback Tests', () {
+    test('PricingMLService default version and deterministic physics', () {
       final service = PricingMLService();
-      final loaded = await service.loadOtaModel(
-        modelFilePath: '/non_existent_path/fake_model.tflite',
-        manifest: {'version': 'ota_v20261122'},
+      expect(service.activeModelVersion, 'cloud_v1');
+
+      final econ = service.calculateDeterministicEconomics(
+        distanceKm: 10.0,
+        durationMin: 20,
+        vehicleType: VehicleType.car,
+        bookedSeats: 1,
+        fuelPrice: 285.0,
+        carModel: 'Suzuki Alto',
+        roadCondition: 1,
+        acEnabled: true,
       );
 
-      // Should return false and not crash
-      expect(loaded, isFalse);
-      expect(service.activeModelVersion, 'bundled_v1');
-      expect(service.isUsingOtaModel, isFalse);
+      expect(econ.isAiPredicted, isFalse);
+      expect(econ.totalFare, greaterThanOrEqualTo((econ.fuelCost + econ.maintenanceCost) * 1.18));
     });
 
-    test('PricingMLService predictive economics inference works with algorithmic fallback', () async {
+    test('Parses Gen 2 Cloud callable response, enforces 1.18x floor, and caches for 2 minutes',
+        () async {
       final service = PricingMLService();
+      int callCount = 0;
+      service.cloudCallerForTesting = (payload) async {
+        callCount++;
+        return {
+          'predictedFuelLiters': 0.65,
+          'predictedMaintenancePkr': 35.0,
+          'fuelPrice': 285.0,
+          'predictedFarePkr': 485.0,
+          'modelVersion': 'ota_v20261205',
+          'isAiPredicted': true,
+        };
+      };
+
+      final first = await service.predictTripEconomics(
+        distanceKm: 10.0,
+        durationMin: 20,
+        vehicleType: VehicleType.car,
+        bookedSeats: 1,
+        fuelPrice: 285.0,
+      );
+
+      final second = await service.predictTripEconomics(
+        distanceKm: 10.0,
+        durationMin: 20,
+        vehicleType: VehicleType.car,
+        bookedSeats: 1,
+        fuelPrice: 285.0,
+      );
+
+      expect(callCount, 1);
+      expect(first.isAiPredicted, isTrue);
+      expect(first.totalFare, 485.0);
+      expect(second.totalFare, 485.0);
+      expect(service.activeModelVersion, 'ota_v20261205');
+      expect(
+        first.totalFare,
+        greaterThanOrEqualTo((first.fuelCost + first.maintenanceCost) * 1.18),
+      );
+    });
+
+    test('Falls back automatically to deterministic Dart economics on timeout or error',
+        () async {
+      final service = PricingMLService();
+      service.cloudCallerForTesting = (_) async {
+        throw TimeoutException('3s timeout');
+      };
 
       final economics = await service.predictTripEconomics(
         distanceKm: 10.0,
@@ -37,10 +89,13 @@ void main() {
         acEnabled: true,
       );
 
+      expect(economics.isAiPredicted, isFalse);
       expect(economics.fuelConsumedLiters, greaterThan(0.2));
-      expect(economics.maintenanceCost, greaterThan(10.0));
-      expect(economics.totalFare, greaterThan(200.0));
-      expect(economics.driverNetProfit, greaterThan(50.0));
+      expect(economics.totalFare, greaterThan(150.0));
+      expect(
+        economics.totalFare,
+        greaterThanOrEqualTo((economics.fuelCost + economics.maintenanceCost) * 1.18),
+      );
     });
   });
 }

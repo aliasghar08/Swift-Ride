@@ -36,7 +36,6 @@ void main() {
       expect(profiler.enableContinuousAnimations, isTrue);
       expect(profiler.enable3dMapBuildings, isTrue);
       expect(profiler.maxPolylinePoints, 400);
-      expect(profiler.tfliteThreads, 2);
       expect(profiler.imageCacheMaxBytes, 60 << 20);
       expect(profiler.firestoreCacheMaxBytes, 40 << 20);
       debugDefaultTargetPlatformOverride = null;
@@ -60,7 +59,6 @@ void main() {
       expect(profiler.enableContinuousAnimations, isTrue);
       expect(profiler.enable3dMapBuildings, isFalse);
       expect(profiler.maxPolylinePoints, 200);
-      expect(profiler.tfliteThreads, 1);
       expect(profiler.imageCacheMaxBytes, 35 << 20);
 
       // Moderate thermal (2) on flagship also selects balanced
@@ -93,7 +91,6 @@ void main() {
       expect(profiler.enableContinuousAnimations, isFalse);
       expect(profiler.enable3dMapBuildings, isFalse);
       expect(profiler.maxPolylinePoints, 100);
-      expect(profiler.tfliteThreads, 1);
       expect(profiler.imageCacheMaxBytes, 15 << 20);
       expect(profiler.firestoreCacheSizeBytes, 15 << 20);
 
@@ -224,10 +221,13 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    test('PricingMLService falls back deterministically when TFLite fails',
+    test('PricingMLService falls back deterministically when Cloud callable fails',
         () async {
       final ml = PricingMLService();
-      ml.resetSessionForTesting();
+      ml.clearCacheForTesting();
+      ml.cloudCallerForTesting = (_) async {
+        throw Exception('Offline');
+      };
 
       final econ = await ml.predictTripEconomics(
         distanceKm: 6.5,
@@ -237,10 +237,11 @@ void main() {
         fuelPrice: 280.0,
       );
 
-      expect(ml.isModelDisabledForSession, isTrue);
+      expect(econ.isAiPredicted, isFalse);
       expect(econ.totalFare, greaterThan(0));
       expect(econ.fuelCost, greaterThan(0));
       expect(econ.driverNetProfit.isFinite, isTrue);
+      ml.clearCacheForTesting();
     });
   });
 }

@@ -1,311 +1,226 @@
-import 'dart:io';
+import 'dart:async';
 import 'dart:math' as math;
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
-import 'package:tflite_flutter/tflite_flutter.dart';
-import '../../core/services/runtime_device_profiler.dart';
 import '../../domain/models/trip_economics_model.dart';
 import '../../domain/models/vehicle_type.dart';
 
-/// Service running on-device TensorFlow Lite neural network inference
-/// to compute the optimal open-market calibrated passenger fare and multi-target
-/// trip economics (Fuel Liters, Maintenance Wear, Fare, Net Profit), explicitly
-/// taking into account the vehicle/car model, fuel average (km/L), and road traffic condition.
+class _CachedEconomicsEntry {
+  final TripEconomics economics;
+  final DateTime cachedAt;
+  const _CachedEconomicsEntry(this.economics, this.cachedAt);
+}
+
+/// Hybrid Cloud + Pure-Dart Trip Economics & Pricing Service.
+///
+/// Primary path invokes the Gen 2 `predictTripEconomics` Cloud Function
+/// (3-second timeout, 2-minute in-memory quote cache) and falls back
+/// seamlessly to calibrated Pakistani vehicle physics (`calculateDeterministicEconomics`)
+/// whenever offline, unauthenticated, or timed out.
 class PricingMLService {
-  static final PricingMLService _instance = PricingMLService._internal();
-  factory PricingMLService() => _instance;
+  static final PricingMLService instance = PricingMLService._internal();
+  factory PricingMLService() => instance;
   PricingMLService._internal();
 
-  Interpreter? _interpreter;
-  bool _isInitialized = false;
-  bool _isLoading = false;
+  static const Duration _cacheTtl = Duration(minutes: 2);
+  static const Duration _cloudTimeout = Duration(seconds: 3);
 
-  Interpreter? _economicsInterpreter;
-  bool _isEconomicsInitialized = false;
-  bool _isEconomicsLoading = false;
-  bool _modelDisabledForSession = false;
-  String? _activeModelVersion;
+  final Map<String, _CachedEconomicsEntry> _quoteCache = {};
+  String _activeModelVersion = 'cloud_v1';
 
-  String get activeModelVersion => _activeModelVersion ?? 'bundled_v1';
-  bool get isUsingOtaModel => _activeModelVersion != null && _activeModelVersion != 'bundled_v1';
-  bool get isModelDisabledForSession => _modelDisabledForSession;
+  String get activeModelVersion => _activeModelVersion;
+
+  /// Optional test hook to simulate Cloud Function responses, errors, or timeouts
+  /// without requiring an initialized Firebase app.
+  @visibleForTesting
+  Future<Map<String, dynamic>?> Function(Map<String, dynamic> payload)?
+      cloudCallerForTesting;
 
   @visibleForTesting
-  void resetSessionForTesting() {
-    _modelDisabledForSession = false;
-    _isInitialized = false;
-    _isEconomicsInitialized = false;
-    _interpreter = null;
-    _economicsInterpreter = null;
+  void clearCacheForTesting() {
+    _quoteCache.clear();
+    _activeModelVersion = 'cloud_v1';
+    cloudCallerForTesting = null;
   }
 
-  // Single-target Pricing model normalization bounds
-  static const double _distMin = 1.0;
-  static const double _distMax = 40.0;
+  /// No-op compatibility initializers (weights now live server-side).
+  Future<void> initialize() async {}
+  Future<void> initializeEconomics({
+    String? otaModelPath,
+    Map<String, dynamic>? manifest,
+  }) async {}
 
-  static const double _timeMin = 0.01;
-  static const double _timeMax = 24.0;
-
-  static const double _rainMin = 0.0;
-  static const double _rainMax = 1.0;
-
-  static const double _trafficMin = 1.0;
-  static const double _trafficMax = 1.75;
-
-  static const double _tierMin = 0.0;
-  static const double _tierMax = 3.0;
-
-  static const double _kmLMin = 7.14;
-  static const double _kmLMax = 44.72;
-
-  // Multi-Output Economics Normalization Parameters (8 Features)
-  static const double _econDistMin = 1.0;
-  static const double _econDistMax = 45.0;
-
-  static const double _econDurMin = 1.4;
-  static const double _econDurMax = 247.7;
-
-  static const double _econCongestionMin = 1.0;
-  static const double _econCongestionMax = 2.4;
-
-  static const double _econTierMin = 0.0;
-  static const double _econTierMax = 4.0;
-
-  static const double _econRoadMin = 0.0;
-  static const double _econRoadMax = 2.0;
-
-  static const double _econAcMin = 0.0;
-  static const double _econAcMax = 1.0;
-
-  static const double _econSeatsMin = 1.0;
-  static const double _econSeatsMax = 4.0;
-
-  static const double _econFuelPriceMin = 270.0;
-  static const double _econFuelPriceMax = 399.99;
-
-  // Target Denormalization Bounds
-  static const double _targetFuelLitersMin = 0.03;
-  static const double _targetFuelLitersMax = 6.931;
-
-  static const double _targetMaintPkrMin = 2.0;
-  static const double _targetMaintPkrMax = 473.8;
-
-  static const double _targetFarePkrMin = 95.0;
-  static const double _targetFarePkrMax = 4800.0;
-
-  /// Loads the single-target TFLite fare model from bundled app assets
-  Future<void> initialize() async {
-    if (_modelDisabledForSession || _isInitialized || _isLoading) return;
-    _isLoading = true;
-    try {
-      final options = InterpreterOptions()
-        ..threads = RuntimeDeviceProfiler.instance.tfliteThreads;
-      _interpreter = await Interpreter.fromAsset(
-        'assets/ml/pricing_model.tflite',
-        options: options,
-      );
-      _isInitialized = true;
-      debugPrint('[PricingMLService] TensorFlow Lite pricing model loaded successfully.');
-    } catch (e) {
-      _modelDisabledForSession = true;
-      debugPrint('[PricingMLService] Notice: Could not load TFLite model ($e). Using algorithmic fallback.');
-    } finally {
-      _isLoading = false;
-    }
-  }
-
-  /// Loads the multi-output TFLite economics neural network from app assets or optional OTA path
-  Future<void> initializeEconomics({String? otaModelPath, Map<String, dynamic>? manifest}) async {
-    if (_modelDisabledForSession || _isEconomicsInitialized || _isEconomicsLoading) return;
-    _isEconomicsLoading = true;
-    try {
-      final options = InterpreterOptions()
-        ..threads = RuntimeDeviceProfiler.instance.tfliteThreads;
-      if (otaModelPath != null && otaModelPath.isNotEmpty && File(otaModelPath).existsSync()) {
-        try {
-          _economicsInterpreter = Interpreter.fromFile(
-            File(otaModelPath),
-            options: options,
-          );
-          _isEconomicsInitialized = true;
-          _activeModelVersion = manifest?['version']?.toString() ?? 'ota_dynamic';
-          debugPrint('[PricingMLService] OTA Economics model ($activeModelVersion) loaded successfully.');
-          return;
-        } catch (otaErr) {
-          debugPrint('[PricingMLService] Warning: Failed to load OTA model ($otaErr). Falling back to bundled assets.');
-        }
-      }
-
-      _economicsInterpreter = await Interpreter.fromAsset(
-        'assets/ml/economics_model.tflite',
-        options: options,
-      );
-      _isEconomicsInitialized = true;
-      _activeModelVersion = 'bundled_v1';
-      debugPrint('[PricingMLService] Multi-output Economics TFLite model loaded successfully.');
-    } catch (e) {
-      _modelDisabledForSession = true;
-      debugPrint('[PricingMLService] Notice: Could not load economics TFLite model ($e). Using algorithmic physics fallback.');
-    } finally {
-      _isEconomicsLoading = false;
-    }
-  }
-
-  /// Dynamically hot-swaps or updates the active Economics model with an OTA downloaded model
-  Future<bool> loadOtaModel({required String modelFilePath, Map<String, dynamic>? manifest}) async {
-    try {
-      final file = File(modelFilePath);
-      if (!file.existsSync()) {
-        debugPrint('[PricingMLService] OTA model file not found at $modelFilePath');
-        return false;
-      }
-
-      final newInterpreter = Interpreter.fromFile(file);
-      final oldInterpreter = _economicsInterpreter;
-      _economicsInterpreter = newInterpreter;
-      _isEconomicsInitialized = true;
-      _activeModelVersion = manifest?['version']?.toString() ?? 'ota_v2';
-      oldInterpreter?.close();
-      debugPrint('[PricingMLService] Successfully hot-swapped to OTA Economics model ($activeModelVersion).');
-      return true;
-    } catch (e) {
-      debugPrint('[PricingMLService] Failed to load OTA model: $e. Retaining previous model.');
-      return false;
-    }
-  }
-
-  /// Predicts the optimal regional market sweet-spot bid in PKR,
-  /// factoring in distance, time of day, rain, traffic congestion,
-  /// vehicle/car tier, and car fuel economy.
-  Future<double> predictSuggestedBid({
+  /// Synchronous pure-Dart deterministic economics calculation using calibrated
+  /// Pakistani vehicle mileage, wear rates, and the 1.18x direct cost floor.
+  TripEconomics calculateDeterministicEconomics({
     required double distanceKm,
-    double? timeOfDayHours,
-    double isRaining = 0.0,
-    double trafficMultiplier = 1.15,
-    VehicleType vehicleType = VehicleType.car,
+    required int durationMin,
+    int? staticDurationMin,
+    required VehicleType vehicleType,
+    required int bookedSeats,
+    required double fuelPrice,
+    String? trafficLevel,
     String? carModel,
+    CarEngineTier? carEngineTier,
+    int roadCondition = 1,
+    bool? acEnabled,
     double? fuelAverageKmPerL,
-  }) async {
-    if (!_isInitialized && !_isLoading) {
-      await initialize();
-    }
+    double? platformFeeRate,
+  }) {
+    final double validDist =
+        (distanceKm.isNaN || distanceKm.isInfinite || distanceKm <= 0)
+            ? 1.0
+            : distanceKm.clamp(0.5, 80.0);
+    final double validDur = (durationMin <= 0)
+        ? math.max(3.0, validDist * 2.0)
+        : durationMin.toDouble();
+    final int clampedSeats = bookedSeats.clamp(1, vehicleType.seats);
+    final double validFuelPrice =
+        (fuelPrice.isNaN || fuelPrice.isInfinite || fuelPrice <= 0)
+            ? 285.0
+            : fuelPrice.clamp(200.0, 500.0);
 
-    final double safeDist = (distanceKm.isNaN || distanceKm.isInfinite || distanceKm <= 0)
-        ? 1.0
-        : distanceKm.clamp(0.5, 80.0);
-    final double curTime = (timeOfDayHours == null || timeOfDayHours.isNaN || timeOfDayHours.isInfinite)
-        ? (DateTime.now().hour + (DateTime.now().minute / 60.0))
-        : timeOfDayHours;
-    final double validTime = curTime.clamp(0.01, 24.0);
-    final double validRain = (isRaining.isNaN || isRaining.isInfinite) ? 0.0 : isRaining.clamp(0.0, 1.0);
-    final double validTraffic = (trafficMultiplier.isNaN || trafficMultiplier.isInfinite)
-        ? 1.15
-        : trafficMultiplier.clamp(1.0, 1.75);
+    final double congestionRatio = _resolveCongestionRatio(
+      validDur: validDur,
+      staticDurationMin: staticDurationMin,
+      trafficLevel: trafficLevel,
+    );
 
-    // Resolve vehicle tier and baseline km/L based on car model
-    double resolvedTier = 3.0; // Compact Car default (Cultus / WagonR)
-    double resolvedKmL = 13.0;
+    final _VehiclePhysics physics = _resolveVehiclePhysics(
+      vehicleType: vehicleType,
+      carModel: carModel,
+      carEngineTier: carEngineTier,
+      fuelAverageKmPerL: fuelAverageKmPerL,
+    );
 
-    if (vehicleType == VehicleType.bike) {
-      resolvedTier = 0.0;
-      resolvedKmL = 44.0;
-    } else if (vehicleType == VehicleType.rikshaw) {
-      resolvedTier = 1.0;
-      resolvedKmL = 23.0;
-    } else {
-      if (carModel != null && carModel.isNotEmpty) {
-        final m = carModel.toLowerCase();
-        if (m.contains('corolla') ||
-            m.contains('civic') ||
-            m.contains('city') ||
-            m.contains('yaris') ||
-            m.contains('camry') ||
-            m.contains('sedan') ||
-            m.contains('alsvin') ||
-            m.contains('elantra')) {
-          resolvedTier = 4.0;
-          resolvedKmL = 10.0;
-        } else if (m.contains('alto') || m.contains('mira') || m.contains('mehran') || m.contains('660')) {
-          resolvedTier = 2.0;
-          resolvedKmL = 15.5;
-        } else {
-          resolvedTier = 3.0;
-          resolvedKmL = 13.0; // Cultus / WagonR
-        }
-      }
-    }
-    if (fuelAverageKmPerL != null && fuelAverageKmPerL > 0) {
-      resolvedKmL = fuelAverageKmPerL;
-    }
+    final bool effectiveAc = acEnabled ??
+        (vehicleType == VehicleType.car ||
+            vehicleType == VehicleType.sevenSeater);
+    final double validRoad = roadCondition.clamp(0, 2).toDouble();
 
-    // Min-Max normalize using the exact bounds from model training
-    final double normDist = ((safeDist - _distMin) / (_distMax - _distMin)).clamp(0.0, 1.0);
-    final double normTime = ((validTime - _timeMin) / (_timeMax - _timeMin)).clamp(0.0, 1.0);
-    final double normRain = ((validRain - _rainMin) / (_rainMax - _rainMin)).clamp(0.0, 1.0);
-    final double normTraffic = ((validTraffic - _trafficMin) / (_trafficMax - _trafficMin)).clamp(0.0, 1.0);
-    final double normTier = ((resolvedTier - _tierMin) / (_tierMax - _tierMin)).clamp(0.0, 1.0);
-    final double normKmL = ((resolvedKmL - _kmLMin) / (_kmLMax - _kmLMin)).clamp(0.0, 1.0);
+    final congestionFuelPenalty = 1.0 + (congestionRatio - 1.0) * 0.23;
+    final roadFuelPenalty =
+        validRoad == 0.0 ? 1.0 : (validRoad == 1.0 ? 1.075 : 1.19);
+    final acFuelPenalty = effectiveAc
+        ? (physics.tier == 2.0
+            ? 1.176
+            : (physics.tier == 3.0 ? 1.149 : 1.136))
+        : 1.0;
+    final seatFuelPenalty = 1.0 + (clampedSeats - 1) * 0.035;
+    final effectiveKmL = physics.kmPerL /
+        (congestionFuelPenalty *
+            roadFuelPenalty *
+            acFuelPenalty *
+            seatFuelPenalty);
+    final predictedFuelLiters = (validDist / effectiveKmL).clamp(0.03, 30.0);
 
-    if (_interpreter != null) {
-      try {
-        final input = [
-          [normDist, normTime, normRain, normTraffic, normTier, normKmL]
-        ];
-        // Output shape [1, 1]
-        final output = [
-          [0.0]
-        ];
-        _interpreter!.run(input, output);
-        final rawBid = output[0][0];
-        final calibratedBid = rawBid * 0.68;
-        if (calibratedBid > 40.0 && !calibratedBid.isNaN && !calibratedBid.isInfinite) {
-          final rounded = (calibratedBid / 5.0).round() * 5.0;
-          final minFloor = resolvedTier == 0.0
-              ? 40.0
-              : (resolvedTier == 1.0
-                  ? 60.0
-                  : (resolvedTier == 2.0 ? 90.0 : (resolvedTier == 3.0 ? 100.0 : 120.0)));
-          return math.max(minFloor, rounded.toDouble());
-        }
-      } catch (e) {
-        _modelDisabledForSession = true;
-        debugPrint('[PricingMLService] Inference error ($e), using calibrated fallback.');
-      }
-    }
+    final roadWearMult =
+        validRoad == 0.0 ? 1.0 : (validRoad == 1.0 ? 1.20 : 1.45);
+    final congestionWearMult = 1.0 + (congestionRatio - 1.0) * 0.35;
+    final predictedMaintPkr =
+        (validDist * physics.wearPerKm * roadWearMult * congestionWearMult)
+            .clamp(2.0, 5000.0);
 
-    // Calibrated algorithmic fallback targeting 35%-45% driver net margin with 2% fee
-    final baseFare = resolvedTier == 0.0
+    final baseFare = physics.tier == 0.0
         ? 45.0
-        : (resolvedTier == 1.0
+        : (physics.tier == 1.0
             ? 80.0
-            : (resolvedTier == 2.0
+            : (physics.tier == 2.0
                 ? 100.0
-                : (resolvedTier == 3.0 ? 110.0 : 130.0)));
-    final kmRate = resolvedTier == 0.0
+                : (physics.tier == 3.0
+                    ? 110.0
+                    : (physics.tier == 5.0 ? 150.0 : 130.0))));
+    final kmRate = physics.tier == 0.0
         ? 15.0
-        : (resolvedTier == 1.0
+        : (physics.tier == 1.0
             ? 25.0
-            : (resolvedTier == 2.0
-                ? 33.0
-                : (resolvedTier == 3.0 ? 37.0 : 47.0)));
-    final fuelFactor = resolvedTier >= 2.0 ? math.pow(14.0 / resolvedKmL, 0.35).clamp(0.9, 1.3) : 1.0;
-    final rawCalc = (baseFare + (safeDist * kmRate * fuelFactor)) * validTraffic;
-    final rainAdjustment = validRain > 0.5 ? 20.0 : 0.0;
-    final rounded = ((rawCalc + rainAdjustment) / 5.0).round() * 5.0;
-    final minFloor = resolvedTier == 0.0
+            : (physics.tier == 2.0
+                ? 32.0
+                : (physics.tier == 3.0
+                    ? 36.0
+                    : (physics.tier == 5.0 ? 52.0 : 46.0))));
+    final minRate = physics.tier == 0.0
+        ? 0.3
+        : (physics.tier == 1.0
+            ? 0.5
+            : (physics.tier == 2.0
+                ? 0.5
+                : (physics.tier == 3.0
+                    ? 0.6
+                    : (physics.tier == 5.0 ? 1.2 : 1.0))));
+    final acSurcharge = effectiveAc ? 1.065 : 1.0;
+    final seatBoost =
+        clampedSeats > 1 ? (1.0 + (clampedSeats - 1) * 0.04) : 1.0;
+    final rawFare =
+        ((baseFare + (validDist * kmRate) + (validDur * minRate)) *
+                acSurcharge) *
+            seatBoost;
+
+    final fuelCost =
+        ((predictedFuelLiters * validFuelPrice) * 10).round() / 10.0;
+    final maintenanceCost = (predictedMaintPkr * 10).round() / 10.0;
+    final costFloorMultiplier =
+        vehicleType == VehicleType.sevenSeater ? 1.35 : 1.18;
+    final directCostFloor = (fuelCost + maintenanceCost) * costFloorMultiplier;
+    final minFloor = physics.tier == 0.0
         ? 40.0
-        : (resolvedTier == 1.0
+        : (physics.tier == 1.0
             ? 60.0
-            : (resolvedTier == 2.0
+            : (physics.tier == 2.0
                 ? 90.0
-                : (resolvedTier == 3.0 ? 100.0 : 120.0)));
-    return math.max(minFloor, rounded.toDouble());
+                : (physics.tier == 3.0
+                    ? 100.0
+                    : (physics.tier == 5.0 ? 140.0 : 120.0))));
+    final safeFare = math.max(rawFare, math.max(directCostFloor, minFloor));
+    final roundedFare = ((safeFare / 5.0).round() * 5.0).toDouble();
+
+    final effectiveFeeRate = platformFeeRate ?? 0.02;
+    final serviceFee = ((roundedFare * effectiveFeeRate) * 10).round() / 10.0;
+    final driverTotalExpenses =
+        ((fuelCost + maintenanceCost + serviceFee) * 10).round() / 10.0;
+    final driverNetProfit = math.max(
+      0.0,
+      ((roundedFare - driverTotalExpenses) * 10).round() / 10.0,
+    );
+    final profitRate =
+        validDur > 0 ? ((driverNetProfit / validDur) * 10).round() / 10.0 : 0.0;
+    final effectiveMileage = validDist > 0 && predictedFuelLiters > 0
+        ? ((validDist / predictedFuelLiters) * 10).round() / 10.0
+        : physics.kmPerL;
+
+    return TripEconomics(
+      distanceKm: validDist,
+      durationMin: validDur,
+      totalFare: roundedFare,
+      fuelPricePerL: validFuelPrice,
+      fuelPriceSource: 'OGRA Live Rate Feed',
+      isFuelPriceLive: true,
+      vehicleMileageKmPerL: effectiveMileage,
+      fuelConsumedLiters: (predictedFuelLiters * 100).round() / 100.0,
+      fuelCost: fuelCost,
+      maintenanceRatePerKm: physics.wearPerKm,
+      maintenanceCost: maintenanceCost,
+      serviceCharges: serviceFee,
+      driverTotalExpenses: driverTotalExpenses,
+      driverNetProfit: driverNetProfit,
+      profitPerMinute: profitRate,
+      bookedSeats: clampedSeats,
+      totalSeats: vehicleType.seats,
+      vehicleType: vehicleType,
+      isPredictedFromGoogleMaps: true,
+      trafficConditionNote: congestionRatio > 1.3
+          ? 'Congested traffic flow (~${effectiveMileage.toStringAsFixed(1)} km/L)'
+          : 'Normal traffic flow (~${effectiveMileage.toStringAsFixed(1)} km/L)',
+      isAiPredicted: false,
+      carEngineTier: physics.carEngineTier,
+      acEnabled: effectiveAc,
+      platformFeeRate: effectiveFeeRate,
+    );
   }
 
-  /// Predicts comprehensive multi-output trip economics via TensorFlow Lite:
-  /// - Fuel Burn (Liters)
-  /// - Maintenance & Mechanical Wear (PKR)
-  /// - Market Sweet-Spot Fare (PKR)
-  /// - Driver Net Profit (PKR)
+  /// Predicts trip economics via the Gen 2 `predictTripEconomics` Cloud Function
+  /// with a 2-minute cache and a strict 3-second timeout, falling back cleanly
+  /// to [calculateDeterministicEconomics] (`isAiPredicted: false`) offline.
   Future<TripEconomics> predictTripEconomics({
     required double distanceKm,
     required int durationMin,
@@ -320,204 +235,215 @@ class PricingMLService {
     bool? acEnabled,
     double? fuelAverageKmPerL,
     double? platformFeeRate,
+    double? pickupLat,
+    double? pickupLng,
   }) async {
-    if (!_modelDisabledForSession && !_isEconomicsInitialized && !_isEconomicsLoading) {
-      await initializeEconomics();
-    }
-
-    final double validDist = (distanceKm.isNaN || distanceKm.isInfinite || distanceKm <= 0)
-        ? 1.0
-        : distanceKm.clamp(0.5, 80.0);
-    final double validDur = (durationMin <= 0)
-        ? math.max(3.0, validDist * 2.0)
-        : durationMin.toDouble();
-    final int clampedSeats = bookedSeats.clamp(1, vehicleType.seats);
-    final double validFuelPrice = (fuelPrice.isNaN || fuelPrice.isInfinite || fuelPrice <= 0)
-        ? 280.0
-        : fuelPrice.clamp(200.0, 500.0);
-
-    // Compute Congestion Index: actual duration / static free-flow duration
-    double congestionRatio = 1.0;
-    if (staticDurationMin != null && staticDurationMin > 0) {
-      congestionRatio = (validDur / staticDurationMin).clamp(0.9, 2.5);
-    } else if (trafficLevel == 'HEAVY') {
-      congestionRatio = 1.65;
-    } else if (trafficLevel == 'SLOW' || trafficLevel == 'MODERATE') {
-      congestionRatio = 1.3;
-    }
-
-    // Resolve vehicle tier (0=Bike, 1=Rikshaw, 2=Car 660cc, 3=Car 1000cc, 4=Sedan 1300cc+)
-    double resolvedTier = 0.0;
-    double resolvedKmL = 44.0;
-    double baseWearRate = 1.50;
-    CarEngineTier? effectiveCarTier;
-
-    if (vehicleType == VehicleType.bike) {
-      resolvedTier = 0.0;
-      resolvedKmL = 44.0;
-      baseWearRate = 1.50;
-    } else if (vehicleType == VehicleType.rikshaw) {
-      resolvedTier = 1.0;
-      resolvedKmL = 23.0;
-      baseWearRate = 2.50;
-    } else if (vehicleType == VehicleType.sevenSeater) {
-      resolvedTier = 5.0; // Tier 5: 7-Seater / MPV / Family Van
-      resolvedKmL = 11.0;
-      baseWearRate = 5.00;
-    } else {
-      // VehicleType.car
-      effectiveCarTier = carEngineTier ?? CarEngineTierX.fromCarModel(carModel);
-      resolvedTier = effectiveCarTier.vehicleTierCode;
-      resolvedKmL = effectiveCarTier.baseFuelAverageKmPerL;
-      baseWearRate = effectiveCarTier.baseWearPerKm;
-    }
-
-    if (fuelAverageKmPerL != null && fuelAverageKmPerL > 0) {
-      resolvedKmL = fuelAverageKmPerL;
-    }
-
-    final double validRoad = roadCondition.clamp(0, 2).toDouble();
-    final bool effectiveAc = (vehicleType == VehicleType.car || vehicleType == VehicleType.sevenSeater)
-        ? (acEnabled ?? true)
-        : false;
-    final double acCode = effectiveAc ? 1.0 : 0.0;
-
-    double predictedFuelLiters = 0.0;
-    double predictedMaintPkr = 0.0;
-    double predictedFarePkr = 0.0;
-    bool modelRan = false;
-
-    if (_economicsInterpreter != null) {
-      try {
-        final double normDist = ((validDist - _econDistMin) / (_econDistMax - _econDistMin)).clamp(0.0, 1.0);
-        final double normDur = ((validDur - _econDurMin) / (_econDurMax - _econDurMin)).clamp(0.0, 1.0);
-        final double normCong = ((congestionRatio - _econCongestionMin) / (_econCongestionMax - _econCongestionMin)).clamp(0.0, 1.0);
-        final double normTier = ((resolvedTier - _econTierMin) / (_econTierMax - _econTierMin)).clamp(0.0, 1.0);
-        final double normRoad = ((validRoad - _econRoadMin) / (_econRoadMax - _econRoadMin)).clamp(0.0, 1.0);
-        final double normAc = ((acCode - _econAcMin) / (_econAcMax - _econAcMin)).clamp(0.0, 1.0);
-        final double normSeats = ((clampedSeats - _econSeatsMin) / (_econSeatsMax - _econSeatsMin)).clamp(0.0, 1.0);
-        final double normFuel = ((validFuelPrice - _econFuelPriceMin) / (_econFuelPriceMax - _econFuelPriceMin)).clamp(0.0, 1.0);
-
-        final input = [
-          [normDist, normDur, normCong, normTier, normRoad, normAc, normSeats, normFuel]
-        ];
-        // Multi-output shape [1, 3] -> [target_fuel_liters, target_maintenance_pkr, target_fare_pkr]
-        final output = [
-          [0.0, 0.0, 0.0]
-        ];
-        _economicsInterpreter!.run(input, output);
-
-        final normFuelOut = output[0][0].clamp(0.0, 1.0);
-        final normMaintOut = output[0][1].clamp(0.0, 1.0);
-        final normFareOut = output[0][2].clamp(0.0, 1.0);
-
-        predictedFuelLiters = normFuelOut * (_targetFuelLitersMax - _targetFuelLitersMin) + _targetFuelLitersMin;
-        predictedMaintPkr = normMaintOut * (_targetMaintPkrMax - _targetMaintPkrMin) + _targetMaintPkrMin;
-        predictedFarePkr = normFareOut * (_targetFarePkrMax - _targetFarePkrMin) + _targetFarePkrMin;
-
-        if (predictedFuelLiters > 0 && predictedMaintPkr > 0 && predictedFarePkr > 40.0) {
-          modelRan = true;
-          predictedFarePkr = predictedFarePkr * 0.68;
-        }
-      } catch (e) {
-        _modelDisabledForSession = true;
-        debugPrint('[PricingMLService] Multi-output inference notice: $e. Falling back to calibrated physics.');
-      }
-    }
-
-    if (!modelRan) {
-      // Algorithmic physics fallback (incorporating friction, congestion, road condition, AC drag, payload, car tier)
-      final congestionFuelPenalty = 1.0 + (congestionRatio - 1.0) * 0.23;
-      final roadFuelPenalty = validRoad == 0.0 ? 1.0 : (validRoad == 1.0 ? 1.075 : 1.19);
-      final acFuelPenalty = effectiveAc
-          ? (resolvedTier == 2.0 ? 1.176 : (resolvedTier == 3.0 ? 1.149 : 1.136))
-          : 1.0;
-      final seatFuelPenalty = 1.0 + (clampedSeats - 1) * 0.035;
-      final effectiveKmL = resolvedKmL / (congestionFuelPenalty * roadFuelPenalty * acFuelPenalty * seatFuelPenalty);
-      predictedFuelLiters = (validDist / effectiveKmL).clamp(0.03, 30.0);
-
-      final roadWearMult = validRoad == 0.0 ? 1.0 : (validRoad == 1.0 ? 1.20 : 1.45);
-      final congestionWearMult = 1.0 + (congestionRatio - 1.0) * 0.35;
-      predictedMaintPkr = (validDist * baseWearRate * roadWearMult * congestionWearMult).clamp(2.0, 5000.0);
-
-      final baseFare = resolvedTier == 0.0
-          ? 45.0
-          : (resolvedTier == 1.0
-              ? 80.0
-              : (resolvedTier == 2.0
-                  ? 100.0
-                  : (resolvedTier == 3.0 ? 110.0 : (resolvedTier == 5.0 ? 150.0 : 130.0))));
-      final kmRate = resolvedTier == 0.0
-          ? 15.0
-          : (resolvedTier == 1.0
-              ? 25.0
-              : (resolvedTier == 2.0
-                  ? 32.0
-                  : (resolvedTier == 3.0 ? 36.0 : (resolvedTier == 5.0 ? 52.0 : 46.0))));
-      final minRate = resolvedTier == 0.0
-          ? 0.3
-          : (resolvedTier == 1.0
-              ? 0.5
-              : (resolvedTier == 2.0
-                  ? 0.5
-                  : (resolvedTier == 3.0 ? 0.6 : (resolvedTier == 5.0 ? 1.2 : 1.0))));
-      final acSurcharge = effectiveAc ? 1.065 : 1.0;
-      final seatBoost = clampedSeats > 1 ? (1.0 + (clampedSeats - 1) * 0.04) : 1.0;
-      final rawFare = ((baseFare + (validDist * kmRate) + (validDur * minRate)) * acSurcharge) * seatBoost;
-      final fuelCostEst = predictedFuelLiters * validFuelPrice;
-      final directCostFloor = (fuelCostEst + predictedMaintPkr) * (resolvedTier == 5.0 ? 1.35 : 1.18);
-      final minFloor = resolvedTier == 0.0
-          ? 40.0
-          : (resolvedTier == 1.0
-              ? 60.0
-              : (resolvedTier == 2.0 ? 90.0 : (resolvedTier == 3.0 ? 100.0 : (resolvedTier == 5.0 ? 140.0 : 120.0))));
-      final safeFare = math.max(rawFare, math.max(directCostFloor, minFloor));
-      predictedFarePkr = ((safeFare / 5.0).round() * 5.0).toDouble();
-    }
-
-    // Clean rounding and secondary calculations
-    final fuelCost = ((predictedFuelLiters * validFuelPrice) * 10).round() / 10.0;
-    final maintenanceCost = (predictedMaintPkr * 10).round() / 10.0;
-    final costFloor = (fuelCost + maintenanceCost) * (vehicleType == VehicleType.sevenSeater ? 1.35 : 1.18);
-    final effectiveFare = math.max(predictedFarePkr, costFloor);
-    final roundedFare = ((effectiveFare / 5.0).round() * 5.0).toDouble();
-    final effectiveFeeRate = platformFeeRate ?? 0.02;
-    final serviceFee = ((roundedFare * effectiveFeeRate) * 10).round() / 10.0;
-    final driverTotalExpenses = ((fuelCost + maintenanceCost + serviceFee) * 10).round() / 10.0;
-    final driverNetProfit = math.max(0.0, ((roundedFare - driverTotalExpenses) * 10).round() / 10.0);
-    final profitRate = validDur > 0 ? ((driverNetProfit / validDur) * 10).round() / 10.0 : 0.0;
-    final effectiveMileage = validDist > 0 && predictedFuelLiters > 0
-        ? ((validDist / predictedFuelLiters) * 10).round() / 10.0
-        : resolvedKmL;
-
-    return TripEconomics(
-      distanceKm: validDist,
-      durationMin: validDur,
-      totalFare: roundedFare,
-      fuelPricePerL: validFuelPrice,
-      fuelPriceSource: 'OGRA Live Rate Feed',
-      isFuelPriceLive: true,
-      vehicleMileageKmPerL: effectiveMileage,
-      fuelConsumedLiters: (predictedFuelLiters * 100).round() / 100.0,
-      fuelCost: fuelCost,
-      maintenanceRatePerKm: baseWearRate,
-      maintenanceCost: maintenanceCost,
-      serviceCharges: serviceFee,
-      driverTotalExpenses: driverTotalExpenses,
-      driverNetProfit: driverNetProfit,
-      profitPerMinute: profitRate,
-      bookedSeats: clampedSeats,
-      totalSeats: vehicleType.seats,
+    final baseline = calculateDeterministicEconomics(
+      distanceKm: distanceKm,
+      durationMin: durationMin,
+      staticDurationMin: staticDurationMin,
       vehicleType: vehicleType,
-      isPredictedFromGoogleMaps: true,
-      trafficConditionNote: congestionRatio > 1.3
-          ? 'Congested traffic flow (~${effectiveMileage.toStringAsFixed(1)} km/L)'
-          : 'Normal traffic flow (~${effectiveMileage.toStringAsFixed(1)} km/L)',
-      isAiPredicted: true,
-      carEngineTier: effectiveCarTier,
-      acEnabled: effectiveAc,
-      platformFeeRate: effectiveFeeRate,
+      bookedSeats: bookedSeats,
+      fuelPrice: fuelPrice,
+      trafficLevel: trafficLevel,
+      carModel: carModel,
+      carEngineTier: carEngineTier,
+      roadCondition: roadCondition,
+      acEnabled: acEnabled,
+      fuelAverageKmPerL: fuelAverageKmPerL,
+      platformFeeRate: platformFeeRate,
     );
+
+    final congestionRatio = _resolveCongestionRatio(
+      validDur: baseline.durationMin,
+      staticDurationMin: staticDurationMin,
+      trafficLevel: trafficLevel,
+    );
+    final physics = _resolveVehiclePhysics(
+      vehicleType: vehicleType,
+      carModel: carModel,
+      carEngineTier: carEngineTier,
+      fuelAverageKmPerL: fuelAverageKmPerL,
+    );
+    final effectiveAc = baseline.acEnabled ?? false;
+    final validRoad = roadCondition.clamp(0, 2);
+
+    final cacheKey = [
+      baseline.distanceKm.toStringAsFixed(1),
+      baseline.durationMin.round(),
+      congestionRatio.toStringAsFixed(2),
+      physics.tier.toStringAsFixed(0),
+      validRoad,
+      effectiveAc ? 1 : 0,
+      baseline.bookedSeats,
+      baseline.fuelPricePerL.round(),
+    ].join('|');
+
+    final cached = _quoteCache[cacheKey];
+    if (cached != null &&
+        DateTime.now().difference(cached.cachedAt) < _cacheTtl) {
+      return cached.economics;
+    }
+
+    final payload = <String, dynamic>{
+      'distanceKm': baseline.distanceKm,
+      'durationMin': baseline.durationMin,
+      'congestionRatio': congestionRatio,
+      'vehicleTier': physics.tier,
+      'roadCondition': validRoad,
+      'acEnabled': effectiveAc ? 1 : 0,
+      'bookedSeats': baseline.bookedSeats,
+      'fuelPrice': baseline.fuelPricePerL,
+      if (pickupLat != null && pickupLng != null) ...{
+        'pickupLat': pickupLat,
+        'pickupLng': pickupLng,
+      },
+    };
+
+    try {
+      Map<String, dynamic>? response;
+      if (cloudCallerForTesting != null) {
+        response = await cloudCallerForTesting!(payload).timeout(_cloudTimeout);
+      } else {
+        final callable =
+            FirebaseFunctions.instance.httpsCallable('predictTripEconomics');
+        final result =
+            await callable.call<dynamic>(payload).timeout(_cloudTimeout);
+        if (result.data is Map) {
+          response = Map<String, dynamic>.from(result.data as Map);
+        }
+      }
+
+      if (response == null) return baseline;
+
+      final fuelLiters =
+          ((response['predictedFuelLiters'] as num?)?.toDouble() ??
+                  baseline.fuelConsumedLiters)
+              .clamp(0.03, 50.0);
+      final maintPkr =
+          ((response['predictedMaintenancePkr'] as num?)?.toDouble() ??
+                  baseline.maintenanceCost)
+              .clamp(2.0, 5000.0);
+      final serverFuelPrice =
+          (response['fuelPrice'] as num?)?.toDouble() ?? baseline.fuelPricePerL;
+      final rawServerFare =
+          (response['predictedFarePkr'] as num?)?.toDouble() ??
+              baseline.totalFare;
+      final serverVersion = response['modelVersion'] as String?;
+      if (serverVersion != null && serverVersion.isNotEmpty) {
+        _activeModelVersion = serverVersion;
+      }
+
+      final fuelCost =
+          ((fuelLiters * serverFuelPrice) * 10).round() / 10.0;
+      final maintenanceCost = (maintPkr * 10).round() / 10.0;
+      final costFloorMult =
+          vehicleType == VehicleType.sevenSeater ? 1.35 : 1.18;
+      final costFloor = (fuelCost + maintenanceCost) * costFloorMult;
+      final safeFare = math.max(rawServerFare, costFloor);
+      final roundedFare = ((safeFare / 5.0).round() * 5.0).toDouble();
+
+      final effectiveFeeRate = platformFeeRate ?? 0.02;
+      final serviceFee =
+          ((roundedFare * effectiveFeeRate) * 10).round() / 10.0;
+      final driverTotalExpenses =
+          ((fuelCost + maintenanceCost + serviceFee) * 10).round() / 10.0;
+      final driverNetProfit = math.max(
+        0.0,
+        ((roundedFare - driverTotalExpenses) * 10).round() / 10.0,
+      );
+      final profitRate = baseline.durationMin > 0
+          ? ((driverNetProfit / baseline.durationMin) * 10).round() / 10.0
+          : 0.0;
+      final effectiveMileage = baseline.distanceKm > 0 && fuelLiters > 0
+          ? ((baseline.distanceKm / fuelLiters) * 10).round() / 10.0
+          : physics.kmPerL;
+
+      final cloudEconomics = TripEconomics(
+        distanceKm: baseline.distanceKm,
+        durationMin: baseline.durationMin,
+        totalFare: roundedFare,
+        fuelPricePerL: serverFuelPrice,
+        fuelPriceSource: 'OGRA Live Rate Feed',
+        isFuelPriceLive: true,
+        vehicleMileageKmPerL: effectiveMileage,
+        fuelConsumedLiters: (fuelLiters * 100).round() / 100.0,
+        fuelCost: fuelCost,
+        maintenanceRatePerKm: physics.wearPerKm,
+        maintenanceCost: maintenanceCost,
+        serviceCharges: serviceFee,
+        driverTotalExpenses: driverTotalExpenses,
+        driverNetProfit: driverNetProfit,
+        profitPerMinute: profitRate,
+        bookedSeats: baseline.bookedSeats,
+        totalSeats: vehicleType.seats,
+        vehicleType: vehicleType,
+        isPredictedFromGoogleMaps: true,
+        trafficConditionNote: baseline.trafficConditionNote,
+        isAiPredicted: (response['isAiPredicted'] as bool?) ?? true,
+        carEngineTier: physics.carEngineTier,
+        acEnabled: effectiveAc,
+        platformFeeRate: effectiveFeeRate,
+      );
+
+      _quoteCache[cacheKey] =
+          _CachedEconomicsEntry(cloudEconomics, DateTime.now());
+      return cloudEconomics;
+    } on TimeoutException catch (e) {
+      debugPrint('[PricingMLService] Cloud timeout ($e), using Dart fallback.');
+      return baseline;
+    } on FirebaseFunctionsException catch (e) {
+      debugPrint(
+        '[PricingMLService] Cloud error (${e.code}), using Dart fallback.',
+      );
+      return baseline;
+    } catch (e) {
+      debugPrint('[PricingMLService] Cloud fallback ($e).');
+      return baseline;
+    }
+  }
+
+  /// Synchronous/async calibrated fare bid prediction using deterministic physics.
+  Future<double> predictSuggestedBid({
+    required double distanceKm,
+    double? timeOfDayHours,
+    double isRaining = 0.0,
+    double trafficMultiplier = 1.15,
+    VehicleType vehicleType = VehicleType.car,
+    String? carModel,
+    CarEngineTier? carEngineTier,
+    double? fuelAverageKmPerL,
+  }) async {
+    final validDist =
+        (distanceKm.isNaN || distanceKm.isInfinite || distanceKm <= 0)
+            ? 1.0
+            : distanceKm.clamp(0.5, 80.0);
+    final validTraffic = (trafficMultiplier.isNaN ||
+            trafficMultiplier.isInfinite ||
+            trafficMultiplier <= 0)
+        ? 1.15
+        : trafficMultiplier.clamp(0.8, 3.0);
+    final validRain =
+        (isRaining.isNaN || isRaining.isInfinite || isRaining <= 0)
+            ? 0.0
+            : isRaining.clamp(0.0, 1.0);
+    final estDur = math.max(3, (validDist * 2.0 * validTraffic).round());
+    final econ = calculateDeterministicEconomics(
+      distanceKm: validDist,
+      durationMin: estDur,
+      vehicleType: vehicleType,
+      bookedSeats: 1,
+      fuelPrice: 285.0,
+      carModel: carModel,
+      carEngineTier: carEngineTier,
+      fuelAverageKmPerL: fuelAverageKmPerL,
+    );
+    final weatherMult = validRain > 0 ? 1.08 : 1.0;
+    final bidFloor = vehicleType == VehicleType.bike
+        ? 70.0
+        : (vehicleType == VehicleType.rikshaw ? 90.0 : 120.0);
+    final adjusted = math.max(bidFloor, econ.totalFare * weatherMult);
+    return ((adjusted / 5.0).round() * 5.0).toDouble();
   }
 
   /// Computes the sweet-spot fare for all vehicle categories given route distance.
@@ -529,29 +455,87 @@ class PricingMLService {
     String? carModel,
     double? fuelAverageKmPerL,
   }) async {
-    final baseCarFare = await predictSuggestedBid(
-      distanceKm: distanceKm,
-      timeOfDayHours: timeOfDayHours,
-      isRaining: isRaining,
-      trafficMultiplier: trafficMultiplier,
-      vehicleType: VehicleType.car,
-      carModel: carModel,
-      fuelAverageKmPerL: fuelAverageKmPerL,
+    final results = <VehicleType, double>{};
+    for (final vt in VehicleType.values) {
+      results[vt] = await predictSuggestedBid(
+        distanceKm: distanceKm,
+        timeOfDayHours: timeOfDayHours,
+        isRaining: isRaining,
+        trafficMultiplier: trafficMultiplier,
+        vehicleType: vt,
+        carModel: carModel,
+        fuelAverageKmPerL: fuelAverageKmPerL,
+      );
+    }
+    return results;
+  }
+
+  static double _resolveCongestionRatio({
+    required double validDur,
+    int? staticDurationMin,
+    String? trafficLevel,
+  }) {
+    if (staticDurationMin != null && staticDurationMin > 0) {
+      return (validDur / staticDurationMin).clamp(0.9, 2.5);
+    }
+    if (trafficLevel == 'HEAVY') return 1.65;
+    if (trafficLevel == 'SLOW' || trafficLevel == 'MODERATE') return 1.3;
+    return 1.0;
+  }
+
+  static _VehiclePhysics _resolveVehiclePhysics({
+    required VehicleType vehicleType,
+    String? carModel,
+    CarEngineTier? carEngineTier,
+    double? fuelAverageKmPerL,
+  }) {
+    double tier = 0.0;
+    double kmL = 44.0;
+    double wear = 1.50;
+    CarEngineTier? effectiveCarTier;
+
+    if (vehicleType == VehicleType.bike) {
+      tier = 0.0;
+      kmL = 44.0;
+      wear = 1.50;
+    } else if (vehicleType == VehicleType.rikshaw) {
+      tier = 1.0;
+      kmL = 23.0;
+      wear = 2.50;
+    } else if (vehicleType == VehicleType.sevenSeater) {
+      tier = 5.0;
+      kmL = 11.0;
+      wear = 5.00;
+    } else {
+      effectiveCarTier = carEngineTier ?? CarEngineTierX.fromCarModel(carModel);
+      tier = effectiveCarTier.vehicleTierCode;
+      kmL = effectiveCarTier.baseFuelAverageKmPerL;
+      wear = effectiveCarTier.baseWearPerKm;
+    }
+
+    if (fuelAverageKmPerL != null && fuelAverageKmPerL > 3.0) {
+      kmL = fuelAverageKmPerL;
+    }
+
+    return _VehiclePhysics(
+      tier: tier,
+      kmPerL: kmL,
+      wearPerKm: wear,
+      carEngineTier: effectiveCarTier,
     );
-
-    return {
-      for (final type in VehicleType.values)
-        type: type.calculateFare(baseCarFare),
-    };
   }
+}
 
-  void dispose() {
-    _interpreter?.close();
-    _interpreter = null;
-    _isInitialized = false;
+class _VehiclePhysics {
+  final double tier;
+  final double kmPerL;
+  final double wearPerKm;
+  final CarEngineTier? carEngineTier;
 
-    _economicsInterpreter?.close();
-    _economicsInterpreter = null;
-    _isEconomicsInitialized = false;
-  }
+  const _VehiclePhysics({
+    required this.tier,
+    required this.kmPerL,
+    required this.wearPerKm,
+    this.carEngineTier,
+  });
 }

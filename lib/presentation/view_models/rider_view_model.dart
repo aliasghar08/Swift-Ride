@@ -59,6 +59,8 @@ class RiderViewModel extends ChangeNotifier {
   List<TrafficInterval> _routeTraffic = [];
 
   Timer? _routeDebounce;
+  Timer? _cloudPricingDebounce;
+  TripEconomics? _latestCloudEconomics;
   int _routeRequestId = 0;
   bool _fareTouchedByUser = false;
   bool _routeIsEstimated = false;
@@ -287,7 +289,65 @@ class RiderViewModel extends ChangeNotifier {
     );
   }
 
-  /// Asynchronously predicts trip economics using on-device ML model with AC compressor and engine tier parameters.
+  TripEconomics? get latestCloudEconomics => _latestCloudEconomics;
+
+  /// Immediately computes deterministic economics for zero-latency map-drag
+  /// updates, then debounces the Gen 2 Cloud `predictTripEconomics` call by 500ms.
+  TripEconomics predictEconomicsDebounced({
+    int? overrideSeats,
+    CarEngineTier? carEngineTier,
+    bool? acEnabled,
+    double? fuelPrice,
+    int roadCondition = 1,
+    VoidCallback? onCloudResolved,
+  }) {
+    final route = selectedRoute;
+    final dist = route?.distanceKm ?? _estimatedDistanceKm;
+    final dur = (route?.durationMin ?? _estimatedDurationMin).round();
+    final seats = overrideSeats ?? _bookedSeats;
+    final isCarOrVan = _selectedVehicleType == VehicleType.car ||
+        _selectedVehicleType == VehicleType.sevenSeater;
+    final effectiveAc = acEnabled ?? isCarOrVan;
+    final price = fuelPrice ?? FuelPriceService().currentPrice.petrolPricePerL;
+
+    final immediate = _pricingMLService.calculateDeterministicEconomics(
+      distanceKm: dist,
+      durationMin: dur,
+      staticDurationMin: route?.staticDurationMin.round(),
+      trafficLevel: route?.trafficLevel,
+      vehicleType: _selectedVehicleType,
+      bookedSeats: seats,
+      fuelPrice: price,
+      carEngineTier: carEngineTier,
+      roadCondition: roadCondition,
+      acEnabled: effectiveAc,
+    );
+    _latestCloudEconomics = immediate;
+    if (!_fareTouchedByUser) {
+      fareController.text = immediate.totalFare.round().toString();
+    }
+
+    _cloudPricingDebounce?.cancel();
+    _cloudPricingDebounce = Timer(const Duration(milliseconds: 500), () async {
+      final cloud = await predictTripEconomics(
+        overrideSeats: overrideSeats,
+        carEngineTier: carEngineTier,
+        acEnabled: effectiveAc,
+        fuelPrice: price,
+        roadCondition: roadCondition,
+      );
+      _latestCloudEconomics = cloud;
+      if (!_fareTouchedByUser) {
+        fareController.text = cloud.totalFare.round().toString();
+      }
+      onCloudResolved?.call();
+      notifyListeners();
+    });
+
+    return immediate;
+  }
+
+  /// Asynchronously predicts trip economics using Gen 2 Cloud Function with pure-Dart fallback.
   Future<TripEconomics> predictTripEconomics({
     double? customFare,
     int? overrideSeats,
@@ -316,6 +376,8 @@ class RiderViewModel extends ChangeNotifier {
       carEngineTier: carEngineTier,
       roadCondition: roadCondition,
       acEnabled: effectiveAc,
+      pickupLat: _pickupLocation?.latitude,
+      pickupLng: _pickupLocation?.longitude,
     );
   }
 
@@ -937,6 +999,7 @@ class RiderViewModel extends ChangeNotifier {
   void dispose() {
     _isDisposed = true;
     _routeDebounce?.cancel();
+    _cloudPricingDebounce?.cancel();
     pickupController.dispose();
     dropoffController.dispose();
     fareController.dispose();

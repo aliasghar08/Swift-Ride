@@ -17,13 +17,21 @@ import 'staggered_animation.dart';
 import 'trusted_contacts_screen.dart';
 import 'legal_terms_modal.dart';
 import 'ai_consent_dialog.dart';
+import 'adaptive_ask_ai_button.dart';
 import 'appearance_settings_sheet.dart';
 import '../auth/phone_auth_screen.dart';
 
 class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
   final String title;
+  final bool showDockedAskAi;
+  final VoidCallback? onAskAiPressed;
 
-  const ModeAppBar({super.key, required this.title});
+  const ModeAppBar({
+    super.key,
+    required this.title,
+    this.showDockedAskAi = false,
+    this.onAskAiPressed,
+  });
 
   @override
   Size get preferredSize => const Size.fromHeight(62);
@@ -224,6 +232,62 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
                   ),
                 ),
                 SizedBox(width: isCompact ? 3 : 6),
+                ValueListenableBuilder<bool>(
+                  valueListenable: AdaptiveAskAiButton.dockedInHeaderNotifier,
+                  builder: (context, notifierDocked, _) {
+                    final docked = showDockedAskAi || notifierDocked;
+                    if (!docked) return const SizedBox.shrink();
+                    return Padding(
+                      padding: EdgeInsets.only(right: isCompact ? 3 : 6),
+                      child: InkWell(
+                        key: const Key('mode_app_bar_docked_ask_ai'),
+                        onTap: onAskAiPressed ??
+                            () async {
+                              final allowed =
+                                  await AiConsentDialog.ensureConsent(context);
+                              if (!allowed || !context.mounted) return;
+                              Navigator.of(context).pushNamed('/ai-chat');
+                            },
+                        borderRadius: BorderRadius.circular(18),
+                        child: Container(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isCompact ? 7 : 9,
+                            vertical: isCompact ? 5 : 5.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primaryNavy,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: AppTheme.accentCyan.withValues(alpha: 0.5),
+                              width: 1.2,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.auto_awesome,
+                                size: isCompact ? 13 : 14,
+                                color: AppTheme.accentCyan,
+                              ),
+                              if (!isCompact) ...[
+                                const SizedBox(width: 4),
+                                const Text(
+                                  'Ask AI',
+                                  style: TextStyle(
+                                    color: AppTheme.accentCyan,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
                 // Auth / User Profile Icon Button
                 InkWell(
                   onTap: () => _showUserSessionModal(context, auth, isDark, layout),

@@ -45,6 +45,8 @@ import '../../services/route_corridor_service.dart';
 import 'widgets/driver_analytics_drawer.dart';
 import 'widgets/driver_name_dialog.dart';
 import 'widgets/driver_status_credibility_dialog.dart';
+import 'widgets/cnic_required_dialog.dart';
+import 'widgets/vehicle_garage_sheet.dart';
 import 'driver_verification_screen.dart';
 import '../../domain/models/demand_hotspot_model.dart';
 import '../../services/firestore/firestore_ride_service.dart';
@@ -168,7 +170,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
   ) async {
     final driver = driverProv.driverProfile;
     if (AppConstants.kRequireDriverVerification) {
-      final isVerified = driver.isVerified || driverProv.hasPassedAiVerification;
+      final isVerified = (driver.cnicStatus == 'verified' && driver.isVerified) ||
+          driverProv.hasPassedAiVerification;
       if (!isVerified) return;
     }
     if (!driver.vehicle.isConfigured) return;
@@ -305,6 +308,84 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
         .catchError((Object e) {
           debugPrint('[DriverHome] rider phone lookup failed: $e');
         });
+  }
+
+  Widget _buildCnicWarningBanner(BuildContext context, DriverProfile driver) {
+    final status = driver.cnicStatus;
+    final isRejected = status == 'rejected';
+    final isPending = status == 'pending';
+    final Color accent = isRejected
+        ? Colors.redAccent
+        : isPending
+            ? Colors.lightBlueAccent
+            : Colors.amber;
+
+    final String message = isRejected
+        ? 'CNIC Verification Rejected: ${driver.cnicRejectionReason ?? "Please re-upload clear CNIC photos."}'
+        : isPending
+            ? 'CNIC Verification In Progress — You will be notified once cleared to drive.'
+            : 'Mandatory CNIC Verification Required — Verify your Pakistani CNIC to go online and accept rides.';
+
+    final String ctaLabel = isRejected
+        ? 'Re-Upload CNIC'
+        : isPending
+            ? 'Check Status'
+            : 'Verify CNIC Now';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: accent.withValues(alpha: 0.55)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            isRejected
+                ? Icons.gpp_bad_rounded
+                : isPending
+                    ? Icons.hourglass_top_rounded
+                    : Icons.warning_amber_rounded,
+            color: accent,
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                height: 1.3,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const DriverVerificationScreen()),
+              );
+            },
+            style: TextButton.styleFrom(
+              backgroundColor: accent,
+              foregroundColor: Colors.black,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: Text(
+              ctaLabel,
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showVehicleSetupRequiredDialog(BuildContext context) {
@@ -1131,6 +1212,24 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                             return;
                                           }
                                         } else {
+                                          if (AppConstants.kRequireDriverVerification &&
+                                              (driver.cnicStatus != 'verified' ||
+                                                  (!driver.isVerified &&
+                                                      !driverProv.hasPassedAiVerification))) {
+                                            await CnicRequiredDialog.show(
+                                              context,
+                                              cnicStatus: driver.cnicStatus,
+                                              rejectionReason: driver.cnicRejectionReason,
+                                              onVerifyNow: () {
+                                                Navigator.of(context).push(
+                                                  MaterialPageRoute(
+                                                    builder: (_) => const DriverVerificationScreen(),
+                                                  ),
+                                                );
+                                              },
+                                            );
+                                            return;
+                                          }
                                           if (!driver.vehicle.isConfigured) {
                                             _showVehicleSetupRequiredDialog(context);
                                             return;
@@ -1235,12 +1334,56 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                 ],
                               ),
                               SizedBox(height: layout.isHeightCompact ? 6 : 8),
+                              if (driver.cnicStatus != 'verified')
+                                _buildCnicWarningBanner(context, driver),
                               // Streamlined Horizontal Quick Actions Row
                               SingleChildScrollView(
                                 scrollDirection: Axis.horizontal,
                                 physics: const BouncingScrollPhysics(),
                                 child: Row(
                                   children: [
+                                    // Active Vehicle Switcher Pill (My Garage)
+                                    InkWell(
+                                      onTap: () => VehicleGarageSheet.show(
+                                        context,
+                                        driverId: driver.userId,
+                                        hasActiveRide: _rideProv?.activeRide != null,
+                                        isOnline: driverProv.isOnline,
+                                      ),
+                                      borderRadius: BorderRadius.circular(16),
+                                      child: Container(
+                                        margin: const EdgeInsets.only(right: 8),
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                                          borderRadius: BorderRadius.circular(16),
+                                          border: Border.all(
+                                            color: const Color(0xFF10B981).withValues(alpha: 0.5),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(
+                                              Icons.directions_car_rounded,
+                                              size: 14,
+                                              color: Color(0xFF10B981),
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              driver.vehicle.isConfigured
+                                                  ? '${driver.vehicle.make} ${driver.vehicle.model} • ${driver.vehicle.plate} • Switch ▾'
+                                                  : 'My Garage • Add Vehicle ▾',
+                                              style: TextStyle(
+                                                fontSize: layout.fontSize(10),
+                                                fontWeight: FontWeight.w700,
+                                                color: const Color(0xFF10B981),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
                                     // Women Only Toggle Pill
                                     InkWell(
                                       onTap: () async {

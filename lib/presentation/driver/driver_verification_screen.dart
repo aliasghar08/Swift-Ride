@@ -1,16 +1,19 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/provider/custom_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/design_tokens.dart';
+import '../../core/utils/cnic_validator.dart';
 import '../../core/utils/vehicle_validator.dart';
 import '../../domain/models/driver_document_model.dart';
 import '../../domain/models/vehicle_info_model.dart';
 import '../../domain/models/vehicle_presets.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/driver_provider.dart';
+import '../../services/ml/cloud_document_scanner_service.dart';
 import '../../services/referral_link_service.dart';
 import '../common/ai_consent_dialog.dart';
 import '../common/reserved_bottom_ad_bar.dart';
@@ -41,6 +44,13 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
   late final TextEditingController _colorController;
   late final TextEditingController _licenseController;
   late final TextEditingController _promoController;
+  late final TextEditingController _cnicNumberController;
+  late final TextEditingController _cnicFullNameController;
+  final CloudDocumentScannerService _cloudScanner = CloudDocumentScannerService();
+  final Map<String, bool> _aiExtractedFields = {};
+  String? _extractedCnicFront;
+  String? _extractedCnicBack;
+  String? _scanQualityWarning;
   bool _isApplyingPromo = false;
   String? _promoMessage;
   bool _isPromoSuccess = false;
@@ -62,6 +72,8 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
     _colorController = TextEditingController();
     _licenseController = TextEditingController();
     _promoController = TextEditingController();
+    _cnicNumberController = TextEditingController();
+    _cnicFullNameController = TextEditingController();
   }
 
   @override
@@ -73,6 +85,8 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
     _colorController.dispose();
     _licenseController.dispose();
     _promoController.dispose();
+    _cnicNumberController.dispose();
+    _cnicFullNameController.dispose();
     super.dispose();
   }
 
@@ -108,6 +122,14 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
       }
       if (driver.licenseNumber.isNotEmpty && driver.licenseNumber != 'PK-DL-VERIFIED') {
         _licenseController.text = driver.licenseNumber;
+      }
+      if ((driver.cnicNumber ?? '').isNotEmpty) {
+        _cnicNumberController.text = CnicValidator.format(driver.cnicNumber);
+      }
+      if ((driver.cnicFullName ?? '').isNotEmpty) {
+        _cnicFullNameController.text = driver.cnicFullName!;
+      } else if (auth.currentUser.fullName.isNotEmpty) {
+        _cnicFullNameController.text = auth.currentUser.fullName;
       }
       _vehicleType = v.type;
       _hasAc = v.hasAc;
@@ -245,6 +267,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
         setState(() {
           _selectedFiles[type] = picked;
         });
+        await _tryAutoExtractFromImage(type, picked);
       }
     } catch (e) {
       if (mounted) {
@@ -256,6 +279,187 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
         );
       }
     }
+  }
+
+  Future<void> _tryAutoExtractFromImage(
+    DriverDocumentType type,
+    XFile picked,
+  ) async {
+    final docTypeStr = switch (type) {
+      DriverDocumentType.cnicFront => 'cnic_front',
+      DriverDocumentType.cnicBack => 'cnic_back',
+      DriverDocumentType.drivingLicense => 'driving_license',
+      DriverDocumentType.vehicleRegistration => 'vehicle_registration',
+      _ => null,
+    };
+    if (docTypeStr == null || !mounted) return;
+
+    try {
+      final res = await _cloudScanner.scanAndExtract(
+        context,
+        docType: docTypeStr,
+        imageFile: File(picked.path),
+      );
+      if (res == null || !mounted) return;
+      final ef = res.extractedFields;
+      setState(() {
+        _scanQualityWarning = res.qualityWarning;
+        if (type == DriverDocumentType.cnicFront) {
+          final cnic = CnicValidator.normalize(ef['cnicNumber'] as String?);
+          if (cnic != null) {
+            _cnicNumberController.text = cnic;
+            _extractedCnicFront = cnic;
+            _aiExtractedFields['cnicNumber'] =
+                (res.fieldConfidence['cnicNumber'] ?? res.confidence) >= 0.75;
+          }
+          if (ef['fullName'] is String && (ef['fullName'] as String).trim().isNotEmpty) {
+            _cnicFullNameController.text = (ef['fullName'] as String).trim();
+            _aiExtractedFields['fullName'] =
+                (res.fieldConfidence['fullName'] ?? res.confidence) >= 0.75;
+          }
+        } else if (type == DriverDocumentType.cnicBack) {
+          final backCnic = CnicValidator.normalize(ef['cnicNumber'] as String?);
+          if (backCnic != null) {
+            _extractedCnicBack = backCnic;
+          }
+        } else if (type == DriverDocumentType.drivingLicense) {
+          if (ef['licenseNumber'] is String && (ef['licenseNumber'] as String).trim().isNotEmpty) {
+            _licenseController.text = (ef['licenseNumber'] as String).trim();
+            _aiExtractedFields['licenseNumber'] = res.confidence >= 0.75;
+          }
+        } else if (type == DriverDocumentType.vehicleRegistration) {
+          if (ef['plateNumber'] is String && (ef['plateNumber'] as String).trim().isNotEmpty) {
+            _plateController.text = (ef['plateNumber'] as String).trim().toUpperCase();
+            _aiExtractedFields['plateNumber'] = res.confidence >= 0.75;
+          }
+          if (ef['color'] is String && (ef['color'] as String).trim().isNotEmpty) {
+            _colorController.text = (ef['color'] as String).trim();
+          }
+          if (ef['modelYear'] is int) {
+            _yearController.text = ef['modelYear'].toString();
+          }
+        }
+      });
+    } catch (_) {
+      // Non-fatal: driver can still edit fields manually and verify on submit.
+    }
+  }
+
+  Widget _buildCnicStep1Card(DriverProvider driverProv, dynamic c) {
+    final driver = driverProv.driverProfile;
+    final status = driver.cnicStatus;
+    final hasMismatch = _extractedCnicFront != null &&
+        _extractedCnicBack != null &&
+        _extractedCnicFront != _extractedCnicBack;
+
+    final Color statusColor = switch (status) {
+      'verified' => const Color(0xFF10B981),
+      'rejected' => Colors.redAccent,
+      'pending' => Colors.lightBlueAccent,
+      _ => Colors.amber,
+    };
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: statusColor.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: statusColor.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.badge_rounded, color: statusColor, size: 20),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Step 1: Mandatory Pakistani CNIC',
+                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  status.toUpperCase(),
+                  style: TextStyle(color: statusColor, fontSize: 10.5, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+          if (status == 'rejected' && (driver.cnicRejectionReason?.isNotEmpty ?? false)) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Rejected: ${driver.cnicRejectionReason}',
+              style: const TextStyle(color: Colors.redAccent, fontSize: 12, fontWeight: FontWeight.w600),
+            ),
+          ],
+          if (_scanQualityWarning != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _scanQualityWarning!,
+              style: const TextStyle(color: Colors.amber, fontSize: 12, fontWeight: FontWeight.w600),
+            ),
+          ],
+          if (hasMismatch) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'Warning: CNIC Front and CNIC Back numbers do not match.',
+              style: TextStyle(color: Colors.redAccent, fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+          ],
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _cnicFullNameController,
+            decoration: InputDecoration(
+              labelText: 'Full Name (as on CNIC)',
+              border: const OutlineInputBorder(),
+              suffixIcon: _aiBadgeWidget('fullName'),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextFormField(
+            controller: _cnicNumberController,
+            keyboardType: TextInputType.number,
+            inputFormatters: [CnicTextInputFormatter()],
+            autovalidateMode: AutovalidateMode.onUserInteraction,
+            validator: CnicValidator.validate,
+            decoration: InputDecoration(
+              labelText: '13-Digit CNIC (XXXXX-XXXXXXX-X)',
+              hintText: '33202-1234567-1',
+              border: const OutlineInputBorder(),
+              suffixIcon: _aiBadgeWidget('cnicNumber'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget? _aiBadgeWidget(String fieldKey) {
+    if (!_aiExtractedFields.containsKey(fieldKey)) return null;
+    final highConf = _aiExtractedFields[fieldKey] == true;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Chip(
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
+        backgroundColor: (highConf ? const Color(0xFF10B981) : Colors.amber).withValues(alpha: 0.2),
+        label: Text(
+          highConf ? 'AI Extracted' : 'Verify Field',
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: highConf ? const Color(0xFF10B981) : Colors.amber,
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _verifyWithAi(
@@ -290,7 +494,12 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
       final driver = driverProv.driverProfile;
 
       final expected = <String, String>{
-        'fullName': user.fullName,
+        'fullName': _cnicFullNameController.text.trim().isNotEmpty
+            ? _cnicFullNameController.text.trim()
+            : user.fullName,
+        if (_cnicNumberController.text.trim().isNotEmpty)
+          'cnicNumber': CnicValidator.normalize(_cnicNumberController.text) ??
+              _cnicNumberController.text.trim(),
         'licenseNumber': _licenseController.text.trim().isNotEmpty
             ? _licenseController.text.trim()
             : driver.licenseNumber,
@@ -760,6 +969,8 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                 ],
               ),
             ),
+            const SizedBox(height: 14),
+            _buildCnicStep1Card(driverProv, c),
             const SizedBox(height: 14),
 
             // Document Cards

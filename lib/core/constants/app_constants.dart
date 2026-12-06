@@ -27,7 +27,7 @@ class AppConstants {
   static const double subscriptionYearly = 35000.00; // PKR 35,000/year
 
   // Feature Flags
-  static const bool kRequireDriverVerification = false;
+  static const bool kRequireDriverVerification = true;
 
   // Default coordinate center (Jhang, Punjab, Pakistan)
   static const double defaultLat = 31.2785;

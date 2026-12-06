@@ -31,6 +31,7 @@ export {
   requestPayout,
   subscribePlan,
   applyDriverPromoCode,
+  manageDriverVehicle,
 } from './modules/drivers';
 
 // 4. Payments Module (Stripe PaymentIntents & Webhooks)
@@ -58,6 +59,7 @@ export {
   onPaymentCreated,
   onDriverDocUploaded,
   onChatMessageCreated,
+  onDriverDocumentUploaded,
 } from './triggers';
 
 // 9. Scheduled Jobs (Cloud Scheduler)

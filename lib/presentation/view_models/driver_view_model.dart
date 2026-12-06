@@ -577,9 +577,9 @@ class DriverViewModel extends ChangeNotifier {
         return 'Please enter your vehicle details to go online.';
       }
       if (AppConstants.kRequireDriverVerification &&
-          !driver.isVerified &&
-          !driverProv.hasPassedAiVerification) {
-        return 'Please verify your driver documents before going online.';
+          (driver.cnicStatus != 'verified' ||
+              (!driver.isVerified && !driverProv.hasPassedAiVerification))) {
+        return 'Mandatory CNIC verification required before going online or bidding.';
       }
     }
 
@@ -638,7 +638,8 @@ class DriverViewModel extends ChangeNotifier {
   }) async {
     final driver = driverProv.driverProfile;
     if (AppConstants.kRequireDriverVerification) {
-      final isVerified = driver.isVerified || driverProv.hasPassedAiVerification;
+      final isVerified = (driver.cnicStatus == 'verified' && driver.isVerified) ||
+          driverProv.hasPassedAiVerification;
       if (!isVerified) return;
     }
     if (!driver.vehicle.isConfigured) return;

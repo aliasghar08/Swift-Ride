@@ -52,7 +52,27 @@ service cloud.firestore {
     //   - badges: list of strings (max 20 items, managed by backend)
     //   - feeWaiverUntil: timestamp | null (optional, managed by backend)
     //   - weeklyCompletedRides: number (>= 0, managed by backend)
+    //   - cnicStatus: string ("unverified" | "pending" | "verifying" | "verified" | "rejected" | "needs_review", server-managed)
+    //   - cnicNumber: string | null (server-managed)
+    //   - cnicFullName: string | null (server-managed)
+    //   - cnicExpiryDate: string | null (server-managed)
+    //   - cnicRejectionReason: string | null (server-managed)
+    //   - activeVehicleId: string | null (server-managed)
+    //   - vehicleCount: number (>= 0, server-managed)
     //   - createdAt: timestamp (immutable)
+    //
+    // Subcollection: drivers/{driverId}/vehicles/{vehicleId}
+    //   - vehicleType: string ("bike" | "rikshaw" | "car" | "sevenSeater")
+    //   - makeModel: string (2-80 chars)
+    //   - plateNumber: string (3-20 chars)
+    //   - color: string (2-40 chars)
+    //   - year: int (1995-2035)
+    //   - seats: int (1-8)
+    //   - hasAc: bool
+    //   - isActive: bool
+    //   - isVehicleVerified: bool (optional, server-managed)
+    //   - createdAt: timestamp (optional, immutable)
+    //   - updatedAt: timestamp (optional)
     //
     // Subcollection: drivers/{driverId}/documents/{docId}
     //   - documentType: string (e.g. "CNIC_FRONT", "CNIC_BACK", "DRIVING_LICENSE", etc.)
@@ -280,7 +300,50 @@ service cloud.firestore {
           data.feeWaiverUntil is timestamp) &&
         // weeklyCompletedRides: optional number (>= 0)
         (!('weeklyCompletedRides' in data) ||
-          (data.weeklyCompletedRides is number && data.weeklyCompletedRides >= 0));
+          (data.weeklyCompletedRides is number && data.weeklyCompletedRides >= 0)) &&
+        // CNIC & Multi-Vehicle server-managed fields: optional type checks
+        (!('cnicStatus' in data) ||
+          (data.cnicStatus is string && data.cnicStatus.size() <= 30)) &&
+        (!('cnicNumber' in data) ||
+          data.cnicNumber == null ||
+          (data.cnicNumber is string && data.cnicNumber.size() <= 30)) &&
+        (!('cnicFullName' in data) ||
+          data.cnicFullName == null ||
+          (data.cnicFullName is string && data.cnicFullName.size() <= 120)) &&
+        (!('cnicExpiryDate' in data) ||
+          data.cnicExpiryDate == null ||
+          (data.cnicExpiryDate is string && data.cnicExpiryDate.size() <= 30)) &&
+        (!('cnicRejectionReason' in data) ||
+          data.cnicRejectionReason == null ||
+          (data.cnicRejectionReason is string && data.cnicRejectionReason.size() <= 500)) &&
+        (!('activeVehicleId' in data) ||
+          data.activeVehicleId == null ||
+          (data.activeVehicleId is string && data.activeVehicleId.size() <= 128)) &&
+        (!('vehicleCount' in data) ||
+          (data.vehicleCount is number && data.vehicleCount >= 0));
+    }
+
+    // Driver Vehicle Validators (My Garage subcollection)
+    function isValidDriverVehicle(data) {
+      return hasRequiredFields(data, ['vehicleType', 'makeModel', 'plateNumber', 'color', 'year', 'seats', 'hasAc', 'isActive']) &&
+        data.vehicleType in ['bike', 'rikshaw', 'car', 'sevenSeater'] &&
+        validStringLength(data.makeModel, 2, 80) &&
+        validStringLength(data.plateNumber, 3, 20) &&
+        validStringLength(data.color, 2, 40) &&
+        data.year is int && data.year >= 1995 && data.year <= 2035 &&
+        data.seats is int && data.seats >= 1 && data.seats <= 8 &&
+        data.hasAc is bool &&
+        data.isActive is bool &&
+        (!('isVehicleVerified' in data) || data.isVehicleVerified is bool) &&
+        (!('frontPhotoUrl' in data) ||
+          data.frontPhotoUrl == null ||
+          (data.frontPhotoUrl is string && (data.frontPhotoUrl == '' || (data.frontPhotoUrl.size() <= 1000 && isValidUrl(data.frontPhotoUrl))))) &&
+        (!('interiorPhotoUrl' in data) ||
+          data.interiorPhotoUrl == null ||
+          (data.interiorPhotoUrl is string && (data.interiorPhotoUrl == '' || (data.interiorPhotoUrl.size() <= 1000 && isValidUrl(data.interiorPhotoUrl))))) &&
+        (!('registrationPhotoUrl' in data) ||
+          data.registrationPhotoUrl == null ||
+          (data.registrationPhotoUrl is string && (data.registrationPhotoUrl == '' || (data.registrationPhotoUrl.size() <= 1000 && isValidUrl(data.registrationPhotoUrl)))));
     }
 
     // Driver Document Validators
@@ -366,6 +429,14 @@ service cloud.firestore {
       allow create: if isRealUser() && isOwner(driverId) && isValidDriver(request.resource.data) &&
         // Driver cannot self-verify
         request.resource.data.isVerified == false &&
+        // Driver cannot self-verify CNIC or set server-authoritative CNIC / garage fields on create
+        (!('cnicStatus' in request.resource.data) || request.resource.data.cnicStatus == 'unverified' || isAdmin()) &&
+        (!('cnicNumber' in request.resource.data) || request.resource.data.cnicNumber == null || isAdmin()) &&
+        (!('cnicFullName' in request.resource.data) || request.resource.data.cnicFullName == null || isAdmin()) &&
+        (!('cnicExpiryDate' in request.resource.data) || request.resource.data.cnicExpiryDate == null || isAdmin()) &&
+        (!('cnicRejectionReason' in request.resource.data) || request.resource.data.cnicRejectionReason == null || isAdmin()) &&
+        (!('activeVehicleId' in request.resource.data) || request.resource.data.activeVehicleId == null || isAdmin()) &&
+        (!('vehicleCount' in request.resource.data) || request.resource.data.vehicleCount == 0 || isAdmin()) &&
         // Driver cannot self-verify gender on create
         (!('isGenderVerified' in request.resource.data) || request.resource.data.isGenderVerified != true || isAdmin()) &&
         // Driver cannot enable femalePassengersOnly on create
@@ -387,8 +458,8 @@ service cloud.firestore {
            ('gender' in resource.data && resource.data.gender == 'female' && resource.data.isVerified == true)) &&
           // If captainInviteCode is set, it cannot be changed
           (!('captainInviteCode' in resource.data) || areImmutableFieldsUnchanged(['captainInviteCode'])) &&
-          // Drivers cannot directly modify server-controlled referral and incentive fields
-          areImmutableFieldsUnchanged(['createdAt', 'userId', 'isGenderVerified', 'isVerified', 'rating', 'totalRides', 'verifiedReferralsCount', 'badges', 'feeWaiverUntil', 'weeklyCompletedRides'])));
+          // Drivers cannot directly modify server-controlled referral, incentive, CNIC, or garage fields
+          areImmutableFieldsUnchanged(['createdAt', 'userId', 'isGenderVerified', 'isVerified', 'rating', 'totalRides', 'verifiedReferralsCount', 'badges', 'feeWaiverUntil', 'weeklyCompletedRides', 'cnicStatus', 'cnicNumber', 'cnicFullName', 'cnicExpiryDate', 'cnicRejectionReason', 'activeVehicleId', 'vehicleCount'])));
       allow delete: if isRealUser() && isAdmin();
 
       // Driver subcollection for uploaded documents
@@ -400,6 +471,22 @@ service cloud.firestore {
            (isOwner(driverId) &&
             (!('isVerified' in request.resource.data) || request.resource.data.isVerified != true) &&
             (!('status' in request.resource.data) || request.resource.data.status in ['PENDING', 'VERIFYING', 'NEEDS_REVIEW'])));
+        allow delete: if isRealUser() && (isOwner(driverId) || isAdmin());
+      }
+
+      // Driver subcollection for Multi-Vehicle ("My Garage")
+      match /vehicles/{vehicleId} {
+        allow read: if isRealUser() && (isOwner(driverId) || isAdmin());
+        allow create: if isRealUser() &&
+          isValidDriverVehicle(request.resource.data) &&
+          (isAdmin() ||
+           (isOwner(driverId) &&
+            (!('isVehicleVerified' in request.resource.data) || request.resource.data.isVehicleVerified != true)));
+        allow update: if isRealUser() &&
+          isValidDriverVehicle(request.resource.data) &&
+          (isAdmin() ||
+           (isOwner(driverId) &&
+            areImmutableFieldsUnchanged(['isVehicleVerified', 'createdAt'])));
         allow delete: if isRealUser() && (isOwner(driverId) || isAdmin());
       }
     }

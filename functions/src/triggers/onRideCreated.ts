@@ -38,7 +38,7 @@ export const onRideCreated = onDocumentCreated(
         .where('isOnline', '==', true);
 
       if (REQUIRE_DRIVER_VERIFICATION) {
-        q = q.where('isVerified', '==', true);
+        q = q.where('isVerified', '==', true).where('cnicStatus', '==', 'verified');
       }
 
       q = q

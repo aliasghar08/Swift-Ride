@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -9,6 +11,7 @@ import '../../core/utils/geohash_util.dart';
 import '../../core/utils/vehicle_validator.dart';
 import '../../domain/models/driver_profile_model.dart';
 import '../../domain/models/driver_document_model.dart';
+import '../../domain/models/driver_vehicle_model.dart';
 import '../../domain/models/vehicle_info_model.dart';
 
 /// Service managing driver profiles, verification state, and live online telemetry in Firestore.
@@ -28,6 +31,8 @@ class FirestoreDriverService {
   }
 
   final Map<String, DriverProfile> _memoryDrivers = {};
+  final Map<String, List<DriverVehicle>> _memoryVehicles = {};
+  final Map<String, StreamController<List<DriverVehicle>>> _memoryVehicleControllers = {};
 
   /// Saves or updates a driver profile in `drivers/{driverId}`.
   Future<void> saveDriverProfile(DriverProfile driver) async {
@@ -544,6 +549,14 @@ class FirestoreDriverService {
       isGenderVerified: data['isGenderVerified'] == true,
       femalePassengersOnly: data['femalePassengersOnly'] == true,
       acceptsStandardCarRides: (data['acceptsStandardCarRides'] as bool?) ?? true,
+      cnicStatus: (data['cnicStatus'] as String?) ??
+          ((data['isVerified'] == true) ? 'verified' : 'unverified'),
+      cnicNumber: data['cnicNumber'] as String?,
+      cnicFullName: data['cnicFullName'] as String?,
+      cnicExpiryDate: data['cnicExpiryDate'] as String?,
+      cnicRejectionReason: data['cnicRejectionReason'] as String?,
+      activeVehicleId: data['activeVehicleId'] as String?,
+      vehicleCount: (data['vehicleCount'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -825,6 +838,205 @@ class FirestoreDriverService {
       'feeWaiverDays': 30,
       'feeWaiverUntil': waiverDate.toIso8601String(),
     };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Multi-Vehicle ("My Garage") Management
+  // ---------------------------------------------------------------------------
+
+  void _emitMemoryVehicles(String uid) {
+    final ctrl = _memoryVehicleControllers[uid];
+    if (ctrl != null && !ctrl.isClosed) {
+      ctrl.add(List.unmodifiable(_memoryVehicles[uid] ?? const []));
+    }
+  }
+
+  /// Streams all vehicles in `/drivers/{uid}/vehicles`.
+  Stream<List<DriverVehicle>> watchDriverVehicles(String uid) {
+    final fs = _firestore;
+    if (fs == null) {
+      final ctrl = _memoryVehicleControllers.putIfAbsent(
+        uid,
+        () => StreamController<List<DriverVehicle>>.broadcast(),
+      );
+      Future.microtask(() => _emitMemoryVehicles(uid));
+      return ctrl.stream;
+    }
+
+    return fs
+        .collection(AppConstants.driversCollection)
+        .doc(uid)
+        .collection('vehicles')
+        .snapshots()
+        .map((snap) {
+      final list = snap.docs
+          .map((d) => DriverVehicle.fromMap(d.data(), docId: d.id))
+          .toList()
+        ..sort((a, b) {
+          if (a.isActive != b.isActive) return a.isActive ? -1 : 1;
+          return a.makeModel.compareTo(b.makeModel);
+        });
+      _memoryVehicles[uid] = list;
+      return list;
+    });
+  }
+
+  /// Adds a new vehicle via `manageDriverVehicle` Cloud Function (max 5 vehicles).
+  Future<String> addDriverVehicle(String uid, DriverVehicle vehicle) async {
+    final cleanPlate = VehicleValidator.normalizeLicensePlate(vehicle.plateNumber);
+    final plateErr = VehicleValidator.validateLicensePlate(cleanPlate);
+    if (plateErr != null) throw Exception(plateErr);
+
+    final fs = _firestore;
+    if (fs != null) {
+      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('manageDriverVehicle');
+      final res = await callable.call<dynamic>({
+        'operation': 'add',
+        'vehicle': {
+          'vehicleType': vehicle.vehicleType.name,
+          'makeModel': vehicle.makeModel.trim(),
+          'plateNumber': cleanPlate,
+          'color': vehicle.color.trim(),
+          'colorHex': vehicle.colorHex,
+          'modelYear': vehicle.year,
+          'hasAc': vehicle.hasAc,
+          'seats': vehicle.seats,
+          if (vehicle.registrationDocUrl != null)
+            'registrationDocUrl': vehicle.registrationDocUrl,
+        },
+      });
+      final data = Map<String, dynamic>.from(res.data as Map);
+      return (data['vehicleId'] ?? '').toString();
+    }
+
+    final list = _memoryVehicles.putIfAbsent(uid, () => []);
+    if (list.length >= 5) {
+      throw Exception('You can register at most 5 vehicles in My Garage.');
+    }
+    if (list.any((v) => v.plateNumber.toUpperCase() == cleanPlate)) {
+      throw Exception('Vehicle $cleanPlate is already in your garage.');
+    }
+
+    final isFirst = list.isEmpty;
+    final id = vehicle.id.isNotEmpty ? vehicle.id : 'veh_${DateTime.now().microsecondsSinceEpoch}';
+    final created = vehicle.copyWith(id: id, plateNumber: cleanPlate, isActive: isFirst);
+    list.add(created);
+    if (isFirst) {
+      _mirrorActiveVehicleInMemory(uid, created, list.length);
+    }
+    _emitMemoryVehicles(uid);
+    return id;
+  }
+
+  /// Updates an existing vehicle in My Garage.
+  Future<void> updateDriverVehicle(String uid, DriverVehicle vehicle) async {
+    final cleanPlate = VehicleValidator.normalizeLicensePlate(vehicle.plateNumber);
+    final plateErr = VehicleValidator.validateLicensePlate(cleanPlate);
+    if (plateErr != null) throw Exception(plateErr);
+
+    final fs = _firestore;
+    if (fs != null) {
+      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('manageDriverVehicle');
+      await callable.call<dynamic>({
+        'operation': 'update',
+        'vehicleId': vehicle.id,
+        'vehicle': {
+          'vehicleType': vehicle.vehicleType.name,
+          'makeModel': vehicle.makeModel.trim(),
+          'plateNumber': cleanPlate,
+          'color': vehicle.color.trim(),
+          'colorHex': vehicle.colorHex,
+          'modelYear': vehicle.year,
+          'hasAc': vehicle.hasAc,
+          'seats': vehicle.seats,
+          if (vehicle.registrationDocUrl != null)
+            'registrationDocUrl': vehicle.registrationDocUrl,
+        },
+      });
+      return;
+    }
+
+    final list = _memoryVehicles[uid] ?? [];
+    final idx = list.indexWhere((v) => v.id == vehicle.id);
+    if (idx == -1) throw Exception('Vehicle not found.');
+    final updated = vehicle.copyWith(plateNumber: cleanPlate);
+    list[idx] = updated;
+    if (updated.isActive) {
+      _mirrorActiveVehicleInMemory(uid, updated, list.length);
+    }
+    _emitMemoryVehicles(uid);
+  }
+
+  /// Switches the active vehicle and mirrors its specs onto `/drivers/{uid}`.
+  Future<void> setActiveVehicle(String uid, String vehicleId) async {
+    final fs = _firestore;
+    if (fs != null) {
+      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('manageDriverVehicle');
+      await callable.call<dynamic>({
+        'operation': 'setActive',
+        'vehicleId': vehicleId,
+      });
+      return;
+    }
+
+    final list = _memoryVehicles[uid] ?? [];
+    final idx = list.indexWhere((v) => v.id == vehicleId);
+    if (idx == -1) throw Exception('Vehicle not found.');
+    for (var i = 0; i < list.length; i++) {
+      list[i] = list[i].copyWith(isActive: i == idx);
+    }
+    _mirrorActiveVehicleInMemory(uid, list[idx], list.length);
+    _emitMemoryVehicles(uid);
+  }
+
+  /// Deletes a vehicle from My Garage.
+  Future<void> deleteDriverVehicle(String uid, String vehicleId) async {
+    final fs = _firestore;
+    if (fs != null) {
+      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('manageDriverVehicle');
+      await callable.call<dynamic>({
+        'operation': 'delete',
+        'vehicleId': vehicleId,
+      });
+      return;
+    }
+
+    final list = _memoryVehicles[uid] ?? [];
+    final target = list.where((v) => v.id == vehicleId).firstOrNull;
+    if (target == null) return;
+    if (target.isActive && (_memoryDrivers[uid]?.isOnline ?? false)) {
+      throw Exception('Go offline or switch to another vehicle before deleting.');
+    }
+    list.removeWhere((v) => v.id == vehicleId);
+    if (target.isActive && list.isNotEmpty) {
+      list[0] = list[0].copyWith(isActive: true);
+      _mirrorActiveVehicleInMemory(uid, list[0], list.length);
+    }
+    _emitMemoryVehicles(uid);
+  }
+
+  void _mirrorActiveVehicleInMemory(String uid, DriverVehicle active, int count) {
+    final cur = _memoryDrivers[uid];
+    if (cur == null) return;
+    final (make, model) = active.splitMakeModel;
+    _memoryDrivers[uid] = cur.copyWith(
+      activeVehicleId: active.id,
+      vehicleCount: count,
+      vehicle: cur.vehicle.copyWith(
+        type: active.vehicleType.name,
+        make: make,
+        model: model,
+        plate: active.plateNumber,
+        color: active.color,
+        year: active.year,
+        hasAc: active.hasAc,
+        seats: active.seats,
+      ),
+    );
   }
 }
 

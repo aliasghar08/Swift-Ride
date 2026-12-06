@@ -61,6 +61,7 @@ void main() {
       driverProv.setDriverProfileForTesting(
         DriverProfile.empty(userId: 'driver_test_99').copyWith(
           isVerified: true,
+          cnicStatus: 'verified',
           vehicle: const VehicleInfo(
             make: 'Toyota',
             model: 'Corolla',
@@ -98,6 +99,7 @@ void main() {
       driverProv.setDriverProfileForTesting(
         DriverProfile.empty(userId: 'driver_test_99').copyWith(
           isVerified: true,
+          cnicStatus: 'verified',
           vehicle: const VehicleInfo(
             make: 'Toyota',
             model: 'Corolla',

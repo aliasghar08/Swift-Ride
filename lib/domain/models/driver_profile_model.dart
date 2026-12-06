@@ -29,6 +29,13 @@ class DriverProfile {
   final DateTime? feeWaiverUntil;
   final int weeklyCompletedRides;
   final bool acceptsStandardCarRides;
+  final String cnicStatus; // 'unverified' | 'pending' | 'verified' | 'rejected'
+  final String? cnicNumber;
+  final String? cnicFullName;
+  final String? cnicExpiryDate;
+  final String? cnicRejectionReason;
+  final String? activeVehicleId;
+  final int vehicleCount;
 
   const DriverProfile({
     required this.userId,
@@ -60,6 +67,13 @@ class DriverProfile {
     this.feeWaiverUntil,
     this.weeklyCompletedRides = 0,
     this.acceptsStandardCarRides = true,
+    this.cnicStatus = 'unverified',
+    this.cnicNumber,
+    this.cnicFullName,
+    this.cnicExpiryDate,
+    this.cnicRejectionReason,
+    this.activeVehicleId,
+    this.vehicleCount = 0,
   });
 
   /// True if driver has an active 0% fee waiver granted via promo or referrals.
@@ -143,6 +157,13 @@ class DriverProfile {
     DateTime? feeWaiverUntil,
     int? weeklyCompletedRides,
     bool? acceptsStandardCarRides,
+    String? cnicStatus,
+    String? cnicNumber,
+    String? cnicFullName,
+    String? cnicExpiryDate,
+    String? cnicRejectionReason,
+    String? activeVehicleId,
+    int? vehicleCount,
   }) {
     return DriverProfile(
       userId: userId ?? this.userId,
@@ -171,6 +192,13 @@ class DriverProfile {
       feeWaiverUntil: feeWaiverUntil ?? this.feeWaiverUntil,
       weeklyCompletedRides: weeklyCompletedRides ?? this.weeklyCompletedRides,
       acceptsStandardCarRides: acceptsStandardCarRides ?? this.acceptsStandardCarRides,
+      cnicStatus: cnicStatus ?? this.cnicStatus,
+      cnicNumber: cnicNumber ?? this.cnicNumber,
+      cnicFullName: cnicFullName ?? this.cnicFullName,
+      cnicExpiryDate: cnicExpiryDate ?? this.cnicExpiryDate,
+      cnicRejectionReason: cnicRejectionReason ?? this.cnicRejectionReason,
+      activeVehicleId: activeVehicleId ?? this.activeVehicleId,
+      vehicleCount: vehicleCount ?? this.vehicleCount,
     );
   }
 
@@ -205,6 +233,13 @@ class DriverProfile {
       if (feeWaiverUntil != null) 'feeWaiverUntil': feeWaiverUntil!.toIso8601String(),
       'weeklyCompletedRides': weeklyCompletedRides,
       'acceptsStandardCarRides': acceptsStandardCarRides,
+      'cnicStatus': cnicStatus,
+      if (cnicNumber != null) 'cnicNumber': cnicNumber,
+      if (cnicFullName != null) 'cnicFullName': cnicFullName,
+      if (cnicExpiryDate != null) 'cnicExpiryDate': cnicExpiryDate,
+      if (cnicRejectionReason != null) 'cnicRejectionReason': cnicRejectionReason,
+      if (activeVehicleId != null) 'activeVehicleId': activeVehicleId,
+      'vehicleCount': vehicleCount,
     };
   }
 
@@ -266,6 +301,14 @@ class DriverProfile {
       feeWaiverUntil: parsedWaiver,
       weeklyCompletedRides: (map['weeklyCompletedRides'] as num?)?.toInt() ?? 0,
       acceptsStandardCarRides: map['acceptsStandardCarRides'] as bool? ?? true,
+      cnicStatus: (map['cnicStatus'] as String?) ??
+          ((map['isVerified'] == true) ? 'verified' : 'unverified'),
+      cnicNumber: map['cnicNumber'] as String?,
+      cnicFullName: map['cnicFullName'] as String?,
+      cnicExpiryDate: map['cnicExpiryDate'] as String?,
+      cnicRejectionReason: map['cnicRejectionReason'] as String?,
+      activeVehicleId: map['activeVehicleId'] as String?,
+      vehicleCount: (map['vehicleCount'] as num?)?.toInt() ?? 0,
     );
   }
 }

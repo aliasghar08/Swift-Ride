@@ -1,4 +1,4 @@
-export const REQUIRE_DRIVER_VERIFICATION = false;
+export const REQUIRE_DRIVER_VERIFICATION = true;
 
 export const APP_CONSTANTS = {
   REGION: 'us-central1' as const,

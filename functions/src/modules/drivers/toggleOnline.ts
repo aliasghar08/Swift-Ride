@@ -68,6 +68,8 @@ export const toggleOnline = onCall(
     }
 
     const isVerified = driverData?.isVerified === true;
+    const isCnicVerified = driverData?.cnicStatus === 'verified';
+    const hasActiveVehicle = Boolean(driverData?.activeVehicleId);
     const plate = (driverData?.vehiclePlate || '').trim().toUpperCase();
     const make = (driverData?.vehicleMake || '').trim();
     const model = (driverData?.vehicleModel || '').trim();
@@ -88,17 +90,17 @@ export const toggleOnline = onCall(
       year <= currentMaxYear
     );
 
-    if (data.isOnline && !hasValidVehicle) {
+    if (REQUIRE_DRIVER_VERIFICATION && data.isOnline && (!isVerified || !isCnicVerified)) {
       throw new HttpsError(
         'failed-precondition',
-        'Please enter valid Pakistani vehicle details (make, model, registered plate, year) before going online.'
+        'Mandatory CNIC verification required before going online or bidding.'
       );
     }
 
-    if (REQUIRE_DRIVER_VERIFICATION && data.isOnline && !isVerified) {
+    if (data.isOnline && (!hasValidVehicle || (REQUIRE_DRIVER_VERIFICATION && !hasActiveVehicle))) {
       throw new HttpsError(
         'failed-precondition',
-        'Please complete document verification before going online.'
+        'Please select or register an active Pakistani vehicle in My Garage before going online.'
       );
     }
 

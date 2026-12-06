@@ -56,8 +56,21 @@ export const submitOffer = onCall(
       throw new HttpsError('failed-precondition', 'Driver profile data is missing.');
     }
 
-    if (REQUIRE_DRIVER_VERIFICATION && driverData.isVerified !== true) {
-      throw new HttpsError('permission-denied', 'Driver profile is pending document verification.');
+    if (
+      REQUIRE_DRIVER_VERIFICATION &&
+      (driverData.isVerified !== true || driverData.cnicStatus !== 'verified')
+    ) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Mandatory CNIC verification required before going online or bidding.'
+      );
+    }
+
+    if (REQUIRE_DRIVER_VERIFICATION && !driverData.activeVehicleId) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Please select an active vehicle in My Garage before submitting offers.'
+      );
     }
 
     if (driverData.status === 'banned' || driverData.isSuspended === true) {

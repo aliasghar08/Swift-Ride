@@ -53,7 +53,7 @@ void main() {
       expect(driverProv.isOnline, isFalse);
     });
 
-    test('checkAndAutoGoOnline transitions unverified driver with configured vehicle online when verification optional', () async {
+    test('checkAndAutoGoOnline keeps unverified driver offline with configured vehicle when CNIC verification mandatory', () async {
       final storage = NativeStorageService();
       await storage.remove('driver_explicitly_offline');
 
@@ -64,6 +64,7 @@ void main() {
       driverProv.setDriverProfileForTesting(
         DriverProfile.empty(userId: 'd_unverified_configured').copyWith(
           isVerified: false,
+          cnicStatus: 'unverified',
           vehicle: const VehicleInfo(
             make: 'Toyota',
             model: 'Corolla',
@@ -75,7 +76,7 @@ void main() {
       );
 
       await viewModel.checkAndAutoGoOnline(driverProv: driverProv, locProv: locProv);
-      expect(driverProv.isOnline, isTrue);
+      expect(driverProv.isOnline, isFalse);
     });
 
     test('checkAndAutoGoOnline transitions verified driver with configured vehicle online', () async {
@@ -89,6 +90,7 @@ void main() {
       driverProv.setDriverProfileForTesting(
         DriverProfile.empty(userId: 'd_verified').copyWith(
           isVerified: true,
+          cnicStatus: 'verified',
           vehicle: const VehicleInfo(
             make: 'Toyota',
             model: 'Corolla',
@@ -117,6 +119,7 @@ void main() {
       driverProv.setDriverProfileForTesting(
         DriverProfile.empty(userId: 'd_offline').copyWith(
           isVerified: true,
+          cnicStatus: 'verified',
           vehicle: const VehicleInfo(
             make: 'Toyota',
             model: 'Corolla',
@@ -240,6 +243,7 @@ void main() {
       driverProv.setDriverProfileForTesting(
         DriverProfile.empty(userId: 'driver_active').copyWith(
           isVerified: true,
+          cnicStatus: 'verified',
           vehicle: const VehicleInfo(
             make: 'Toyota',
             model: 'Corolla',

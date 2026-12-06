@@ -44,6 +44,7 @@ class TripEconomicsSheet extends StatefulWidget {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => TripEconomicsSheet(
         economics: economics,
@@ -156,144 +157,152 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
     final c = AppColors.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final vType = _econ.vehicleType;
+    final screenSize = MediaQuery.sizeOf(context);
+    final horizontalPad = (screenSize.width * 0.045).clamp(16.0, 22.0);
+    final sectionGap = (screenSize.height * 0.015).clamp(12.0, 16.0);
 
-    return Align(
-      alignment: Alignment.bottomCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Container(
-          decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF131927) : Colors.white,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.3),
-            blurRadius: 20,
-            offset: const Offset(0, -4),
+    return SafeArea(
+      bottom: false,
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 600,
+            maxHeight: screenSize.height * 0.88,
           ),
-        ],
-      ),
-      padding: EdgeInsets.fromLTRB(
-        layout.scale(20),
-        layout.scale(12),
-        layout.scale(20),
-        MediaQuery.of(context).padding.bottom + layout.scale(20),
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Drag handle
-            Center(
-              child: Container(
-                width: layout.scale(42),
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.grey.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(2),
+          child: Container(
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF131927) : Colors.white,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.3),
+                  blurRadius: 20,
+                  offset: const Offset(0, -4),
                 ),
-              ),
+              ],
             ),
-            const SizedBox(height: 14),
-
-            // Header: Vehicle Title & 2% Commission Badge
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primaryBlue.withValues(alpha: 0.12),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    vType.icon,
-                    color: AppTheme.primaryBlue,
-                    size: layout.scale(24),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${vType.title} • Trip Economics',
-                        style: TextStyle(
-                          fontSize: layout.fontSize(16),
-                          fontWeight: FontWeight.w800,
-                          color: c.textPrimary,
+            padding: EdgeInsets.fromLTRB(
+              horizontalPad,
+              0,
+              horizontalPad,
+              MediaQuery.of(context).padding.bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Drag handle
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10, bottom: 14),
+                    child: Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.grey.withValues(alpha: 0.35),
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${_econ.distanceKm.toStringAsFixed(1)} km • ${_econ.durationMin.round()} mins',
-                        style: TextStyle(
-                          fontSize: layout.fontSize(12),
-                          color: AppTheme.slateMuted,
-                          fontWeight: FontWeight.w500,
+                    ),
+                  ),
+
+                  // Row 1: Vehicle Icon Badge, Full-Width Title, Close Button
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          vType.icon,
+                          color: AppTheme.primaryBlue,
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${vType.title} • Trip Economics',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: layout.fontSize(17.5),
+                                fontWeight: FontWeight.w800,
+                                height: 1.2,
+                                color: c.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${_econ.distanceKm.toStringAsFixed(1)} km • ${_econ.durationMin.round()} mins',
+                              style: TextStyle(
+                                fontSize: layout.fontSize(13),
+                                color: AppTheme.slateMuted,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Material(
+                        color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.08),
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () => Navigator.of(context).pop(),
+                          child: Padding(
+                            padding: const EdgeInsets.all(8),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 18,
+                              color: c.textPrimary,
+                            ),
+                          ),
                         ),
                       ),
                     ],
                   ),
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: AppTheme.emeraldGreen.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: AppTheme.emeraldGreen.withValues(alpha: 0.4),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.verified_rounded,
-                            color: AppTheme.emeraldGreen,
-                            size: 14,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '2% Platform Fee • 98% to Driver',
-                            style: TextStyle(
-                              fontSize: layout.fontSize(11),
-                              fontWeight: FontWeight.w800,
-                              color: AppTheme.emeraldGreen,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (_econ.isAiPredicted) ...[
-                      const SizedBox(height: 5),
+
+                  const SizedBox(height: 12),
+
+                  // Row 2: Commission & AI Predictive Badges
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(
                           color: AppTheme.emeraldGreen.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                            color: AppTheme.emeraldGreen.withValues(alpha: 0.6),
-                            width: 1.2,
+                            color: AppTheme.emeraldGreen.withValues(alpha: 0.4),
                           ),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             const Icon(
-                              Icons.auto_awesome,
+                              Icons.verified_rounded,
                               color: AppTheme.emeraldGreen,
-                              size: 13,
+                              size: 14,
                             ),
                             const SizedBox(width: 4),
                             Text(
-                              'AI Predictive Model',
+                              '2% Platform Fee • 98% to Driver',
                               style: TextStyle(
-                                fontSize: layout.fontSize(10.5),
+                                fontSize: layout.fontSize(11),
                                 fontWeight: FontWeight.w800,
                                 color: AppTheme.emeraldGreen,
                               ),
@@ -301,13 +310,41 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
                           ],
                         ),
                       ),
+                      if (_econ.isAiPredicted)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: AppTheme.emeraldGreen.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: AppTheme.emeraldGreen.withValues(alpha: 0.6),
+                              width: 1.2,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.auto_awesome,
+                                color: AppTheme.emeraldGreen,
+                                size: 13,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                'AI Predictive Model',
+                                style: TextStyle(
+                                  fontSize: layout.fontSize(10.5),
+                                  fontWeight: FontWeight.w800,
+                                  color: AppTheme.emeraldGreen,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                     ],
-                  ],
-                ),
-              ],
-            ),
+                  ),
 
-            const SizedBox(height: 14),
+                  SizedBox(height: sectionGap),
 
             // Live Fuel Internet Rates Banner with Sync Button
             Container(
@@ -524,7 +561,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
 
             // Economics Breakdown Items
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: isDark ? const Color(0xFF1B2335) : const Color(0xFFF8FAFC),
                 borderRadius: BorderRadius.circular(16),
@@ -550,7 +587,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
                         : 'PKR ${_econ.fuelCost.toStringAsFixed(0)}',
                     trailingColor: Colors.orange.shade700,
                   ),
-                  Divider(height: 18, color: c.border.withValues(alpha: 0.6)),
+                  Divider(height: 28, color: c.border.withValues(alpha: 0.6)),
                   _buildRow(
                     layout: layout,
                     c: c,
@@ -566,7 +603,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
                         : 'PKR ${_econ.maintenanceCost.toStringAsFixed(0)}',
                     trailingColor: Colors.blueGrey,
                   ),
-                  Divider(height: 18, color: c.border.withValues(alpha: 0.6)),
+                  Divider(height: 28, color: c.border.withValues(alpha: 0.6)),
                   _buildRow(
                     layout: layout,
                     c: c,
@@ -579,7 +616,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
                         : 'PKR ${_econ.serviceCharges.toStringAsFixed(1)}',
                     trailingColor: AppTheme.emeraldGreen,
                   ),
-                  Divider(height: 18, color: c.border.withValues(alpha: 0.6)),
+                  Divider(height: 28, color: c.border.withValues(alpha: 0.6)),
                   _buildRow(
                     layout: layout,
                     c: c,
@@ -596,7 +633,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
                     isBold: true,
                   ),
                   if (widget.isDriverView) ...[
-                    Divider(height: 18, color: c.border.withValues(alpha: 0.6)),
+                    Divider(height: 28, color: c.border.withValues(alpha: 0.6)),
                     _buildRow(
                       layout: layout,
                       c: c,
@@ -609,7 +646,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
                       isBold: true,
                     ),
                   ],
-                  Divider(height: 18, color: c.border.withValues(alpha: 0.6)),
+                  Divider(height: 28, color: c.border.withValues(alpha: 0.6)),
                   _buildRow(
                     layout: layout,
                     c: c,
@@ -672,7 +709,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
                   if (_showFormulas) ...[
                     const Divider(height: 1),
                     Padding(
-                      padding: const EdgeInsets.all(14),
+                      padding: const EdgeInsets.all(16),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -684,7 +721,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
                                 ? 'Multi-Output Neural Net (TFLite)'
                                 : 'Distance ÷ Mileage',
                             calculation: _econ.isAiPredicted
-                                ? 'Payload & friction inferred: ${_econ.fuelConsumedLiters.toStringAsFixed(2)} L'
+                                ? 'Payload & friction inferred'
                                 : '${_econ.distanceKm.toStringAsFixed(1)} km ÷ ${_econ.vehicleMileageKmPerL.toStringAsFixed(1)} km/L',
                             result: '${_econ.fuelConsumedLiters.toStringAsFixed(2)} Liters',
                             layout: layout,
@@ -759,7 +796,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
 
             // Driver Net Profit / Rider Fairness Highlight Banner
             Container(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   colors: [
@@ -867,6 +904,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
       ),
     ),
   ),
+),
 );
   }
 
@@ -893,32 +931,26 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Text(
-                  step,
-                  style: TextStyle(
-                    fontSize: layout.fontSize(11.5),
-                    fontWeight: FontWeight.w800,
-                    color: isHighlighted ? AppTheme.emeraldGreen : AppTheme.accentCyan,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                formula,
-                style: TextStyle(
-                  fontSize: layout.fontSize(10),
-                  fontStyle: FontStyle.italic,
-                  color: AppTheme.slateMuted,
-                ),
-              ),
-            ],
+          Text(
+            step,
+            style: TextStyle(
+              fontSize: layout.fontSize(12),
+              fontWeight: FontWeight.w800,
+              color: isHighlighted ? AppTheme.emeraldGreen : AppTheme.accentCyan,
+            ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 2),
+          Text(
+            formula,
+            style: TextStyle(
+              fontSize: layout.fontSize(10.5),
+              fontStyle: FontStyle.italic,
+              color: AppTheme.slateMuted,
+            ),
+          ),
+          const SizedBox(height: 6),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Expanded(
@@ -937,6 +969,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
                 style: TextStyle(
                   fontSize: layout.fontSize(11.5),
                   fontWeight: FontWeight.w800,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                   color: isHighlighted ? AppTheme.emeraldGreen : c.textPrimary,
                 ),
               ),
@@ -959,6 +992,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
     bool isBold = false,
   }) {
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Icon(icon, size: 18, color: iconColor),
         const SizedBox(width: 10),
@@ -985,11 +1019,13 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
             ],
           ),
         ),
+        const SizedBox(width: 10),
         Text(
           trailing,
           style: TextStyle(
             fontSize: layout.fontSize(13.5),
             fontWeight: isBold ? FontWeight.w800 : FontWeight.w700,
+            fontFeatures: const [FontFeature.tabularFigures()],
             color: trailingColor,
           ),
         ),

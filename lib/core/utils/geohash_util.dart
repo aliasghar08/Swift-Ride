@@ -495,3 +495,91 @@ class GeohashUtil {
     return full;
   }
 }
+
+/// Self-adapting Pakistani city footprint for Radar camera framing & dispatch radius.
+class CityFootprint {
+  final String name;
+  final double centerLat;
+  final double centerLng;
+  final double radarRadiusKm;
+  final double dispatchTier1Km;
+  final double dispatchTier2Km;
+
+  const CityFootprint({
+    required this.name,
+    required this.centerLat,
+    required this.centerLng,
+    required this.radarRadiusKm,
+    required this.dispatchTier1Km,
+    required this.dispatchTier2Km,
+  });
+
+  static const List<CityFootprint> cities = [
+    CityFootprint(name: 'Lahore', centerLat: 31.5204, centerLng: 74.3587, radarRadiusKm: 26.0, dispatchTier1Km: 5.0, dispatchTier2Km: 8.5),
+    CityFootprint(name: 'Karachi', centerLat: 24.8607, centerLng: 67.0011, radarRadiusKm: 32.0, dispatchTier1Km: 5.0, dispatchTier2Km: 8.5),
+    CityFootprint(name: 'Islamabad', centerLat: 33.6844, centerLng: 73.0479, radarRadiusKm: 22.0, dispatchTier1Km: 5.0, dispatchTier2Km: 8.0),
+    CityFootprint(name: 'Rawalpindi', centerLat: 33.5651, centerLng: 73.0169, radarRadiusKm: 16.0, dispatchTier1Km: 5.0, dispatchTier2Km: 7.0),
+    CityFootprint(name: 'Faisalabad', centerLat: 31.4504, centerLng: 73.1350, radarRadiusKm: 16.0, dispatchTier1Km: 5.0, dispatchTier2Km: 7.0),
+    CityFootprint(name: 'Multan', centerLat: 30.1575, centerLng: 71.5249, radarRadiusKm: 16.0, dispatchTier1Km: 5.0, dispatchTier2Km: 7.0),
+    CityFootprint(name: 'Peshawar', centerLat: 34.0151, centerLng: 71.5249, radarRadiusKm: 16.0, dispatchTier1Km: 5.0, dispatchTier2Km: 7.0),
+    CityFootprint(name: 'Gujranwala', centerLat: 32.1877, centerLng: 74.1945, radarRadiusKm: 16.0, dispatchTier1Km: 5.0, dispatchTier2Km: 7.0),
+    CityFootprint(name: 'Jhang', centerLat: 31.2681, centerLng: 72.3181, radarRadiusKm: 8.0, dispatchTier1Km: 4.0, dispatchTier2Km: 6.0),
+    CityFootprint(name: 'Sargodha', centerLat: 32.0740, centerLng: 72.6861, radarRadiusKm: 8.0, dispatchTier1Km: 4.0, dispatchTier2Km: 6.0),
+    CityFootprint(name: 'Sialkot', centerLat: 32.4945, centerLng: 74.5229, radarRadiusKm: 8.0, dispatchTier1Km: 4.0, dispatchTier2Km: 6.0),
+    CityFootprint(name: 'Bahawalpur', centerLat: 29.3544, centerLng: 71.6911, radarRadiusKm: 8.0, dispatchTier1Km: 4.0, dispatchTier2Km: 6.0),
+    CityFootprint(name: 'Toba Tek Singh', centerLat: 30.9709, centerLng: 72.4826, radarRadiusKm: 8.0, dispatchTier1Km: 4.0, dispatchTier2Km: 6.0),
+    CityFootprint(name: 'Chiniot', centerLat: 31.7200, centerLng: 72.9789, radarRadiusKm: 8.0, dispatchTier1Km: 4.0, dispatchTier2Km: 6.0),
+  ];
+
+  /// Resolves the active city footprint from live GPS coordinates (defaulting to 10 km).
+  static CityFootprint resolve(double lat, double lng) {
+    if (lat == 0 && lng == 0) {
+      return const CityFootprint(
+        name: 'Regional Area',
+        centerLat: 31.2681,
+        centerLng: 72.3181,
+        radarRadiusKm: 10.0,
+        dispatchTier1Km: 5.0,
+        dispatchTier2Km: 7.5,
+      );
+    }
+
+    CityFootprint? best;
+    double bestDistKm = double.infinity;
+
+    for (final city in cities) {
+      final dLat = (lat - city.centerLat) * (pi / 180.0);
+      final dLng = (lng - city.centerLng) * (pi / 180.0);
+      final a = sin(dLat / 2) * sin(dLat / 2) +
+          cos(city.centerLat * (pi / 180.0)) *
+              cos(lat * (pi / 180.0)) *
+              sin(dLng / 2) *
+              sin(dLng / 2);
+      final distKm = 6371.0 * 2 * atan2(sqrt(a), sqrt(1 - a));
+      final threshold = max(city.radarRadiusKm, 12.0);
+      if (distKm <= threshold && distKm < bestDistKm) {
+        bestDistKm = distKm;
+        best = city;
+      }
+    }
+
+    return best ??
+        CityFootprint(
+          name: 'Regional Area',
+          centerLat: lat,
+          centerLng: lng,
+          radarRadiusKm: 10.0,
+          dispatchTier1Km: 5.0,
+          dispatchTier2Km: 7.5,
+        );
+  }
+
+  /// Appropriate Google Maps camera zoom to frame [radarRadiusKm] cleanly.
+  double get cameraZoom {
+    if (radarRadiusKm >= 30) return 10.8;
+    if (radarRadiusKm >= 25) return 11.2;
+    if (radarRadiusKm >= 20) return 11.5;
+    if (radarRadiusKm >= 15) return 12.0;
+    return 13.0;
+  }
+}

@@ -2,6 +2,7 @@ import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { db } from '../config/firebase';
 import { APP_CONSTANTS, REQUIRE_DRIVER_VERIFICATION } from '../config/constants';
 import { notifyDriversOfRide, notifyDriverOfPoolDetour } from '../modules/notifications';
+import { resolveCityFootprint } from '../utils/cityFootprint';
 import * as geofire from 'geofire-common';
 
 export const onRideCreated = onDocumentCreated(
@@ -25,111 +26,113 @@ export const onRideCreated = onDocumentCreated(
     if (!pickupGeo) return;
 
     const center: [number, number] = [pickupGeo.latitude, pickupGeo.longitude];
-    const radiusInM = APP_CONSTANTS.MATCHING_INITIAL_RADIUS_KM * 1000;
+    const cityFootprint = resolveCityFootprint(center[0], center[1]);
+    const tier1RadiusKm = cityFootprint.dispatchTier1Km;
+    const tier2RadiusKm = cityFootprint.dispatchTier2Km;
 
-    // 1. Calculate geohash query bounds
-    const bounds = geofire.geohashQueryBounds(center, radiusInM);
-    const matchingDrivers: Array<{ id: string; distanceKm: number }> = [];
+    const queryDriversWithinRadius = async (radiusKm: number) => {
+      const bounds = geofire.geohashQueryBounds(center, radiusKm * 1000);
+      const found: Array<{ id: string; distanceKm: number }> = [];
+      const seenIds = new Set<string>();
 
-    // 2. Query online drivers within proximity bounds
-    for (const b of bounds) {
-      let q = db
-        .collection(APP_CONSTANTS.COLLECTIONS.DRIVERS)
-        .where('isOnline', '==', true);
+      for (const b of bounds) {
+        let q = db
+          .collection(APP_CONSTANTS.COLLECTIONS.DRIVERS)
+          .where('isOnline', '==', true);
 
-      if (REQUIRE_DRIVER_VERIFICATION) {
-        q = q.where('isVerified', '==', true).where('cnicStatus', '==', 'verified');
-      }
+        if (REQUIRE_DRIVER_VERIFICATION) {
+          q = q.where('isVerified', '==', true).where('cnicStatus', '==', 'verified');
+        }
 
-      q = q
-        .orderBy('currentLocation.geohash')
-        .startAt(b[0])
-        .endAt(b[1]);
+        q = q
+          .orderBy('currentLocation.geohash')
+          .startAt(b[0])
+          .endAt(b[1]);
 
-      try {
-        const snap = await q.get();
-        for (const doc of snap.docs) {
-          const dData = doc.data();
+        try {
+          const snap = await q.get();
+          for (const doc of snap.docs) {
+            if (seenIds.has(doc.id)) continue;
+            const dData = doc.data();
 
-          // Women-Only mode dispatch rules:
-          // 1. If passenger requested female captain only, require female verified driver
-          if (rideData.femaleDriverOnly === true) {
-            if (dData.gender?.toLowerCase() !== 'female' || dData.isVerified !== true) {
-              continue;
-            }
-          }
-
-          // 2. If driver configured Women Passengers Only, require female rider
-          if (dData.femalePassengersOnly === true) {
-            if (rideData.riderGender?.toLowerCase() !== 'female') {
-              continue;
-            }
-          }
-
-          // 3. Vehicle compatibility matching:
-          const reqType = (rideData.vehicleType || '').toLowerCase();
-          const dVehicleType = (dData.vehicleType || dData.vehicle?.type || '').toLowerCase();
-
-          const isRideSevenSeater =
-            reqType === 'sevenseater' ||
-            reqType === 'seven_seater' ||
-            reqType === '7seater' ||
-            reqType === 'van' ||
-            reqType === 'mpv';
-          const isDriverSevenSeater =
-            dVehicleType === 'sevenseater' ||
-            dVehicleType === 'seven_seater' ||
-            dVehicleType === '7seater' ||
-            dVehicleType === 'van' ||
-            dVehicleType === 'mpv';
-
-          if (isRideSevenSeater) {
-            // Seven-seater rides must only be dispatched to 7-seater MPV drivers
-            if (!isDriverSevenSeater) {
-              continue;
-            }
-          } else if (
-            reqType === 'car' ||
-            reqType === 'car_economy' ||
-            reqType === 'car_ac' ||
-            reqType === 'comfort' ||
-            reqType === 'sedan'
-          ) {
-            // Standard car rides can be served by car drivers, OR 7-seater drivers who accept standard car rides
-            const isDriverCar =
-              dVehicleType === 'car' ||
-              dVehicleType === 'sedan' ||
-              dVehicleType === 'car_economy' ||
-              dVehicleType === 'car_ac' ||
-              dVehicleType === 'comfort';
-
-            if (!isDriverCar) {
-              if (isDriverSevenSeater) {
-                if (dData.acceptsStandardCarRides === false) {
-                  continue;
-                }
-              } else if (dVehicleType) {
+            // Women-Only mode dispatch rules:
+            if (rideData.femaleDriverOnly === true) {
+              if (dData.gender?.toLowerCase() !== 'female' || dData.isVerified !== true) {
                 continue;
               }
             }
-          } else if (reqType && dVehicleType) {
-            if (reqType.includes('bike') && !dVehicleType.includes('bike')) continue;
-            if (reqType.includes('rik') && !dVehicleType.includes('rik')) continue;
-          }
+            if (dData.femalePassengersOnly === true) {
+              if (rideData.riderGender?.toLowerCase() !== 'female') {
+                continue;
+              }
+            }
 
-          const lat = dData.currentLocation?.lat;
-          const lng = dData.currentLocation?.lng;
-          if (lat !== undefined && lng !== undefined) {
-            const distanceInKm = geofire.distanceBetween([lat, lng], center);
-            if (distanceInKm <= APP_CONSTANTS.MATCHING_INITIAL_RADIUS_KM) {
-              matchingDrivers.push({ id: doc.id, distanceKm: distanceInKm });
+            // Vehicle compatibility matching:
+            const reqType = (rideData.vehicleType || '').toLowerCase();
+            const dVehicleType = (dData.vehicleType || dData.vehicle?.type || '').toLowerCase();
+
+            const isRideSevenSeater =
+              reqType === 'sevenseater' ||
+              reqType === 'seven_seater' ||
+              reqType === '7seater' ||
+              reqType === 'van' ||
+              reqType === 'mpv';
+            const isDriverSevenSeater =
+              dVehicleType === 'sevenseater' ||
+              dVehicleType === 'seven_seater' ||
+              dVehicleType === '7seater' ||
+              dVehicleType === 'van' ||
+              dVehicleType === 'mpv';
+
+            if (isRideSevenSeater) {
+              if (!isDriverSevenSeater) continue;
+            } else if (
+              reqType === 'car' ||
+              reqType === 'car_economy' ||
+              reqType === 'car_ac' ||
+              reqType === 'comfort' ||
+              reqType === 'sedan'
+            ) {
+              const isDriverCar =
+                dVehicleType === 'car' ||
+                dVehicleType === 'sedan' ||
+                dVehicleType === 'car_economy' ||
+                dVehicleType === 'car_ac' ||
+                dVehicleType === 'comfort';
+
+              if (!isDriverCar) {
+                if (isDriverSevenSeater) {
+                  if (dData.acceptsStandardCarRides === false) continue;
+                } else if (dVehicleType) {
+                  continue;
+                }
+              }
+            } else if (reqType && dVehicleType) {
+              if (reqType.includes('bike') && !dVehicleType.includes('bike')) continue;
+              if (reqType.includes('rik') && !dVehicleType.includes('rik')) continue;
+            }
+
+            const lat = dData.currentLocation?.lat;
+            const lng = dData.currentLocation?.lng;
+            if (lat !== undefined && lng !== undefined) {
+              const distanceInKm = geofire.distanceBetween([lat, lng], center);
+              if (distanceInKm <= radiusKm) {
+                seenIds.add(doc.id);
+                found.push({ id: doc.id, distanceKm: distanceInKm });
+              }
             }
           }
+        } catch (err) {
+          console.warn('Geohash query note:', err);
         }
-      } catch (err) {
-        // Fallback for mock/local indexing
-        console.warn('Geohash query note:', err);
       }
+      return found;
+    };
+
+    // Progressive two-tier geohash dispatch (Tier 1 -> Tier 2 if < 5 drivers)
+    let matchingDrivers = await queryDriversWithinRadius(tier1RadiusKm);
+    if (matchingDrivers.length < 5 && tier2RadiusKm > tier1RadiusKm) {
+      matchingDrivers = await queryDriversWithinRadius(tier2RadiusKm);
     }
 
     // 3. Sort drivers by distance and take top 20

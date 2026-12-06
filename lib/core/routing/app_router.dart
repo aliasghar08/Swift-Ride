@@ -10,6 +10,8 @@ import '../../domain/models/user_role.dart';
 import '../../presentation/common/mode_app_bar.dart';
 import '../../presentation/rider/rider_home_screen.dart';
 import '../../presentation/driver/driver_home_screen.dart';
+import '../../presentation/driver/driver_demand_radar_screen.dart';
+import '../../presentation/view_models/driver_view_model.dart';
 import '../../presentation/admin/admin_dashboard_screen.dart';
 import '../../presentation/common/shared_trip_screen.dart';
 import '../../ai/ai.dart';
@@ -31,6 +33,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
 
   final FcmService _fcm = FcmService();
   String? _pushRegisteredFor;
+  int _driverTabIndex = 0;
 
   @override
   void didChangeDependencies() {
@@ -109,7 +112,16 @@ class _MainShellScreenState extends State<MainShellScreen> {
         Widget activeView;
         switch (auth.activeRole) {
           case UserRole.driver:
-            activeView = const DriverHomeScreen();
+            // CRITICAL GPU RULE: Never keep two NativePlatformMap instances mounted
+            // simultaneously in an IndexedStack. Conditionally mount only the active tab.
+            activeView = _driverTabIndex == 1
+                ? DriverDemandRadarScreen(
+                    onNavigateToHotspot: (hotspot) {
+                      DriverViewModel().setTargetHotspot(hotspot);
+                      setState(() => _driverTabIndex = 0);
+                    },
+                  )
+                : const DriverHomeScreen();
             break;
           case UserRole.admin:
             activeView = const AdminDashboardScreen();
@@ -122,6 +134,25 @@ class _MainShellScreenState extends State<MainShellScreen> {
         return Scaffold(
           appBar: const ModeAppBar(title: 'SwiftRide'),
           body: activeView,
+          bottomNavigationBar: auth.activeRole == UserRole.driver
+              ? NavigationBar(
+                  selectedIndex: _driverTabIndex,
+                  height: 62,
+                  onDestinationSelected: (idx) => setState(() => _driverTabIndex = idx),
+                  destinations: const [
+                    NavigationDestination(
+                      icon: Icon(Icons.drive_eta_outlined),
+                      selectedIcon: Icon(Icons.drive_eta_rounded),
+                      label: 'Cockpit',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.radar_rounded),
+                      selectedIcon: Icon(Icons.radar_rounded),
+                      label: 'Radar',
+                    ),
+                  ],
+                )
+              : null,
         );
       },
     );

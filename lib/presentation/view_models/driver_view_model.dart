@@ -99,6 +99,17 @@ class DriverViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setTargetHotspot(DemandHotspot? hotspot) {
+    _targetHotspot = hotspot;
+    if (hotspot != null) {
+      _repositioningNudge =
+          'Navigating to ${hotspot.zoneName} (${hotspot.activeRequests} requests)';
+    } else {
+      _repositioningNudge = null;
+    }
+    notifyListeners();
+  }
+
   void setDemandHotspots(List<DemandHotspot> hotspots) {
     _demandHotspots = hotspots;
     notifyListeners();

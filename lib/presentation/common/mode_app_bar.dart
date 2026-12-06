@@ -19,6 +19,7 @@ import 'legal_terms_modal.dart';
 import 'ai_consent_dialog.dart';
 import 'adaptive_ask_ai_button.dart';
 import 'appearance_settings_sheet.dart';
+import 'privacy_trust_card.dart';
 import '../auth/phone_auth_screen.dart';
 
 class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
@@ -87,6 +88,7 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
           final maxW = constraints.maxWidth;
           final isWide = maxW >= 500;
           final isCompact = maxW < 370;
+          final barGap = maxW >= 420 ? 8.0 : (isCompact ? 3.0 : 6.0);
 
           final brandPill = Container(
             padding: EdgeInsets.symmetric(
@@ -158,6 +160,7 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
           return Padding(
             padding: EdgeInsets.symmetric(horizontal: isCompact ? 6 : 10),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 // Adaptive Brand + 2% Fee Header Block (never clipped)
                 Flexible(
@@ -188,57 +191,63 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
                     ),
                   ),
                 ),
-                SizedBox(width: isCompact ? 3 : 6),
+                SizedBox(width: barGap),
                 // Role Switcher Segmented Control
-                Container(
-                  padding: EdgeInsets.symmetric(horizontal: isCompact ? 2 : 3, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: c.surfaceRaised.withValues(alpha: 0.85),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: isDark
-                          ? Colors.white.withValues(alpha: 0.08)
-                          : Colors.black.withValues(alpha: 0.05),
+                Flexible(
+                  flex: 0,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Container(
+                      padding: EdgeInsets.symmetric(horizontal: isCompact ? 2 : 4, vertical: 2.5),
+                      decoration: BoxDecoration(
+                        color: c.surfaceRaised.withValues(alpha: 0.85),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : Colors.black.withValues(alpha: 0.05),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildRoleButton(
+                            layout: layout,
+                            label: 'Passenger',
+                            icon: Icons.person,
+                            isSelected: auth.activeRole == UserRole.passenger,
+                            isCompact: isCompact,
+                            onTap: () => auth.switchRole(UserRole.passenger),
+                          ),
+                          _buildRoleButton(
+                            layout: layout,
+                            label: 'Driver',
+                            icon: Icons.drive_eta,
+                            isSelected: auth.activeRole == UserRole.driver,
+                            isCompact: isCompact,
+                            onTap: () => auth.switchRole(UserRole.driver),
+                          ),
+                          _buildRoleButton(
+                            layout: layout,
+                            label: 'Admin',
+                            icon: Icons.dashboard,
+                            isSelected: auth.activeRole == UserRole.admin,
+                            isCompact: isCompact,
+                            onTap: () => auth.switchRole(UserRole.admin),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _buildRoleButton(
-                        layout: layout,
-                        label: 'Passenger',
-                        icon: Icons.person,
-                        isSelected: auth.activeRole == UserRole.passenger,
-                        isCompact: isCompact,
-                        onTap: () => auth.switchRole(UserRole.passenger),
-                      ),
-                      _buildRoleButton(
-                        layout: layout,
-                        label: 'Driver',
-                        icon: Icons.drive_eta,
-                        isSelected: auth.activeRole == UserRole.driver,
-                        isCompact: isCompact,
-                        onTap: () => auth.switchRole(UserRole.driver),
-                      ),
-                      _buildRoleButton(
-                        layout: layout,
-                        label: 'Admin',
-                        icon: Icons.dashboard,
-                        isSelected: auth.activeRole == UserRole.admin,
-                        isCompact: isCompact,
-                        onTap: () => auth.switchRole(UserRole.admin),
-                      ),
-                    ],
-                  ),
                 ),
-                SizedBox(width: isCompact ? 3 : 6),
+                SizedBox(width: barGap),
                 ValueListenableBuilder<bool>(
                   valueListenable: AdaptiveAskAiButton.dockedInHeaderNotifier,
                   builder: (context, notifierDocked, _) {
                     final docked = showDockedAskAi || notifierDocked;
                     if (!docked) return const SizedBox.shrink();
                     return Padding(
-                      padding: EdgeInsets.only(right: isCompact ? 3 : 6),
+                      padding: EdgeInsets.only(right: barGap),
                       child: InkWell(
                         key: const Key('mode_app_bar_docked_ask_ai'),
                         onTap: onAskAiPressed ??
@@ -815,6 +824,7 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
                   },
                 ),
                 const Divider(),
+                const PrivacyTrustCard(),
                 ListTile(
                   leading: const Icon(
                     Icons.delete_forever_rounded,

@@ -41,14 +41,19 @@ class _MainShellScreenState extends State<MainShellScreen> {
 
     final auth = CustomChangeNotifierProvider.of<AuthProvider>(context);
 
-    // Signed out: drop this device's token so it stops receiving the previous
-    // account's emergency alerts.
-    if (auth.currentUser.id.isEmpty) {
-      if (_pushRegisteredFor != null) {
+    // Signed out: drop this device's token and cancel active Firestore streams so
+    // it stops receiving the previous account's alerts or ride updates.
+    if (auth.currentUser.id.isEmpty ||
+        (auth.signOutGeneration > 0 && !auth.isAuthenticated)) {
+      if (_pushRegisteredFor != null || _restoredForRole != null) {
         _pushRegisteredFor = null;
         _restoredForRole = null;
         _fcm.unregister();
         PushNotificationService.instance.removeCurrentTokenOnLogout();
+        final rideProv = CustomChangeNotifierProvider.of<RideProvider>(context);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) rideProv.resetOnLogout();
+        });
       }
       return;
     }
@@ -112,6 +117,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
         Widget activeView;
         switch (auth.activeRole) {
           case UserRole.driver:
+          case UserRole.both:
             // CRITICAL GPU RULE: Never keep two NativePlatformMap instances mounted
             // simultaneously in an IndexedStack. Conditionally mount only the active tab.
             activeView = _driverTabIndex == 1

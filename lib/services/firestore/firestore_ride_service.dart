@@ -575,7 +575,15 @@ class FirestoreRideService {
         .orderBy('counterFare', descending: false)
         .snapshots()
         .map((querySnap) {
-      return querySnap.docs.map((doc) => RideOffer.fromMap(doc.data(), docId: doc.id)).toList();
+      final offers = <RideOffer>[];
+      for (final doc in querySnap.docs) {
+        try {
+          offers.add(RideOffer.fromMap(doc.data(), docId: doc.id));
+        } catch (e) {
+          debugPrint('[FirestoreRideService] Skipping malformed offer ${doc.id}: $e');
+        }
+      }
+      return offers;
     });
   }
 
@@ -760,10 +768,18 @@ class FirestoreRideService {
         .collection(AppConstants.demandHotspotsCollection)
         .where('expiresAt', isGreaterThan: Timestamp.now())
         .snapshots()
-        .map((snap) => snap.docs
-            .map((doc) => DemandHotspot.fromMap(doc.data(), docId: doc.id))
-            .where((h) => !h.isExpired)
-            .toList())
+        .map((snap) {
+          final list = <DemandHotspot>[];
+          for (final doc in snap.docs) {
+            try {
+              final h = DemandHotspot.fromMap(doc.data(), docId: doc.id);
+              if (!h.isExpired) list.add(h);
+            } catch (e) {
+              debugPrint('[FirestoreRideService] Skipping malformed hotspot ${doc.id}: $e');
+            }
+          }
+          return list;
+        })
         .handleError((e) {
       debugPrint('[FirestoreRideService] Error streaming demand hotspots: $e');
       return <DemandHotspot>[];

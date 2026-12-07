@@ -4,6 +4,7 @@ import { db } from '../../config/firebase';
 import { APP_CONSTANTS, calculateSuggestedFare } from '../../config/constants';
 import { assertAuthenticated } from '../../middleware/auth';
 import { validateInput, GeoLocationSchema } from '../../middleware/validation';
+import { getVehiclePoolingProfile } from './recalculateSharedFares';
 import { z } from 'zod';
 
 const RequestRideSchema = z.object({
@@ -28,13 +29,7 @@ export const requestRide = onCall(
 
     // Enforce vehicle seat capacity bounds
     const vType = (data.vehicleType || 'car').toLowerCase();
-    const maxCapacity = (vType === 'bike' || vType === 'moto')
-      ? 1
-      : (vType === 'rickshaw' || vType === 'auto' || vType.includes('rik'))
-      ? 3
-      : (vType === 'sevenseater' || vType === 'van' || vType === 'mpv' || vType.includes('seven'))
-      ? 6
-      : 4;
+    const maxCapacity = getVehiclePoolingProfile(vType).maxPassengerSeats;
     const bookedSeats = data.bookedSeats ?? 1;
     if (bookedSeats > maxCapacity) {
       throw new HttpsError(

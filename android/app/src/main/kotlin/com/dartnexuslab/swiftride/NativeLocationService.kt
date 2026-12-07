@@ -457,9 +457,17 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
                 val prefs = getActiveContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val hasActiveRide = prefs.getBoolean(KEY_HAS_ACTIVE_RIDE, false)
 
+                // 4-hour stationary auto-sleep safety cutoff (when not on an active ride)
+                val autoSleepMs = 4L * 60L * 60L * 1000L
+                if (!hasActiveRide && elapsed >= autoSleepMs) {
+                    android.util.Log.i("NativeLocationService", "Stationary >= 4h with no active ride: auto-sleeping driver location service")
+                    setDriverOfflineDirectly()
+                    stopForegroundCompat()
+                    stopSelf()
+                    return
+                }
+
                 // Stationary (>60s with <15m displacement): drop to passive 45s interval
-                // Keeps driver online indefinitely during quiet hours with minimal battery draw
-                // until the driver manually toggles OFF.
                 if (!hasActiveRide && elapsed > 60_000L && currentTier != TIER_STATIONARY) {
                     applyAdaptiveLocationRequest()
                 }
@@ -798,8 +806,8 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
             }
 
             "reverseGeocode" -> {
-                val lat = call.argument<Double>("latitude")
-                val lng = call.argument<Double>("longitude")
+                val lat = call.argument<Number>("latitude")?.toDouble()
+                val lng = call.argument<Number>("longitude")?.toDouble()
                 if (lat == null || lng == null) {
                     result.error("INVALID_ARGS", "latitude and longitude required", null)
                     return
@@ -810,8 +818,8 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
             }
 
             "reverseGeocodeDetailed" -> {
-                val lat = call.argument<Double>("latitude")
-                val lng = call.argument<Double>("longitude")
+                val lat = call.argument<Number>("latitude")?.toDouble()
+                val lng = call.argument<Number>("longitude")?.toDouble()
                 if (lat == null || lng == null) {
                     result.error("INVALID_ARGS", "latitude and longitude required", null)
                     return
@@ -822,8 +830,8 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
             }
 
             "panReverseGeocode" -> {
-                val lat = call.argument<Double>("latitude")
-                val lng = call.argument<Double>("longitude")
+                val lat = call.argument<Number>("latitude")?.toDouble()
+                val lng = call.argument<Number>("longitude")?.toDouble()
                 if (lat == null || lng == null) {
                     result.error("INVALID_ARGS", "latitude and longitude required", null)
                     return

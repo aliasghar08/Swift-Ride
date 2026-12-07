@@ -329,6 +329,7 @@ class RiderViewModel extends ChangeNotifier {
 
     _cloudPricingDebounce?.cancel();
     _cloudPricingDebounce = Timer(const Duration(milliseconds: 500), () async {
+      if (_isDisposed) return;
       final cloud = await predictTripEconomics(
         overrideSeats: overrideSeats,
         carEngineTier: carEngineTier,
@@ -336,6 +337,7 @@ class RiderViewModel extends ChangeNotifier {
         fuelPrice: price,
         roadCondition: roadCondition,
       );
+      if (_isDisposed) return;
       _latestCloudEconomics = cloud;
       if (!_fareTouchedByUser) {
         fareController.text = cloud.totalFare.round().toString();
@@ -561,7 +563,7 @@ class RiderViewModel extends ChangeNotifier {
     } catch (e) {
       debugPrint('[RiderViewModel] reverseGeocode failed: $e');
     } finally {
-      if (reqId == _geocodeRequestId) {
+      if (!_isDisposed && reqId == _geocodeRequestId) {
         _isResolvingPinAddress = false;
         notifyListeners();
       }
@@ -664,8 +666,10 @@ class RiderViewModel extends ChangeNotifier {
     } catch (e) {
       debugPrint('[RiderViewModel] Auto route fetch error: $e');
     } finally {
-      _isLoadingRoute = false;
-      notifyListeners();
+      if (!_isDisposed) {
+        _isLoadingRoute = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -711,6 +715,7 @@ class RiderViewModel extends ChangeNotifier {
       distanceKm: _estimatedDistanceKm,
       trafficMultiplier: _routeTraffic.isNotEmpty ? 1.25 : 1.15,
     ).then((fares) {
+      if (_isDisposed) return;
       _vehicleFares = fares;
       _aiSuggestedSweetSpot = fares[_selectedVehicleType];
       if (!_fareTouchedByUser && _aiSuggestedSweetSpot != null) {
@@ -796,6 +801,8 @@ class RiderViewModel extends ChangeNotifier {
       } catch (e) {
         debugPrint('[RiderViewModel] AI pricing prediction error: $e');
       }
+
+      if (_isDisposed || requestId != _routeRequestId) return false;
 
       if (!_fareTouchedByUser) {
         final fareToUse = _aiSuggestedSweetSpot ?? sel.economics.riderFare;
@@ -993,6 +1000,12 @@ class RiderViewModel extends ChangeNotifier {
 
     _deviceService.triggerHaptic('light');
     return url;
+  }
+
+  @override
+  void notifyListeners() {
+    if (_isDisposed) return;
+    super.notifyListeners();
   }
 
   @override

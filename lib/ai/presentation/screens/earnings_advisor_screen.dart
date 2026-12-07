@@ -36,7 +36,7 @@ class _EarningsAdvisorScreenState extends State<EarningsAdvisorScreen> {
       if (!mounted) return;
       final driverProv = CustomChangeNotifierProvider.read<DriverProvider>(context);
       final earningsProv = CustomChangeNotifierProvider.read<EarningsAdvisorProvider>(context);
-      earningsProv.loadEarningsInsight(driverProv.driver.id);
+      _requestInsightWithConsent(context, earningsProv, driverProv.driver.id);
     });
   }
 

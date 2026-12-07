@@ -154,6 +154,10 @@ export const conversationalAssistant = onCall(
   },
   async (request) => {
     const user = await assertAuthenticated(request);
-    return processConversation(user.uid, user.role, request.data || {});
+    return processConversation(
+      user.uid,
+      user.role === 'both' ? 'driver' : user.role,
+      request.data || {},
+    );
   }
 );

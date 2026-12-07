@@ -108,12 +108,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _viewModel = DriverViewModel();
-    _hotspotSub = FirestoreRideService().streamDemandHotspots().listen((hotspots) {
-      if (mounted) {
-        _viewModel.setDemandHotspots(hotspots);
-        setState(() {});
-      }
-    });
     NativeStorageService().getBool('promo_dismissed_women_driver_mode_v1').then((val) {
       if (mounted && val == true) {
         setState(() => _isWomenDriverPromoDismissed = true);
@@ -121,11 +115,34 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     });
   }
 
+  void _syncHotspotSubscription({
+    required bool isOnline,
+    required bool hasActiveRide,
+  }) {
+    final shouldListen = isOnline && !hasActiveRide;
+    if (shouldListen && _hotspotSub == null) {
+      _hotspotSub = FirestoreRideService().streamDemandHotspots().listen((hotspots) {
+        if (mounted) {
+          _viewModel.setDemandHotspots(hotspots);
+          setState(() {});
+        }
+      });
+    } else if (!shouldListen && _hotspotSub != null) {
+      _hotspotSub?.cancel();
+      _hotspotSub = null;
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final loc = CustomChangeNotifierProvider.of<LocationProvider>(context);
     final ride = CustomChangeNotifierProvider.of<RideProvider>(context);
+    final driverProv = CustomChangeNotifierProvider.of<DriverProvider>(context);
+    _syncHotspotSubscription(
+      isOnline: driverProv.isOnline,
+      hasActiveRide: ride.currentRide != null,
+    );
 
     if (!_hasCheckedDriverName) {
       _hasCheckedDriverName = true;
@@ -641,6 +658,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
         setState(() => _coPilotRoutePoints = [origin, dest]);
       }
     }
+    if (!mounted) return;
     _mapController?.animateCamera(
       CameraUpdate.newLatLngZoom(dest, 15.0),
     );
@@ -651,6 +669,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     WidgetsBinding.instance.removeObserver(this);
     _hotspotSub?.cancel();
     _locProv?.onLocationUpdate = null;
+    _mapController = null;
     _viewModel.dispose();
     super.dispose();
   }
@@ -4758,7 +4777,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                 rideId: rideId,
                                 parentRideId: parentRideId,
                               );
-                              setState(() {});
+                              if (mounted) setState(() {});
                             },
                       child: Text(_viewModel.isAcceptingPoolOffer ? 'Accepting...' : 'Accept Co-Rider'),
                     ),
@@ -4894,7 +4913,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                         authProv: authProv,
                         driverProv: driverProv,
                       );
-                      setState(() {});
+                      if (mounted) setState(() {});
                     },
                     child: const Text('Verify PIN'),
                   ),
@@ -4915,7 +4934,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                       authProv: authProv,
                       driverProv: driverProv,
                     );
-                    setState(() {});
+                    if (mounted) setState(() {});
                   },
                 ),
               ),

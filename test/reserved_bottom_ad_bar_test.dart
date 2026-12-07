@@ -165,7 +165,7 @@ void main() {
       expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsOneWidget);
     });
 
-    testWidgets('Shows for Driver when Online and idle (no active ride)', (tester) async {
+    testWidgets('Hides for Driver when Online (even without active ride)', (tester) async {
       final user = AppUser(
         id: 'driver_1',
         phone: '+923001234567',
@@ -199,8 +199,8 @@ void main() {
       await tester.pumpWidget(buildTestHost(auth: auth, driver: driver, ride: ride));
       await tester.pump();
 
-      // Driver waiting for rides sees ads on screens
-      expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsOneWidget);
+      // Online drivers must never be distracted by bottom banner ads
+      expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsNothing);
     });
 
     testWidgets('Hides for Driver during active ride (driving)', (tester) async {

@@ -29,7 +29,7 @@ void main() {
     await tester.tap(find.byKey(const Key('privacy_trust_card_toggle')));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('On-Device Pricing:'), findsOneWidget);
+    expect(find.textContaining('Private Hybrid Pricing:'), findsOneWidget);
     expect(find.textContaining('Opt-In Cloud AI:'), findsOneWidget);
     expect(find.textContaining('Strict GPS Boundaries:'), findsOneWidget);
     expect(find.textContaining('Full Data Ownership:'), findsOneWidget);

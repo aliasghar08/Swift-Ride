@@ -143,22 +143,7 @@ export const onRideCreated = onDocumentCreated(
       .map((d) => d.id);
 
     // 4. Send FCM notifications to matching drivers
-    const vehicleSeats: Record<string, number> = {
-      bike: 1,
-      rickshaw: 3,
-      rikshaw: 3,
-      car: 4,
-      sedan: 4,
-      car_economy: 4,
-      car_ac: 4,
-      comfort: 4,
-      sevenseater: 6,
-      seven_seater: 6,
-      '7seater': 6,
-      van: 6,
-      mpv: 6,
-    };
-    const totalSeats = vehicleSeats[rideData.vehicleType] ?? 4;
+    const totalSeats = getVehiclePoolingProfile(rideData.vehicleType || 'car').maxPassengerSeats;
     const bookedSeats = rideData.bookedSeats ?? 1;
 
     await notifyDriversOfRide(
@@ -192,7 +177,7 @@ export const onRideCreated = onDocumentCreated(
 
           // Check remaining capacity on the active vehicle
           const activeBooked = aRide.bookedSeats ?? 1;
-          const activeVehicleSeats = vehicleSeats[aRide.vehicleType] ?? 4;
+          const activeVehicleSeats = getVehiclePoolingProfile(aRide.vehicleType || 'car').maxPassengerSeats;
           const activeRemaining = aRide.remainingSeats ?? Math.max(0, activeVehicleSeats - activeBooked);
 
           if (activeRemaining < bookedSeats) continue;

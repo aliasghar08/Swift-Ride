@@ -115,6 +115,7 @@ class _ExactChangeDialogState extends State<ExactChangeDialog> {
         cashCollected: _effectiveCashForKhata,
         fuelExpense: fuel,
         maintenanceReserve: maint,
+        platformFeeRate: widget.tripEconomics?.platformFeeRate,
       );
 
       if (widget.onConfirm != null) {

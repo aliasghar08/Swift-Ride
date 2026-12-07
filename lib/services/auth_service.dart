@@ -150,7 +150,7 @@ class AuthService {
       return;
     }
 
-    if (!kReleaseMode && isReviewerDemoNumber(phoneNumber)) {
+    if (kDebugMode && isReviewerDemoNumber(phoneNumber)) {
       debugPrint('[AuthService] Reviewer demo number detected ($phoneNumber): issuing instant OTP challenge.');
       await Future.delayed(const Duration(milliseconds: 250));
       onCodeSent('reviewer_demo_${DateTime.now().millisecondsSinceEpoch}', 123456);
@@ -198,7 +198,7 @@ class AuthService {
             );
             return;
           }
-          if (!kReleaseMode) {
+          if (kDebugMode) {
             debugPrint(
               '[AuthService] Emulator/debug fallback activated for $phoneNumber after [${e.code}]',
             );
@@ -240,7 +240,7 @@ class AuthService {
         );
         return;
       }
-      if (!kReleaseMode && isReviewerDemoNumber(phoneNumber)) {
+      if (kDebugMode && isReviewerDemoNumber(phoneNumber)) {
         debugPrint('[AuthService] Fallback activated for demo/test number: $phoneNumber');
         onCodeSent('sim_otp_${DateTime.now().millisecondsSinceEpoch}', 123456);
         return;
@@ -269,10 +269,10 @@ class AuthService {
       return null;
     }
 
-    // Handle designated App Store Reviewer demo verification IDs or non-release test IDs.
-    // In release builds, anonymous 123456 OTP fallback is strictly disabled.
-    final isReviewerDemo = !kReleaseMode && verificationId.startsWith('reviewer_demo_');
-    final isSimTest = !kReleaseMode &&
+    // Handle designated App Store Reviewer demo verification IDs or debug test IDs.
+    // In profile/release builds (!kDebugMode), 123456 OTP fallback is strictly disabled.
+    final isReviewerDemo = kDebugMode && verificationId.startsWith('reviewer_demo_');
+    final isSimTest = kDebugMode &&
         (verificationId == 'SIMULATOR_TEST_VERIFICATION_ID' ||
             verificationId.startsWith('sim_') ||
             verificationId.startsWith('mock_'));
@@ -793,10 +793,14 @@ class AuthService {
           normalizedPhone.isNotEmpty ? normalizedPhone : existingUser.phone;
       final resolvedEmail =
           hasExplicitEmail ? trimmedEmail : existingUser.email;
-      final resolvedRole = defaultRole != UserRole.passenger ||
-              existingUser.role == UserRole.passenger
-          ? defaultRole
-          : existingUser.role;
+      final becameDriver = existingUser.hasBeenOnlineAsDriver ||
+          existingUser.role == UserRole.driver ||
+          existingUser.role == UserRole.both ||
+          defaultRole == UserRole.driver ||
+          defaultRole == UserRole.both;
+      final resolvedRole = existingUser.role == UserRole.admin
+          ? UserRole.admin
+          : (becameDriver ? UserRole.both : defaultRole);
 
       final currentLinked = existingUser.linkedProviders.toSet();
       if (authProvider != null && authProvider.isNotEmpty) currentLinked.add(authProvider);
@@ -808,6 +812,7 @@ class AuthService {
         phone: resolvedPhone,
         email: resolvedEmail,
         role: resolvedRole,
+        hasBeenOnlineAsDriver: becameDriver,
         photoUrl: photoUrl ?? existingUser.photoUrl,
         authProvider: authProvider ?? existingUser.authProvider,
         linkedProviders: currentLinked.toList(),

@@ -8,6 +8,7 @@ import '../domain/models/vehicle_info_model.dart';
 import '../services/driver_service.dart';
 import '../services/firebase_storage_service.dart';
 import '../services/firestore/firestore_driver_service.dart';
+import '../services/location_service.dart';
 
 /// Zero-dependency Driver Provider managing driver state, online availability,
 /// and earnings from rides (with 98% driver pass-through after 2% platform commission).
@@ -125,6 +126,7 @@ class DriverProvider extends ChangeNotifier {
     if (error == null) {
       _driverProfile = _driverService.setOnlineStatus(_driverProfile, online);
       _availabilityError = null;
+      unawaited(LocationService().setDriverOnlineState(online, driverUid: _driverProfile.id));
     } else {
       _availabilityError = error;
     }

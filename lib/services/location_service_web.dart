@@ -219,6 +219,10 @@ class LocationService {
     return r.point;
   }
 
+  Future<void> setDriverOnlineState(bool isOnline, {String? driverUid}) async {}
+
+  Future<void> setHasActiveRide(bool hasActiveRide) async {}
+
   Future<void> startLiveTracking({String mode = 'balanced'}) async {
     _startWatch();
   }

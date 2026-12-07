@@ -479,7 +479,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
                   const SizedBox(height: 8),
                   Text(
                     vType == VehicleType.bike
-                        ? '1 Passenger Seat (Solo Rider • Direct Trip)'
+                        ? '1 Passenger Seat (Solo Passenger • Direct Trip)'
                         : vType == VehicleType.rikshaw
                             ? 'Private Auto Rikshaw (Direct Trip)'
                             : vType == VehicleType.sevenSeater
@@ -652,7 +652,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
                     c: c,
                     icon: Icons.receipt_long_rounded,
                     iconColor: AppTheme.primaryBlue,
-                    title: 'Total Rider Fare',
+                    title: 'Total Passenger Fare',
                     subtitle: widget.isDriverView
                         ? 'Gross amount paid by passenger'
                         : 'Agreed trip payment',

@@ -105,6 +105,7 @@ export const submitOffer = onCall(
     const offerRef = db.collection(APP_CONSTANTS.COLLECTIONS.RIDE_OFFERS).doc();
     await offerRef.set({
       rideId: data.rideId,
+      riderId: rideData.riderId || '',
       driverId: driver.uid,
       counterFare: data.counterFare,
       etaMinutes: data.etaMinutes || 5,

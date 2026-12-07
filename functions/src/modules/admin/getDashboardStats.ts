@@ -1,12 +1,12 @@
 import { onCall } from 'firebase-functions/v2/https';
 import { db } from '../../config/firebase';
 import { APP_CONSTANTS } from '../../config/constants';
-import { assertHasToken } from '../../middleware/auth';
+import { assertRole } from '../../middleware/auth';
 
 export const getDashboardStats = onCall(
   { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
   async (request) => {
-    assertHasToken(request);
+    await assertRole(request, ['admin']);
 
     const [ridesSnap, driversSnap, safetySnap, pendingDriversSnap] = await Promise.all([
       db.collection(APP_CONSTANTS.COLLECTIONS.RIDES).get(),

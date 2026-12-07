@@ -319,7 +319,7 @@ class CaptainCoPilotService {
         CoPilotActionItem(
           type: CoPilotActionType.viewWaiverTarget,
           title: '$ridesToWaiver rides to 0% Fee Waiver',
-          subtitle: 'Complete 15 weekly rides to unlock 0% commission',
+          subtitle: 'Complete 15 weekly rides to unlock 0% platform fee waiver',
           ctaLabel: 'View Progress',
         ),
     ];

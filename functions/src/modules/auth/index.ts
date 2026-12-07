@@ -11,7 +11,7 @@ const RegisterUserSchema = z.object({
   fullName: z.string().min(2).max(100),
   phone: z.string().min(7).max(25),
   email: z.string().email().optional(),
-  role: z.enum(['passenger', 'rider', 'driver']).default('passenger'),
+  role: z.enum(['passenger', 'rider', 'driver', 'both']).default('passenger'),
   fcmToken: z.string().optional(),
 });
 
@@ -96,7 +96,7 @@ export const verifyOtp = onCall(
 
 const SetUserRoleSchema = z.object({
   targetUserId: z.string().min(1),
-  role: z.enum(['passenger', 'rider', 'driver', 'admin']),
+  role: z.enum(['passenger', 'rider', 'driver', 'both', 'admin']),
 });
 
 async function ensureDriverDocumentExists(userId: string, data: { phone?: string; fullName?: string }) {
@@ -173,11 +173,26 @@ export const deleteUserAccount = onCall(
     const driverRef = db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).doc(targetUid);
     const aiPrefRef = db.collection('ai_preferences').doc(targetUid);
 
-    // 1. Purge Firestore profile, driver records, and all subcollections (trustedDevices, documents)
+    // 1. Purge Firestore profile, driver records, and user-owned collections
+    const userOwnedCollections = [
+      { col: 'ai_conversations', field: 'userId' },
+      { col: 'ai_insights', field: 'userId' },
+      { col: 'location_history', field: 'userId' },
+      { col: 'shared_trips', field: 'riderId' },
+    ];
+    const ownedDeletes = userOwnedCollections.map(async ({ col, field }) => {
+      const snap = await db.collection(col).where(field, '==', targetUid).limit(200).get();
+      if (snap.empty) return;
+      const batch = db.batch();
+      snap.docs.forEach((doc) => batch.delete(doc.ref));
+      await batch.commit();
+    });
+
     await Promise.allSettled([
       db.recursiveDelete(userRef),
       db.recursiveDelete(driverRef),
       aiPrefRef.delete(),
+      ...ownedDeletes,
     ]);
 
     // 2. Purge Realtime Database nodes

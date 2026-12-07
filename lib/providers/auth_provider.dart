@@ -521,9 +521,6 @@ class AuthProvider extends ChangeNotifier {
       _activeRole = UserRole.passenger;
       _signOutGeneration++;
       try {
-        unawaited(PushNotificationService.instance.removeCurrentTokenOnLogout());
-      } catch (_) {}
-      try {
         unawaited(_storage.setString('active_user_role', 'passenger'));
       } catch (_) {}
     } catch (e) {
@@ -589,12 +586,22 @@ class AuthProvider extends ChangeNotifier {
   void switchRole(UserRole role) {
     if (_activeRole == role && _currentUser.role == role) return;
     _activeRole = role;
-    _currentUser = _currentUser.copyWith(role: role);
+    final becameDriver = _currentUser.hasBeenOnlineAsDriver ||
+        role == UserRole.driver ||
+        _currentUser.role == UserRole.driver ||
+        _currentUser.role == UserRole.both;
+    final persistedRole = _currentUser.role == UserRole.admin
+        ? UserRole.admin
+        : (becameDriver ? UserRole.both : role);
+    _currentUser = _currentUser.copyWith(
+      role: persistedRole,
+      hasBeenOnlineAsDriver: becameDriver,
+    );
     _storage.setString('active_user_role', role.name);
     _persistCurrentUser();
     notifyListeners();
 
-    // Sync role to Firestore if user ID exists
+    // Sync dual-role preservation to Firestore without stripping driver capability
     if (_currentUser.id.isNotEmpty) {
       _firestoreUserService.saveUser(_currentUser).catchError((e) {
         debugPrint('[AuthProvider] Failed to sync role to Firestore: $e');

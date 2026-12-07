@@ -179,6 +179,7 @@ class FirestoreUserService {
           if (user.linkedProviders.isNotEmpty) 'linkedProviders': user.linkedProviders,
           if (user.gender != null) 'gender': user.gender,
           'isGenderVerified': user.isGenderVerified,
+          'hasBeenOnlineAsDriver': user.hasBeenOnlineAsDriver,
         });
       } else {
         final existingData = docSnap.data();
@@ -200,12 +201,15 @@ class FirestoreUserService {
             'linkedProviders': FieldValue.arrayUnion(user.linkedProviders),
           if (user.gender != null) 'gender': user.gender,
           'isGenderVerified': user.isGenderVerified,
+          'hasBeenOnlineAsDriver': user.hasBeenOnlineAsDriver,
         });
       }
 
-      // In future, any account with the driver role is automatically provisioned
+      // In future, any account with driver or dual role is automatically provisioned
       // in the root /drivers directory as well.
-      if (user.role == UserRole.driver && user.id.isNotEmpty && !user.id.startsWith('guest')) {
+      if ((user.role == UserRole.driver || user.role == UserRole.both) &&
+          user.id.isNotEmpty &&
+          !user.id.startsWith('guest')) {
         unawaited(FirestoreDriverService().ensureDriverProfileExists(
           userId: user.id,
           fullName: user.fullName,

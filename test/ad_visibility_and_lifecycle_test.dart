@@ -299,7 +299,7 @@ void main() {
       expect(identical(bannerStateBefore, bannerStateAfter), isTrue);
     });
 
-    testWidgets('Driver Home Screen displays ads while idle, hides when ride is accepted/inProgress', (tester) async {
+    testWidgets('Driver Home Screen displays ads while offline/idle, hides when Online or ride is accepted/inProgress', (tester) async {
       final user = AppUser(
         id: 'driver_test_1',
         phone: '+923001234567',
@@ -321,14 +321,14 @@ void main() {
             color: 'Black',
             type: 'car',
           ),
-          isOnline: true,
+          isOnline: false,
           subscriptionExpiresAt: DateTime.now().add(const Duration(days: 30)),
           createdAt: DateTime.now(),
         ),
       );
       final ride = RideProvider();
 
-      // 1. Driver is online and waiting (idle) -> Ads are visible
+      // 1. Driver is offline and idle -> Ads are visible
       await tester.pumpWidget(
         buildKeyboardTestHarness(
           auth: auth,

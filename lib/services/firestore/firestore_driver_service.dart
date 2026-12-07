@@ -739,7 +739,7 @@ class FirestoreDriverService {
           'vehicleType': 'sedan',
           'hasAc': true,
           'seats': 4,
-          'isVerified': true,
+          'isVerified': false,
           'isOnline': false,
           'subscriptionStatus': 'ACTIVE',
           'subscriptionExpiresAt': Timestamp.fromDate(expiresAt),

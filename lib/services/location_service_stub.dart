@@ -48,6 +48,10 @@ class LocationService {
     Duration timeout = const Duration(seconds: 15),
   }) async => null;
 
+  Future<void> setDriverOnlineState(bool isOnline, {String? driverUid}) async {}
+
+  Future<void> setHasActiveRide(bool hasActiveRide) async {}
+
   Future<void> startLiveTracking({String mode = 'balanced'}) async {}
 
   void stopLiveTracking() {}

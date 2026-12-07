@@ -378,6 +378,23 @@ class LocationService {
     return completer.future;
   }
 
+  Future<void> setDriverOnlineState(bool isOnline, {String? driverUid}) async {
+    await _invokeSafe(
+      NativeChannelConstants.methodSetDriverOnlineState,
+      {
+        'isOnline': isOnline,
+        if (driverUid != null && driverUid.isNotEmpty) 'driverUid': driverUid,
+      },
+    );
+  }
+
+  Future<void> setHasActiveRide(bool hasActiveRide) async {
+    await _invokeSafe(
+      NativeChannelConstants.methodSetHasActiveRide,
+      {'hasActiveRide': hasActiveRide},
+    );
+  }
+
   Future<void> startLiveTracking({String mode = 'balanced'}) async {
     final hasPerm = await checkPermission();
     if (!hasPerm) return;

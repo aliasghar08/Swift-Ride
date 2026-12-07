@@ -173,7 +173,6 @@ Future<void> main() async {
       child: SwiftRideApp(initialRoute: startRoute),
     ),
   );
-  unawaited(AdService.instance.initialize());
 }
 
 class SwiftRideApp extends StatefulWidget {

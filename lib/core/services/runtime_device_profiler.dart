@@ -80,6 +80,7 @@ class RuntimeDeviceProfiler extends ChangeNotifier with WidgetsBindingObserver {
   static const double _jankThresholdMs = 32.0;
 
   bool _initialized = false;
+  bool _timingsCallbackRegistered = false;
   DeviceHealthSnapshot _snapshot = const DeviceHealthSnapshot();
   DevicePerformanceTier _tier = DevicePerformanceTier.ultra;
   bool _hasMemoryPressure = false;
@@ -142,8 +143,9 @@ class RuntimeDeviceProfiler extends ChangeNotifier with WidgetsBindingObserver {
 
     try {
       WidgetsBinding.instance.addObserver(this);
-      if (!kDebugMode) {
+      if (!kDebugMode && !_timingsCallbackRegistered) {
         SchedulerBinding.instance.addTimingsCallback(_onFrameTimings);
+        _timingsCallbackRegistered = true;
       }
     } catch (_) {}
 
@@ -333,11 +335,16 @@ class RuntimeDeviceProfiler extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void dispose() {
     _eventSub?.cancel();
+    _eventSub = null;
     if (_initialized) {
       try {
         WidgetsBinding.instance.removeObserver(this);
-        SchedulerBinding.instance.removeTimingsCallback(_onFrameTimings);
+        if (_timingsCallbackRegistered) {
+          SchedulerBinding.instance.removeTimingsCallback(_onFrameTimings);
+          _timingsCallbackRegistered = false;
+        }
       } catch (_) {}
+      _initialized = false;
     }
     super.dispose();
   }

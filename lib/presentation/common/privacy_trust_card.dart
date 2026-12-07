@@ -101,7 +101,7 @@ class _PrivacyTrustCardState extends State<PrivacyTrustCard> {
                     children: [
                       Expanded(
                         child: Text(
-                          'Your rides run 100% on-device. Cloud AI is strictly optional and off by default.',
+                          'Trip pricing runs with local offline fallback & TLS-encrypted server quotes. Cloud AI is strictly optional and off by default.',
                           style: TextStyle(
                             fontSize: 12,
                             height: 1.35,
@@ -150,9 +150,9 @@ class _PrivacyTrustCardState extends State<PrivacyTrustCard> {
                   const SizedBox(height: 10),
                   _TrustRow(
                     icon: Icons.memory_rounded,
-                    title: 'On-Device Pricing',
+                    title: 'Private Hybrid Pricing',
                     body:
-                        'Fare & fuel calculations run locally on your phone (TFLite)—no data leaves your device.',
+                        'Fare & fuel estimates compute locally offline and use TLS-encrypted server quotes when online—no personal contacts or phone numbers leave your device.',
                     c: c,
                   ),
                   const SizedBox(height: 8),

@@ -45,9 +45,9 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
     messenger: FlutterBinaryMessenger
   ) {
     let params = args as? [String: Any]
-    initialLat = params?["initialLat"] as? Double ?? 31.2785
-    initialLng = params?["initialLng"] as? Double ?? 72.3317
-    let initialZoom = Float(params?["initialZoom"] as? Double ?? 15.0)
+    initialLat = (params?["initialLat"] as? NSNumber)?.doubleValue ?? 31.2785
+    initialLng = (params?["initialLng"] as? NSNumber)?.doubleValue ?? 72.3317
+    let initialZoom = Float((params?["initialZoom"] as? NSNumber)?.doubleValue ?? 15.0)
 
     let camera = GMSCameraPosition.camera(
       withLatitude: initialLat,
@@ -132,14 +132,14 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
         result(false)
         return
       }
-      let lat = args["latitude"] as? Double ?? initialLat
-      let lng = args["longitude"] as? Double ?? initialLng
+      let lat = (args["latitude"] as? NSNumber)?.doubleValue ?? initialLat
+      let lng = (args["longitude"] as? NSNumber)?.doubleValue ?? initialLng
       let target = CLLocationCoordinate2D(latitude: lat, longitude: lng)
 
       let currentZoom = mapView.camera.zoom
-      let zoom = Float(args["zoom"] as? Double ?? Double(currentZoom))
-      let bearing = args["bearing"] as? Double ?? Double(mapView.camera.bearing)
-      let tilt = args["tilt"] as? Double ?? Double(mapView.camera.viewingAngle)
+      let zoom = Float((args["zoom"] as? NSNumber)?.doubleValue ?? Double(currentZoom))
+      let bearing = (args["bearing"] as? NSNumber)?.doubleValue ?? Double(mapView.camera.bearing)
+      let tilt = (args["tilt"] as? NSNumber)?.doubleValue ?? Double(mapView.camera.viewingAngle)
 
       let newCamera = GMSCameraPosition.camera(
         withTarget: target,
@@ -161,16 +161,16 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
 
       for item in list {
         guard let id = item["id"] as? String,
-              let lat = item["latitude"] as? Double,
-              let lng = item["longitude"] as? Double else {
+              let lat = (item["latitude"] as? NSNumber)?.doubleValue,
+              let lng = (item["longitude"] as? NSNumber)?.doubleValue else {
           continue
         }
 
         incomingIds.insert(id)
         let targetCoord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-        let rotation = item["rotation"] as? Double ?? 0.0
+        let rotation = (item["rotation"] as? NSNumber)?.doubleValue ?? 0.0
         let title = item["title"] as? String
-        let hue = item["hue"] as? Double ?? 0.0
+        let hue = (item["hue"] as? NSNumber)?.doubleValue ?? 0.0
         let zIndex = (item["zIndex"] as? NSNumber)?.int32Value ?? 0
 
         if id == "user_location" || id == "driver_self" || id == "location_puck" {
@@ -245,19 +245,20 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
 
         let path = GMSMutablePath()
         for pt in rawPoints {
-          if let lat = pt["latitude"] as? Double, let lng = pt["longitude"] as? Double {
+          if let lat = (pt["latitude"] as? NSNumber)?.doubleValue,
+             let lng = (pt["longitude"] as? NSNumber)?.doubleValue {
             path.add(CLLocationCoordinate2D(latitude: lat, longitude: lng))
           }
         }
 
         let polyline = GMSPolyline(path: path)
-        let colorInt = item["color"] as? Int64 ?? 0xFF0000FF
+        let colorInt = (item["color"] as? NSNumber)?.int64Value ?? 0xFF0000FF
         let a = CGFloat((colorInt >> 24) & 0xFF) / 255.0
         let r = CGFloat((colorInt >> 16) & 0xFF) / 255.0
         let g = CGFloat((colorInt >> 8) & 0xFF) / 255.0
         let b = CGFloat(colorInt & 0xFF) / 255.0
         polyline.strokeColor = UIColor(red: r, green: g, blue: b, alpha: a > 0 ? a : 1.0)
-        polyline.strokeWidth = CGFloat(item["width"] as? Double ?? 5.0)
+        polyline.strokeWidth = CGFloat((item["width"] as? NSNumber)?.doubleValue ?? 5.0)
         polyline.geodesic = true
         polyline.map = mapView
         polylines[id] = polyline

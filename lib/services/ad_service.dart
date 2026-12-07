@@ -38,6 +38,7 @@ class AdVisibilityPolicy {
     bool isNavigationActive = false,
     bool isSosActive = false,
     bool isDriverMode = false,
+    bool isDriverOnline = false,
   }) {
     // Safety critical: emergency SOS hides ads for all users
     if (isSosActive) return false;
@@ -45,10 +46,10 @@ class AdVisibilityPolicy {
     // Admin dashboard: strictly no ads
     if (role == UserRole.admin) return false;
 
-    // Driver Mode check: hide ONLY while actively driving a trip or navigating
+    // Driver Mode check: hide when Online, actively driving a trip, or navigating
     final isDriver = isDriverMode || role == UserRole.driver;
     if (isDriver) {
-      if (isNavigationActive) return false;
+      if (isDriverOnline || isNavigationActive) return false;
       if (tripStatus != null) {
         if (tripStatus == RideStatus.accepted ||
             tripStatus == RideStatus.driverArrived ||
@@ -71,6 +72,7 @@ class AdVisibilityPolicy {
     bool isNavigationActive = false,
     bool isSosActive = false,
     bool isDriverMode = false,
+    bool isDriverOnline = false,
     bool isUtilityRoute = false,
     String? routeName,
   }) {
@@ -84,6 +86,7 @@ class AdVisibilityPolicy {
       isNavigationActive: isNavigationActive,
       isSosActive: isSosActive,
       isDriverMode: isDriverMode,
+      isDriverOnline: isDriverOnline,
     );
   }
 }
@@ -406,9 +409,7 @@ class AdService {
           ? 'ca-app-pub-3940256099942544/6300978111'
           : 'ca-app-pub-3940256099942544/2934735716';
     }
-    return Platform.isAndroid
-        ? liveAndroidBannerId
-        : 'ca-app-pub-3940256099942544/2934735716';
+    return Platform.isAndroid ? liveAndroidBannerId : '';
   }
 
   String get nativeAdUnitId {
@@ -417,9 +418,7 @@ class AdService {
           ? testAndroidNativeId
           : testIosNativeId;
     }
-    return Platform.isAndroid
-        ? liveAndroidNativeId
-        : testIosNativeId;
+    return Platform.isAndroid ? liveAndroidNativeId : '';
   }
 
   String get interstitialAdUnitId {
@@ -428,9 +427,7 @@ class AdService {
           ? testAndroidInterstitialId
           : 'ca-app-pub-3940256099942544/4411468910';
     }
-    return Platform.isAndroid
-        ? liveAndroidInterstitialId
-        : 'ca-app-pub-3940256099942544/4411468910';
+    return Platform.isAndroid ? liveAndroidInterstitialId : '';
   }
 
   /// Interstitials are disabled across Swift Ride (banner + native only).

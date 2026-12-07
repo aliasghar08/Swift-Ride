@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 
+import '../../../core/services/runtime_device_profiler.dart';
 import '../../../core/theme/design_tokens.dart';
 
 /// Glassmorphic credibility and status dialog displayed whenever a driver
@@ -47,15 +48,8 @@ class DriverStatusCredibilityDialog extends StatelessWidget {
         ? "You're Online & Ready for Offers"
         : 'Go Offline & Pause Offers?';
 
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      child: ClipRRect(
-        borderRadius: Radii.xlAll,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: Container(
+    final useBlur = RuntimeDeviceProfiler.instance.enableBackdropBlur;
+    final card = Container(
             constraints: const BoxConstraints(maxWidth: 420, maxHeight: 580),
             padding: const EdgeInsets.all(24),
             decoration: BoxDecoration(
@@ -253,8 +247,19 @@ class DriverStatusCredibilityDialog extends StatelessWidget {
               ],
             ),
           ),
-        ),
-      ),
+    );
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ClipRRect(
+        borderRadius: Radii.xlAll,
+        child: useBlur
+            ? BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                child: card,
+              )
+            : card,
       ),
     );
   }

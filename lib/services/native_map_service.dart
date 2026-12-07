@@ -571,6 +571,14 @@ class NativeMapController {
     }
   }
 
+  Future<void> clearMarkers() async {
+    try {
+      await _channel.invokeMethod('clearMarkers');
+    } catch (e) {
+      debugPrint('[NativeMapController] clearMarkers failed: $e');
+    }
+  }
+
   double _markerHue(Marker m) {
     final id = m.markerId.value.toLowerCase();
     if (id.contains('pickup')) return 120.0; // Green

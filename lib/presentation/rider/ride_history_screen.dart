@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/provider/custom_provider.dart';
+import '../../core/services/runtime_device_profiler.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../domain/models/ride_model.dart';
@@ -82,7 +83,8 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         flexibleSpace: ClipRect(
-          child: defaultTargetPlatform != TargetPlatform.android
+          child: defaultTargetPlatform != TargetPlatform.android &&
+                  RuntimeDeviceProfiler.instance.enableBackdropBlur
               ? BackdropFilter(
                   filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
                   child: Container(

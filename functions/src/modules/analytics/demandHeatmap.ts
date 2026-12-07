@@ -102,6 +102,21 @@ export async function computeAndUpsertDemandHotspots(): Promise<{ updatedCells: 
   const sinceDate = new Date(now - windowMs);
   const expiryDate = new Date(now + 10 * 60 * 1000);
 
+  // Idle-aware early exit: avoid 24/7 Firestore reads/writes when zero drivers
+  // are online AND zero recent REQUESTED rides exist.
+  const [anyOnlineSnap, anyRequestedSnap] = await Promise.all([
+    db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).where('isOnline', '==', true).limit(1).get(),
+    db
+      .collection(APP_CONSTANTS.COLLECTIONS.RIDES)
+      .where('status', '==', 'REQUESTED')
+      .where('createdAt', '>=', sinceDate)
+      .limit(1)
+      .get(),
+  ]);
+  if (anyOnlineSnap.empty && anyRequestedSnap.empty) {
+    return { updatedCells: 0, prunedCells: 0 };
+  }
+
   // 1. Fetch online drivers for live supply competition
   const driversSnap = await db
     .collection(APP_CONSTANTS.COLLECTIONS.DRIVERS)

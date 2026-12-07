@@ -5,6 +5,7 @@ import { APP_CONSTANTS } from '../../config/constants';
 import { assertAuthenticated } from '../../middleware/auth';
 import { validateInput } from '../../middleware/validation';
 import { sendNotificationToUser } from '../notifications';
+import { getVehiclePoolingProfile } from './recalculateSharedFares';
 import * as geofire from 'geofire-common';
 import { z } from 'zod';
 
@@ -51,14 +52,11 @@ export const acceptPoolOffer = onCall(
       }
 
       const incomingSeats = incomingData.bookedSeats ?? 1;
-      const vType = ((parentData.vehicleType as string) || 'car').toLowerCase();
-      const maxSeats = (vType === 'bike' || vType === 'moto')
-        ? 1
-        : (vType === 'rickshaw' || vType === 'auto' || vType.includes('rik'))
-        ? 3
-        : (vType === 'sevenseater' || vType === 'van' || vType === 'mpv' || vType.includes('seven'))
-        ? 6
-        : 4;
+      const poolProfile = getVehiclePoolingProfile(
+        (parentData.vehicleType as string) || 'car',
+        parentData.cityName as string | undefined
+      );
+      const maxSeats = poolProfile.maxPassengerSeats;
       const currentRemaining = parentData.remainingSeats !== undefined
         ? parentData.remainingSeats
         : Math.max(0, maxSeats - (parentData.bookedSeats ?? 1));
@@ -67,7 +65,7 @@ export const acceptPoolOffer = onCall(
         throw new HttpsError('failed-precondition', `Insufficient vehicle seats (${currentRemaining} available, ${incomingSeats} requested).`);
       }
 
-      // Corridor detour validation (max 1.5 km detour bound)
+      // Corridor detour validation using vehicle-specific profile
       if (
         parentData.dropoff?.geopoint &&
         incomingData.pickup?.geopoint &&
@@ -105,10 +103,10 @@ export const acceptPoolOffer = onCall(
           distDriverToNewPickup + distNewPickupToNewDrop + distNewDropToExistingDrop - distDirect
         );
 
-        if (addedDetourKm > APP_CONSTANTS.POOL_MAX_DETOUR_KM) {
+        if (poolProfile.maxPassengerSeats < 2 || addedDetourKm > poolProfile.maxDetourKm) {
           throw new HttpsError(
             'failed-precondition',
-            `Detour of ${addedDetourKm.toFixed(2)} km exceeds maximum corridor detour of ${APP_CONSTANTS.POOL_MAX_DETOUR_KM} km.`
+            `Detour of ${addedDetourKm.toFixed(2)} km exceeds maximum corridor detour of ${poolProfile.maxDetourKm} km.`
           );
         }
       }

@@ -27,10 +27,10 @@ public class NativeMapService: NSObject {
         switch call.method {
         case "calculateDistance":
             guard let args = call.arguments as? [String: Any],
-                  let lat1 = args["lat1"] as? Double,
-                  let lon1 = args["lon1"] as? Double,
-                  let lat2 = args["lat2"] as? Double,
-                  let lon2 = args["lon2"] as? Double else {
+                  let lat1 = (args["lat1"] as? NSNumber)?.doubleValue,
+                  let lon1 = (args["lon1"] as? NSNumber)?.doubleValue,
+                  let lat2 = (args["lat2"] as? NSNumber)?.doubleValue,
+                  let lon2 = (args["lon2"] as? NSNumber)?.doubleValue else {
                 result(0.0)
                 return
             }
@@ -48,8 +48,8 @@ public class NativeMapService: NSObject {
 
         case "reverseGeocode":
             guard let args = call.arguments as? [String: Any],
-                  let lat = args["latitude"] as? Double,
-                  let lng = args["longitude"] as? Double else {
+                  let lat = (args["latitude"] as? NSNumber)?.doubleValue,
+                  let lng = (args["longitude"] as? NSNumber)?.doubleValue else {
                 result(FlutterError(code: "INVALID_ARGS", message: "latitude and longitude required", details: nil))
                 return
             }
@@ -59,8 +59,8 @@ public class NativeMapService: NSObject {
 
         case "reverseGeocodeDetailed":
             guard let args = call.arguments as? [String: Any],
-                  let lat = args["latitude"] as? Double,
-                  let lng = args["longitude"] as? Double else {
+                  let lat = (args["latitude"] as? NSNumber)?.doubleValue,
+                  let lng = (args["longitude"] as? NSNumber)?.doubleValue else {
                 result(FlutterError(code: "INVALID_ARGS", message: "latitude and longitude required", details: nil))
                 return
             }
@@ -70,8 +70,8 @@ public class NativeMapService: NSObject {
 
         case "panReverseGeocode":
             guard let args = call.arguments as? [String: Any],
-                  let lat = args["latitude"] as? Double,
-                  let lng = args["longitude"] as? Double else {
+                  let lat = (args["latitude"] as? NSNumber)?.doubleValue,
+                  let lng = (args["longitude"] as? NSNumber)?.doubleValue else {
                 result(FlutterError(code: "INVALID_ARGS", message: "latitude and longitude required", details: nil))
                 return
             }

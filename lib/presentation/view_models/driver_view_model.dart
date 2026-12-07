@@ -700,7 +700,9 @@ class DriverViewModel extends ChangeNotifier {
     required String rideId,
     required double fare,
   }) {
-    final validFare = (fare.isNaN || fare.isInfinite || fare < 50.0) ? 50.0 : fare;
+    final validFare = (fare.isNaN || fare.isInfinite || fare < 50.0)
+        ? 50.0
+        : (fare > 99999.0 ? 99999.0 : fare);
     _deviceService.triggerHaptic('selection');
     rideProv.submitDriverCounterOffer(
       rideId: rideId,

@@ -245,7 +245,7 @@ export const getAutocomplete = onCall(
     // 3. Try Places API (New) Autocomplete with Pakistan region filter & location bias/restriction
     try {
       const newPlacesBody: Record<string, any> = {
-        input: data.query,
+        input: scopedTextQuery,
         includedRegionCodes: ['pk'],
       };
 
@@ -318,7 +318,7 @@ export const getAutocomplete = onCall(
     // 4. Legacy Autocomplete fallback
     try {
       const url = new URL('https://maps.googleapis.com/maps/api/place/autocomplete/json');
-      url.searchParams.set('input', data.query);
+      url.searchParams.set('input', scopedTextQuery);
       url.searchParams.set('key', apiKey);
       url.searchParams.set('components', 'country:pk');
 

@@ -484,6 +484,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       if (_viewModel.selectedRoute != null &&
           _viewModel.selectedRoute!.polylinePoints.isNotEmpty) {
         _fitSelectedRoute();
@@ -2388,7 +2389,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Your Offer (Rider sets the price):',
+                                'Your Offer (Passenger sets the price):',
                                 style: TextStyle(
                                   fontWeight: FontWeight.w700,
                                   fontSize: layout.fontSize(14),
@@ -5416,17 +5417,17 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
               Navigator.of(ctx).pop();
               if (auth.currentUser.id.isNotEmpty) {
                 await FirestoreUserService().updateGender(auth.currentUser.id, 'female');
+                if (!mounted) return;
                 auth.updateUser(auth.currentUser.copyWith(gender: 'female'));
               }
+              if (!mounted) return;
               _viewModel.setFemaleDriverOnly(true);
-              if (mounted) {
-                ScaffoldMessenger.of(this.context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Female Captain filter activated!'),
-                    backgroundColor: Color(0xFFE91E63),
-                  ),
-                );
-              }
+              ScaffoldMessenger.of(this.context).showSnackBar(
+                const SnackBar(
+                  content: Text('Female Captain filter activated!'),
+                  backgroundColor: Color(0xFFE91E63),
+                ),
+              );
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFFE91E63),

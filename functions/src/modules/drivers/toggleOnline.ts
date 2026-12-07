@@ -1,8 +1,8 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { FieldValue } from 'firebase-admin/firestore';
-import { db, rtdb } from '../../config/firebase';
+import { db, rtdb, auth } from '../../config/firebase';
 import { APP_CONSTANTS, REQUIRE_DRIVER_VERIFICATION } from '../../config/constants';
-import { assertHasToken } from '../../middleware/auth';
+import { assertAuthenticated } from '../../middleware/auth';
 import { validateInput } from '../../middleware/validation';
 import { z } from 'zod';
 
@@ -21,28 +21,39 @@ const ToggleOnlineSchema = z.object({
 export const toggleOnline = onCall(
   { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
   async (request) => {
-    const caller = assertHasToken(request);
+    const caller = await assertAuthenticated(request);
     const data = validateInput(ToggleOnlineSchema, request.data);
 
-    // 1. Ensure user profile exists and has role 'driver'
+    // 1. Permanently promote to dual-role ('both') + hasBeenOnlineAsDriver: true
+    //    without ever downgrading existing 'both' or 'admin' accounts.
     const userRef = db.collection(APP_CONSTANTS.COLLECTIONS.USERS).doc(caller.uid);
     const userDoc = await userRef.get();
     if (!userDoc.exists) {
       await userRef.set({
         phone: request.auth?.token?.phone_number || '',
         fullName: 'SwiftRide Driver',
-        role: 'driver',
+        role: 'both',
+        hasBeenOnlineAsDriver: true,
         rating: 5.0,
         totalRides: 0,
         fcmTokens: [],
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });
-    } else if (userDoc.data()?.role !== 'driver' && userDoc.data()?.role !== 'admin') {
-      await userRef.update({
-        role: 'driver',
-        updatedAt: FieldValue.serverTimestamp(),
-      });
+      await auth.setCustomUserClaims(caller.uid, { role: 'both', hasBeenOnlineAsDriver: true }).catch(() => {});
+    } else {
+      const existingRole = userDoc.data()?.role;
+      const nextRole = existingRole === 'admin' ? 'admin' : 'both';
+      if (existingRole !== nextRole || userDoc.data()?.hasBeenOnlineAsDriver !== true) {
+        await userRef.update({
+          role: nextRole,
+          hasBeenOnlineAsDriver: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        if (existingRole !== 'admin') {
+          await auth.setCustomUserClaims(caller.uid, { role: 'both', hasBeenOnlineAsDriver: true }).catch(() => {});
+        }
+      }
     }
 
     // 2. Ensure driver profile exists, has registered vehicle details, and is verified

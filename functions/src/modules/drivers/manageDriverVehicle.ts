@@ -2,7 +2,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db } from '../../config/firebase';
 import { APP_CONSTANTS } from '../../config/constants';
-import { assertAuthenticated } from '../../middleware/auth';
+import { assertRole } from '../../middleware/auth';
 import { validateInput } from '../../middleware/validation';
 import { normalizePakistaniPlate } from '../ai/documentSchemas';
 import { z } from 'zod';
@@ -115,7 +115,7 @@ async function assertNoActiveRide(driverId: string): Promise<void> {
 export const manageDriverVehicle = onCall(
   { region: APP_CONSTANTS.REGION, enforceAppCheck: true },
   async (request) => {
-    const caller = await assertAuthenticated(request);
+    const caller = await assertRole(request, ['driver', 'both', 'admin']);
     const data = validateInput(ManageDriverVehicleSchema, request.data);
     const driverId = caller.uid;
 

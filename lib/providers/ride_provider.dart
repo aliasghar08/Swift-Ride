@@ -12,6 +12,7 @@ import '../domain/models/ride_model.dart';
 import '../domain/models/ride_offer_model.dart';
 import '../domain/models/ride_status.dart';
 import '../domain/models/safety_event_model.dart';
+import '../domain/models/vehicle_type.dart';
 import '../services/firestore/firestore_ride_service.dart';
 import '../services/firestore/firestore_safety_service.dart';
 import '../services/ride_service.dart';
@@ -155,11 +156,10 @@ class RideProvider extends ChangeNotifier {
 
     final safeFare = (offeredFare.isNaN || offeredFare.isInfinite || offeredFare < 50.0)
         ? 50.0
-        : offeredFare;
-    final vType = vehicleType.toLowerCase();
-    final maxCapacity = (vType == 'bike' || vType == 'moto')
-        ? 1
-        : ((vType == 'rickshaw' || vType == 'auto') ? 3 : 4);
+        : (offeredFare > 99999.0 ? 99999.0 : offeredFare);
+    final maxCapacity = VehiclePoolingProfile.forVehicle(
+      VehicleTypeX.fromString(vehicleType),
+    ).maxPassengerSeats;
     final clampedSeats = bookedSeats.clamp(1, maxCapacity);
 
     _isSubmitting = true;
@@ -809,6 +809,24 @@ class RideProvider extends ChangeNotifier {
   void attachShareToken(String token) {
     if (_currentRide == null) return;
     _currentRide = _currentRide!.copyWith(shareToken: token);
+    notifyListeners();
+  }
+
+  /// Cancels active Firestore/RTDB listeners and clears ephemeral state on logout.
+  void resetOnLogout() {
+    _rideSub?.cancel();
+    _rideSub = null;
+    _offersSub?.cancel();
+    _offersSub = null;
+    _availableSub?.cancel();
+    _availableSub = null;
+    _sosSub?.cancel();
+    _sosSub = null;
+    _currentRide = null;
+    _activeOffers = [];
+    _availableRides = [];
+    _activeSos = null;
+    _lastError = null;
     notifyListeners();
   }
 

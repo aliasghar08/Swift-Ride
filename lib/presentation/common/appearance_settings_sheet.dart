@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 
 import '../../core/provider/custom_provider.dart';
+import '../../core/services/runtime_device_profiler.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../core/theme/theme_provider.dart';
 
@@ -27,11 +28,8 @@ class AppearanceSettingsSheet extends StatelessWidget {
     final themeProv = CustomChangeNotifierProvider.of<ThemeProvider>(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return ClipRRect(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: Container(
+    final useBlur = RuntimeDeviceProfiler.instance.enableBackdropBlur;
+    final sheetBody = Container(
           constraints: BoxConstraints(
             maxHeight: MediaQuery.of(context).size.height * 0.88,
             maxWidth: 600,
@@ -238,8 +236,15 @@ class AppearanceSettingsSheet extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      ),
+    );
+    return ClipRRect(
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      child: useBlur
+          ? BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+              child: sheetBody,
+            )
+          : sheetBody,
     );
   }
 

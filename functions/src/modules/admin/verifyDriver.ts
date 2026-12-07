@@ -2,7 +2,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db } from '../../config/firebase';
 import { APP_CONSTANTS } from '../../config/constants';
-import { assertHasToken } from '../../middleware/auth';
+import { assertRole } from '../../middleware/auth';
 import { validateInput } from '../../middleware/validation';
 import { z } from 'zod';
 
@@ -15,7 +15,7 @@ const VerifyDriverSchema = z.object({
 export const verifyDriver = onCall(
   { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
   async (request) => {
-    const adminUser = assertHasToken(request);
+    const adminUser = await assertRole(request, ['admin']);
     const data = validateInput(VerifyDriverSchema, request.data);
 
     const driverRef = db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).doc(data.driverId);
@@ -49,7 +49,7 @@ const GetAdminRidesSchema = z.object({
 export const getAdminRides = onCall(
   { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
   async (request) => {
-    assertHasToken(request);
+    await assertRole(request, ['admin']);
     const data = validateInput(GetAdminRidesSchema, request.data);
 
     let query: FirebaseFirestore.Query = db.collection(APP_CONSTANTS.COLLECTIONS.RIDES);
@@ -77,7 +77,7 @@ const GetDriverDocumentsSchema = z.object({
 export const getDriverDocuments = onCall(
   { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
   async (request) => {
-    assertHasToken(request);
+    await assertRole(request, ['admin']);
     const data = validateInput(GetDriverDocumentsSchema, request.data);
 
     const docsSnap = await db

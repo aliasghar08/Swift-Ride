@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/provider/custom_provider.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/driver_provider.dart';
 import '../../providers/ride_provider.dart';
 import '../../services/ad_service.dart';
 import 'ad_banner_widget.dart';
@@ -29,10 +30,15 @@ class ReservedBottomAdBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     AuthProvider? auth;
+    DriverProvider? driverProv;
     RideProvider? rideProv;
 
     try {
       auth = CustomChangeNotifierProvider.of<AuthProvider>(context);
+    } catch (_) {}
+
+    try {
+      driverProv = CustomChangeNotifierProvider.of<DriverProvider>(context);
     } catch (_) {}
 
     try {
@@ -49,6 +55,7 @@ class ReservedBottomAdBar extends StatelessWidget {
       tripStatus: rideProv?.currentRide?.status,
       isNavigationActive: rideProv?.isNavigationActive ?? false,
       isSosActive: rideProv?.activeSos != null,
+      isDriverOnline: driverProv?.isOnline ?? false,
       isUtilityRoute: isUtilityRoute,
       routeName: routeName,
     );

@@ -29,6 +29,9 @@ class AppUser {
   /// Whether user's gender has been verified via CNIC or official document.
   final bool isGenderVerified;
 
+  /// Preserves driver capability when a dual-role user switches back to passenger mode.
+  final bool hasBeenOnlineAsDriver;
+
   const AppUser({
     required this.id,
     this.phone = '',
@@ -45,6 +48,7 @@ class AppUser {
     this.linkedProviders = const [],
     this.gender,
     this.isGenderVerified = false,
+    this.hasBeenOnlineAsDriver = false,
   });
 
   /// An empty signed-out user.
@@ -92,6 +96,7 @@ class AppUser {
     List<String>? linkedProviders,
     String? gender,
     bool? isGenderVerified,
+    bool? hasBeenOnlineAsDriver,
   }) {
     return AppUser(
       id: id ?? this.id,
@@ -109,6 +114,7 @@ class AppUser {
       linkedProviders: linkedProviders ?? this.linkedProviders,
       gender: gender ?? this.gender,
       isGenderVerified: isGenderVerified ?? this.isGenderVerified,
+      hasBeenOnlineAsDriver: hasBeenOnlineAsDriver ?? this.hasBeenOnlineAsDriver,
     );
   }
 
@@ -129,6 +135,7 @@ class AppUser {
       if (linkedProviders.isNotEmpty) 'linkedProviders': linkedProviders,
       if (gender != null) 'gender': gender,
       'isGenderVerified': isGenderVerified,
+      'hasBeenOnlineAsDriver': hasBeenOnlineAsDriver,
     };
   }
 
@@ -157,6 +164,7 @@ class AppUser {
       linkedProviders: resolvedLinked,
       gender: map['gender'] as String?,
       isGenderVerified: map['isGenderVerified'] == true,
+      hasBeenOnlineAsDriver: map['hasBeenOnlineAsDriver'] == true,
     );
   }
 }

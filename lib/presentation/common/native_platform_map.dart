@@ -109,22 +109,22 @@ class _NativePlatformMapState extends State<NativePlatformMap> with WidgetsBindi
           }
           break;
         case 'onMapTap':
-          final lat = (call.arguments as Map)['latitude'] as double?;
-          final lng = (call.arguments as Map)['longitude'] as double?;
+          final lat = ((call.arguments as Map)['latitude'] as num?)?.toDouble();
+          final lng = ((call.arguments as Map)['longitude'] as num?)?.toDouble();
           if (lat != null && lng != null) {
             widget.onMapTap?.call(LatLng(lat, lng));
           }
           break;
         case 'onCameraIdle':
-          final lat = (call.arguments as Map)['latitude'] as double?;
-          final lng = (call.arguments as Map)['longitude'] as double?;
+          final lat = ((call.arguments as Map)['latitude'] as num?)?.toDouble();
+          final lng = ((call.arguments as Map)['longitude'] as num?)?.toDouble();
           if (lat != null && lng != null) {
             widget.onCameraIdle?.call(LatLng(lat, lng));
           }
           break;
         case 'onCameraMove':
-          final lat = (call.arguments as Map)['latitude'] as double?;
-          final lng = (call.arguments as Map)['longitude'] as double?;
+          final lat = ((call.arguments as Map)['latitude'] as num?)?.toDouble();
+          final lng = ((call.arguments as Map)['longitude'] as num?)?.toDouble();
           if (lat != null && lng != null) {
             widget.onCameraMove?.call(LatLng(lat, lng));
           }

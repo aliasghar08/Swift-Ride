@@ -109,6 +109,11 @@ class _AdBannerWidgetState extends State<AdBannerWidget>
       }
 
       final unitId = AdService.instance.bannerAdUnitId;
+      if (unitId.isEmpty) {
+        _isLoading = false;
+        return;
+      }
+      _loadedWidth = width;
       debugPrint('[AdBannerWidget] Creating anchored adaptive banner for width=$width (adUnitId: $unitId)');
 
       AdSize? adaptiveSize;

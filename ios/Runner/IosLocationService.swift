@@ -190,8 +190,8 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
 
         case "reverseGeocode":
             guard let args = call.arguments as? [String: Any],
-                  let lat = args["latitude"] as? Double,
-                  let lng = args["longitude"] as? Double else {
+                  let lat = (args["latitude"] as? NSNumber)?.doubleValue,
+                  let lng = (args["longitude"] as? NSNumber)?.doubleValue else {
                 result(FlutterError(code: "INVALID_ARGS", message: "latitude and longitude required", details: nil))
                 return
             }
@@ -201,8 +201,8 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
 
         case "reverseGeocodeDetailed":
             guard let args = call.arguments as? [String: Any],
-                  let lat = args["latitude"] as? Double,
-                  let lng = args["longitude"] as? Double else {
+                  let lat = (args["latitude"] as? NSNumber)?.doubleValue,
+                  let lng = (args["longitude"] as? NSNumber)?.doubleValue else {
                 result(FlutterError(code: "INVALID_ARGS", message: "latitude and longitude required", details: nil))
                 return
             }
@@ -212,8 +212,8 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
 
         case "panReverseGeocode":
             guard let args = call.arguments as? [String: Any],
-                  let lat = args["latitude"] as? Double,
-                  let lng = args["longitude"] as? Double else {
+                  let lat = (args["latitude"] as? NSNumber)?.doubleValue,
+                  let lng = (args["longitude"] as? NSNumber)?.doubleValue else {
                 result(FlutterError(code: "INVALID_ARGS", message: "latitude and longitude required", details: nil))
                 return
             }

@@ -28,6 +28,7 @@ import '../../services/coordinate_parser.dart';
 
 import '../common/prominent_disclosure_dialog.dart';
 import '../common/adaptive_ask_ai_button.dart';
+import '../common/collapsible_route_sheet.dart';
 import '../common/confirm_action.dart';
 import '../common/glass_container.dart';
 import '../common/google_map_view.dart';
@@ -787,7 +788,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
         final isNavigating = currentRide != null;
         final effectiveBottomHeight =
             (!isPinning && (currentRide != null || _viewModel.dropoffLocation != null))
-                ? (_bottomSheetHeight > 0 ? _bottomSheetHeight : screenHeight * 0.45)
+                ? (_bottomSheetHeight > 0 ? _bottomSheetHeight : 84.0)
                 : 0.0;
         final askAiMode = AdaptiveAskAiButton.resolveDisplayMode(
           availableMapGap: AdaptiveAskAiButton.computeAvailableMapGap(
@@ -1246,32 +1247,26 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
               if (!_isPinningOnMap &&
                   !_viewModel.isPinMode &&
                   (currentRide != null || _viewModel.dropoffLocation != null))
-                Positioned.fill(
-                  child: NotificationListener<DraggableScrollableNotification>(
-                    onNotification: (notification) {
-                      final h = notification.extent * screenHeight;
-                      if ((_bottomSheetHeight - h).abs() > 2.0 && mounted) {
-                        setState(() => _bottomSheetHeight = h);
-                      }
-                      return false;
-                    },
-                    child: currentRide == null
-                        ? _buildFareProposalSheet(
-                            layout,
-                            rideProv,
-                            authProv,
-                            driverProv,
-                          )
-                        : _buildActiveRideSheet(
-                            layout: layout,
-                            ride: currentRide,
-                            offers: rideProv.activeOffers,
-                            rideProv: rideProv,
-                            safetyProv: safetyProv,
-                            authProv: authProv,
-                            locProv: locProv,
-                          ),
-                  ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: currentRide == null
+                      ? _buildFareProposalSheet(
+                          layout,
+                          rideProv,
+                          authProv,
+                          driverProv,
+                        )
+                      : _buildActiveRideSheet(
+                          layout: layout,
+                          ride: currentRide,
+                          offers: rideProv.activeOffers,
+                          rideProv: rideProv,
+                          safetyProv: safetyProv,
+                          authProv: authProv,
+                          locProv: locProv,
+                        ),
                 ),
 
               AdaptiveAskAiButton(
@@ -1361,9 +1356,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
               final hasActiveBottomSheet = !_viewModel.isPinMode &&
                   (currentRide != null || _viewModel.dropoffLocation != null);
               final sheetOffset = hasActiveBottomSheet
-                  ? (_bottomSheetHeight > 0
-                      ? _bottomSheetHeight + 12
-                      : screenHeight * 0.45 + 12)
+                  ? (_bottomSheetHeight > 0 ? _bottomSheetHeight + 12 : 96.0)
                   : 0.0;
               return Padding(
                 padding: EdgeInsets.only(bottom: sheetOffset),
@@ -2127,6 +2120,46 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
     );
   }
 
+  Future<void> _submitRiderRideRequest(
+    BuildContext context,
+    RideProvider rideProv,
+    AuthProvider authProv,
+  ) async {
+    final isGuest = authProv.currentUser.id.isEmpty ||
+        authProv.currentUser.id.startsWith('guest');
+    final isAuthenticated = authProv.isAuthenticated && !isGuest;
+    if (!isAuthenticated) {
+      _showSignInPromptDialog(context);
+      return;
+    }
+
+    final activeRiderId = authProv.currentUser.id.isNotEmpty
+        ? authProv.currentUser.id
+        : (authProv.authService.currentUser?.uid ??
+            'rider_${DateTime.now().millisecondsSinceEpoch}');
+
+    final ok = await _viewModel.submitRideRequest(
+      rideProv: rideProv,
+      riderId: activeRiderId,
+      femaleDriverOnly: _viewModel.femaleDriverOnly,
+      riderGender: authProv.currentUser.gender,
+    );
+    if (ok && mounted) {
+      await PermissionDisclosures.ensureNotifications(this.context);
+      return;
+    }
+    if (!mounted || !context.mounted || ok) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          rideProv.lastError ??
+              'Choose a pickup and destination before requesting a ride.',
+        ),
+        backgroundColor: AppTheme.sunsetCoral,
+      ),
+    );
+  }
+
   Widget _buildFareProposalSheet(
     ResponsiveLayoutHelper layout,
     RideProvider rideProv,
@@ -2141,88 +2174,55 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
     final isDark = Theme.of(layout.context).brightness == Brightness.dark;
     final displayedFare =
         _viewModel.selectedEconomics?.riderFare ?? _viewModel.suggestedFare;
+    final routeSummary = _viewModel.selectedRoute != null
+        ? '${_viewModel.selectedRoute!.distanceKm.toStringAsFixed(1)} km • ${_viewModel.selectedRoute!.durationMin.toStringAsFixed(0)} min'
+        : (_viewModel.dropoffLocation?.address ?? '');
 
-    return DraggableScrollableSheet(
-      controller: _fareSheetController,
-      initialChildSize: 0.45,
-      minChildSize: 0.20,
-      maxChildSize: 0.92,
-      snap: true,
-      snapSizes: const [0.20, 0.45, 0.92],
-      builder: (context, scrollController) {
-        return Align(
-          alignment: Alignment.bottomCenter,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: layout.maxCardWidth),
-            child: GlassContainer(
-              borderRadius: 28,
-              blur: 24,
-              backgroundColor: AppColors.of(context).surface,
-              gradient: LinearGradient(
-                colors: [
-                  AppColors.of(context).surface,
-                  AppColors.of(context).surface,
-                ],
+    return CollapsibleRouteSheet(
+      resetKey: 'fare_${_viewModel.dropoffLocation?.address ?? ''}',
+      maxWidth: layout.maxCardWidth,
+      horizontalPadding: layout.horizontalPadding,
+      compactTitle:
+          '${_viewModel.selectedVehicleType.title} • ${CurrencyFormatter.format(displayedFare)}',
+      compactSubtitle: routeSummary,
+      compactAction: ElevatedButton(
+        onPressed: rideProv.isSubmitting
+            ? null
+            : () => _submitRiderRideRequest(layout.context, rideProv, authProv),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppTheme.primaryBlue,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          minimumSize: const Size(0, 36),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+        child: rideProv.isSubmitting
+            ? const SizedBox(
+                height: 16,
+                width: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
+            : const Text(
+                'Confirm',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
               ),
-              padding: EdgeInsets.fromLTRB(
-                layout.horizontalPadding,
-                14,
-                layout.horizontalPadding,
-                layout.safePadding.bottom > 0 ? layout.safePadding.bottom + 8 : 20,
-              ),
-              child: CustomScrollView(
-                controller: scrollController,
-                physics: const ClampingScrollPhysics(),
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        GestureDetector(
-                          key: const Key('fare_sheet_drag_handle'),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            if (_fareSheetController.isAttached) {
-                              final current = _fareSheetController.size;
-                              if (current < 0.35) {
-                                _fareSheetController.animateTo(
-                                  0.45,
-                                  duration: const Duration(milliseconds: 250),
-                                  curve: Curves.easeOut,
-                                );
-                              } else if (current < 0.70) {
-                                _fareSheetController.animateTo(
-                                  0.92,
-                                  duration: const Duration(milliseconds: 250),
-                                  curve: Curves.easeOut,
-                                );
-                              } else {
-                                _fareSheetController.animateTo(
-                                  0.20,
-                                  duration: const Duration(milliseconds: 250),
-                                  curve: Curves.easeOut,
-                                );
-                              }
-                            }
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Center(
-                              child: Container(
-                                width: 36,
-                                height: 4,
-                                decoration: BoxDecoration(
-                                  color: Colors.grey.shade400,
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        SizedBox(height: layout.scale(12)),
-                        StaggeredEntryWidget(
-                          index: 0,
+      ),
+      onHeightChanged: (h) {
+        if ((_bottomSheetHeight - h).abs() > 2.0 && mounted) {
+          setState(() => _bottomSheetHeight = h);
+        }
+      },
+      expandedChild: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          StaggeredEntryWidget(
+            index: 0,
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
@@ -2603,46 +2603,11 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                             child: ElevatedButton(
                               onPressed: rideProv.isSubmitting
                                   ? null
-                                  : () async {
-                                      final isGuest = authProv.currentUser.id.isEmpty ||
-                                          authProv.currentUser.id.startsWith('guest');
-                                      final isAuthenticated = authProv.isAuthenticated && !isGuest;
-                                      if (!isAuthenticated) {
-                                        _showSignInPromptDialog(context);
-                                        return;
-                                      }
-
-                                      final activeRiderId = authProv.currentUser.id.isNotEmpty
-                                          ? authProv.currentUser.id
-                                          : (authProv.authService.currentUser?.uid ??
-                                              'rider_${DateTime.now().millisecondsSinceEpoch}');
-
-                                      final ok = await _viewModel.submitRideRequest(
-                                        rideProv: rideProv,
-                                        riderId: activeRiderId,
-                                        femaleDriverOnly: _viewModel.femaleDriverOnly,
-                                        riderGender: authProv.currentUser.gender,
-                                      );
-                                      if (ok && mounted) {
-                                        // Notification permission is deferred
-                                        // until after booking and preceded by
-                                        // its own disclosure dialog.
-                                        await PermissionDisclosures.ensureNotifications(
-                                          this.context,
-                                        );
-                                        return;
-                                      }
-                                      if (!mounted || !context.mounted || ok) return;
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            rideProv.lastError ??
-                                                'Choose a pickup and destination before requesting a ride.',
-                                          ),
-                                          backgroundColor: AppTheme.sunsetCoral,
-                                        ),
-                                      );
-                                    },
+                                  : () => _submitRiderRideRequest(
+                                        layout.context,
+                                        rideProv,
+                                        authProv,
+                                      ),
                               child: rideProv.isSubmitting
                                   ? const SizedBox(
                                       height: 20,
@@ -2655,15 +2620,8 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                         ),
                       ],
                     ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
+                  );
+                }
 
   Widget _buildActiveRideSheet({
     required ResponsiveLayoutHelper layout,
@@ -2674,87 +2632,45 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
     required AuthProvider authProv,
     required LocationProvider locProv,
   }) {
-    return DraggableScrollableSheet(
-      controller: _activeRideSheetController,
-      initialChildSize: 0.45,
-      minChildSize: 0.20,
-      maxChildSize: 0.92,
-      snap: true,
-      snapSizes: const [0.20, 0.45, 0.92],
-      builder: (context, scrollController) {
-        return Align(
-          alignment: Alignment.bottomCenter,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: layout.maxCardWidth),
-            child: GlassContainer(
-              borderRadius: 28,
-              blur: 24,
-              backgroundColor: AppColors.of(context).surface,
-              gradient: LinearGradient(
-                colors: [
-                  AppColors.of(context).surface,
-                  AppColors.of(context).surface,
-                ],
+    final displayFare = ride.acceptedFare ?? ride.offeredFare;
+    final subtitle = ride.status == RideStatus.requested
+        ? 'PIN: ${ride.pin} • ${offers.length} offer(s)'
+        : ride.dropoff.address;
+
+    return CollapsibleRouteSheet(
+      resetKey: 'rider_active_${ride.id}_${ride.status.name}',
+      maxWidth: layout.maxCardWidth,
+      horizontalPadding: layout.horizontalPadding,
+      compactTitle:
+          '${ride.status.displayName} • ${CurrencyFormatter.format(displayFare)}',
+      compactTitleLiveRegion: true,
+      compactTitleSemanticsLabel: 'Trip status: ${ride.status.displayName}',
+      compactSubtitle: subtitle,
+      compactAction: ride.status == RideStatus.requested
+          ? TextButton(
+              onPressed: () => rideProv.cancelRide(ride.id),
+              style: TextButton.styleFrom(
+                foregroundColor: AppTheme.sunsetCoral,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                minimumSize: const Size(0, 34),
               ),
-              padding: EdgeInsets.fromLTRB(
-                layout.horizontalPadding,
-                14,
-                layout.horizontalPadding,
-                layout.safePadding.bottom > 0 ? layout.safePadding.bottom + 8 : 20,
+              child: const Text(
+                'Cancel',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
               ),
-              child: CustomScrollView(
-                controller: scrollController,
-                physics: const ClampingScrollPhysics(),
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        GestureDetector(
-                          key: const Key('active_ride_sheet_drag_handle'),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            if (_activeRideSheetController.isAttached) {
-                              final current = _activeRideSheetController.size;
-                              if (current < 0.35) {
-                                _activeRideSheetController.animateTo(
-                                  0.45,
-                                  duration: const Duration(milliseconds: 250),
-                                  curve: Curves.easeOut,
-                                );
-                              } else if (current < 0.70) {
-                                _activeRideSheetController.animateTo(
-                                  0.92,
-                                  duration: const Duration(milliseconds: 250),
-                                  curve: Curves.easeOut,
-                                );
-                              } else {
-                                _activeRideSheetController.animateTo(
-                                  0.20,
-                                  duration: const Duration(milliseconds: 250),
-                                  curve: Curves.easeOut,
-                                );
-                              }
-                            }
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Center(
-                              child: Container(
-                                width: 36,
-                                height: 4,
-                                decoration: BoxDecoration(
-                                  color: Colors.grey.shade400,
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        SizedBox(height: layout.scale(10)),
-            StaggeredEntryWidget(
-              index: 0,
+            )
+          : null,
+      onHeightChanged: (h) {
+        if ((_bottomSheetHeight - h).abs() > 2.0 && mounted) {
+          setState(() => _bottomSheetHeight = h);
+        }
+      },
+      expandedChild: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          StaggeredEntryWidget(
+            index: 0,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -3368,17 +3284,10 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
               templateType: TemplateType.small,
               margin: EdgeInsets.zero,
             ),
-            ],
-          ),
+          ],
         ),
-      ],
-    ),
-  ),
-),
-);
-},
-);
-}
+      );
+  }
 
   Widget _buildUniformActionButton({
     required IconData icon,

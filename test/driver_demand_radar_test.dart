@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:swiftride/core/provider/custom_provider.dart';
 import 'package:swiftride/core/utils/geohash_util.dart';
 import 'package:swiftride/domain/models/demand_hotspot_model.dart';
+import 'package:swiftride/domain/models/driver_profile_model.dart';
+import 'package:swiftride/presentation/driver/driver_dashboard_screen.dart';
 import 'package:swiftride/presentation/driver/driver_demand_radar_screen.dart';
 import 'package:swiftride/providers/driver_provider.dart';
 import 'package:swiftride/providers/location_provider.dart';
@@ -100,6 +102,41 @@ void main() {
       await tester.tap(find.text('Navigate to Position'));
       await tester.pump();
       expect(navigatedTo?.cellId, 'tts5u1');
+    });
+  });
+
+  group('DriverDashboardScreen', () {
+    testWidgets('renders metrics, Fixed 2% Fee badge, withdraw button, Khata, and Trip History',
+        (tester) async {
+      final driverProv = DriverProvider();
+      driverProv.setDriverProfileForTesting(
+        DriverProfile.empty(userId: 'd_dash').copyWith(
+          totalRides: 42,
+          rating: 4.9,
+          totalEarnings: 10000,
+        ),
+      );
+
+      await tester.pumpWidget(
+        CustomChangeNotifierProvider<DriverProvider>(
+          notifier: driverProv,
+          child: const MaterialApp(
+            home: Scaffold(body: DriverDashboardScreen()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Driver Dashboard'), findsOneWidget);
+      expect(find.text('Fixed 2% Fee (Always)'), findsOneWidget);
+      expect(find.text('Total Rides'), findsOneWidget);
+      expect(find.text('42'), findsOneWidget);
+      expect(find.text('Rating'), findsOneWidget);
+      expect(find.text('★ 4.9'), findsOneWidget);
+      expect(find.text('Saved Fees (PKR)'), findsOneWidget);
+      expect(find.textContaining('Withdraw Earnings'), findsOneWidget);
+      expect(find.text('Daily Khata (Aaj Ki Bachat)'), findsOneWidget);
+      expect(find.text('Trip History'), findsOneWidget);
     });
   });
 }

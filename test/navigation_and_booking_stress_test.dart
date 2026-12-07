@@ -277,6 +277,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Drag up to see route details'));
+      await tester.pumpAndSettle();
+
       expect(find.byType(RoutePreviewScreen), findsOneWidget);
       expect(find.text('Depart'), findsOneWidget);
       expect(find.text('Head south on Gojra Road'), findsOneWidget);

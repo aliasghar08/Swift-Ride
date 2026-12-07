@@ -41,6 +41,13 @@ export const acceptOffer = onCall(
         throw new HttpsError('permission-denied', 'Only the rider who requested the ride can accept an offer.');
       }
 
+      if (rideData.riderId === offerData.driverId) {
+        throw new HttpsError(
+          'failed-precondition',
+          'Cannot accept an offer from your own account on your own passenger request.'
+        );
+      }
+
       if (rideData.status !== 'REQUESTED') {
         throw new HttpsError('failed-precondition', `Ride is already ${rideData.status}.`);
       }

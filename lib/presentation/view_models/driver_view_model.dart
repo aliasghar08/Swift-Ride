@@ -69,6 +69,7 @@ class DriverViewModel extends ChangeNotifier {
 
   String? _pinErrorMessage;
   bool _isProcessingPayout = false;
+  bool _isBiddingBusy = false;
   String? _payoutIdempotencyKey;
   bool _isDisposed = false;
 
@@ -314,6 +315,7 @@ class DriverViewModel extends ChangeNotifier {
 
   String? get pinErrorMessage => _pinErrorMessage;
   bool get isProcessingPayout => _isProcessingPayout;
+  bool get isBiddingBusy => _isBiddingBusy;
   AutoAcceptMode get autoAcceptMode => _autoAcceptMode;
 
   /// Backward-compatible getter for AI valuation auto-accept.
@@ -693,23 +695,33 @@ class DriverViewModel extends ChangeNotifier {
     return error;
   }
 
-  void submitCounterOffer({
+  Future<String?> submitCounterOffer({
     required RideProvider rideProv,
     required DriverProfile driver,
     required String driverName,
     required String rideId,
     required double fare,
-  }) {
-    final validFare = (fare.isNaN || fare.isInfinite || fare < 50.0)
-        ? 50.0
-        : (fare > 99999.0 ? 99999.0 : fare);
-    _deviceService.triggerHaptic('selection');
-    rideProv.submitDriverCounterOffer(
-      rideId: rideId,
-      driver: driver,
-      driverName: driverName,
-      counterFare: validFare,
-    );
+  }) async {
+    if (_isBiddingBusy) return null;
+    _isBiddingBusy = true;
+    if (!_isDisposed) notifyListeners();
+    try {
+      final validFare = (fare.isNaN || fare.isInfinite || fare < 50.0)
+          ? 50.0
+          : (fare > 99999.0 ? 99999.0 : fare);
+      _deviceService.triggerHaptic('selection');
+      return await rideProv.submitDriverCounterOffer(
+        rideId: rideId,
+        driver: driver,
+        driverName: driverName,
+        counterFare: validFare,
+      );
+    } catch (e) {
+      return e.toString();
+    } finally {
+      _isBiddingBusy = false;
+      if (!_isDisposed) notifyListeners();
+    }
   }
 
   void signalArrival(RideProvider rideProv) {

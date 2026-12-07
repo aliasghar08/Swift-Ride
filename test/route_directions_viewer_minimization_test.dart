@@ -96,6 +96,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Drag up to see route details'));
+      await tester.pumpAndSettle();
+
       // Initially active turn card is not shown
       expect(find.byKey(const ValueKey('active_step_card')), findsNothing);
 
@@ -109,7 +112,13 @@ void main() {
       expect(find.byKey(const ValueKey('active_step_card')), findsOneWidget);
       expect(find.text('TURN 2 OF 3'), findsOneWidget);
       expect(find.text('4.5 km'), findsOneWidget);
-      expect(find.textContaining('Pass by Rawal Lake entrance'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('active_step_card')),
+          matching: find.textContaining('Pass by Rawal Lake entrance'),
+        ),
+        findsOneWidget,
+      );
 
       // Tapping "All Turns" expands sheet back to full timeline
       final allTurnsFinder = find.text('All Turns');

@@ -9,6 +9,7 @@ import '../../domain/models/vehicle_type.dart';
 import '../../providers/driver_provider.dart';
 import '../../providers/location_provider.dart';
 import '../../services/fuel_price_service.dart';
+import '../common/collapsible_route_sheet.dart';
 import '../common/google_map_view.dart';
 import '../view_models/driver_view_model.dart';
 
@@ -198,12 +199,12 @@ class _DriverDemandRadarScreenState extends State<DriverDemandRadarScreen> {
             ),
           ),
 
-          // Bottom Hotspot Inspector Card
+          // Bottom Hotspot Inspector Card (collapsed by default)
           if (selected != null)
             Positioned(
-              left: 12,
-              right: 12,
-              bottom: 12,
+              left: 0,
+              right: 0,
+              bottom: 0,
               child: _buildHotspotInspectorCard(
                 context: context,
                 hotspot: selected,
@@ -242,19 +243,27 @@ class _DriverDemandRadarScreenState extends State<DriverDemandRadarScreen> {
     final deadheadFuelPkr = ((distKm / mileage) * _petrolPricePerL).round();
     final netFarePkr = ((hotspot.avgFarePkr * 0.98) - deadheadFuelPkr).round();
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xF7111827) : const Color(0xFAFFFFFF),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.14)
-              : Colors.black.withValues(alpha: 0.08),
+    return CollapsibleRouteSheet(
+      resetKey: 'hotspot_${hotspot.cellId}',
+      horizontalPadding: 16,
+      compactTitle: hotspot.zoneName,
+      compactSubtitle: '$compLabel • ${distKm.toStringAsFixed(1)} km • Est. Net PKR $netFarePkr',
+      compactAction: ElevatedButton.icon(
+        onPressed: () => widget.onNavigateToHotspot(hotspot),
+        icon: const Icon(Icons.navigation_rounded, size: 16),
+        label: const Text(
+          'Navigate to Position',
+          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
         ),
-        boxShadow: isDark ? AppTheme.darkElevation : AppTheme.premiumElevation,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppTheme.emeraldGreen,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          minimumSize: const Size(0, 36),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
       ),
-      child: Column(
+      expandedChild: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

@@ -238,6 +238,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Drag up to see route details'));
+      await tester.pumpAndSettle();
+
       // Check Header overview
       expect(find.text('5 hr 14 min'), findsOneWidget);
       expect(find.text('390.5 km'), findsOneWidget);
@@ -351,6 +354,9 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Drag up to see route details'));
       await tester.pumpAndSettle();
 
       expect(find.text('35 min'), findsOneWidget);

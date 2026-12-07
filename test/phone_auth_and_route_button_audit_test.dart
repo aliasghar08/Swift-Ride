@@ -273,6 +273,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Drag up to see route details'));
+      await tester.pumpAndSettle();
+
       // Verify that ChoiceChips exist for routes
       expect(find.byType(ChoiceChip), findsNWidgets(2));
 

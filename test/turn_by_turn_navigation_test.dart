@@ -209,10 +209,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Drag up to see route details'));
+      await tester.pumpAndSettle();
+
       // Step cards show meter distance, landmark cue, roundabout & highway badges
       expect(find.text('250 m · ~1 min'), findsOneWidget);
       expect(find.text('Pass by Allied Bank (on the right)'), findsOneWidget);
-      await tester.drag(find.byType(ListView).last, const Offset(0, -250));
+      await tester.ensureVisible(find.text('2nd Exit'));
       await tester.pumpAndSettle();
       expect(find.text('2nd Exit'), findsOneWidget);
       expect(find.text('M-2'), findsOneWidget);

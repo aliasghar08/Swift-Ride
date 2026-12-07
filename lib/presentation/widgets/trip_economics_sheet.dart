@@ -33,6 +33,36 @@ class TripEconomicsSheet extends StatefulWidget {
     this.acEnabled,
   });
 
+  static TripEconomics _sanitizeEconomics(
+    TripEconomics economics, {
+    CarEngineTier? carEngineTier,
+    bool? acEnabled,
+  }) {
+    final distInvalid =
+        economics.distanceKm.isNaN ||
+        economics.distanceKm.isInfinite ||
+        economics.distanceKm < 0.5;
+    final durInvalid =
+        economics.durationMin.isNaN ||
+        economics.durationMin.isInfinite ||
+        economics.durationMin < 2.0;
+    if (!distInvalid && !durInvalid) return economics;
+
+    return TripEconomics.calculate(
+      distanceKm: distInvalid ? 0.5 : economics.distanceKm,
+      durationMin: durInvalid ? 2.0 : economics.durationMin,
+      fare: economics.totalFare.isNaN ? 50.0 : economics.totalFare,
+      vehicleType: economics.vehicleType,
+      bookedSeats: economics.bookedSeats,
+      isAiPredicted: economics.isAiPredicted,
+      carEngineTier: carEngineTier ?? economics.carEngineTier,
+      acEnabled: acEnabled ?? economics.acEnabled,
+      fuelPricePerL: economics.fuelPricePerL,
+      fuelPriceSource: economics.fuelPriceSource,
+      isFuelPriceLive: economics.isFuelPriceLive,
+    );
+  }
+
   static void show(
     BuildContext context, {
     required TripEconomics economics,
@@ -41,13 +71,19 @@ class TripEconomicsSheet extends StatefulWidget {
     CarEngineTier? carEngineTier,
     bool? acEnabled,
   }) {
+    final safeEconomics = _sanitizeEconomics(
+      economics,
+      carEngineTier: carEngineTier,
+      acEnabled: acEnabled,
+    );
     showModalBottomSheet(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => TripEconomicsSheet(
-        economics: economics,
+        economics: safeEconomics,
         isDriverView: isDriverView,
         onSeatCountChanged: onSeatCountChanged,
         carEngineTier: carEngineTier,
@@ -68,7 +104,11 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
   @override
   void initState() {
     super.initState();
-    _econ = widget.economics;
+    _econ = TripEconomicsSheet._sanitizeEconomics(
+      widget.economics,
+      carEngineTier: widget.carEngineTier,
+      acEnabled: widget.acEnabled,
+    );
     // Check for fresh internet fuel rates on open and auto-update
     FuelPriceService().fetchLivePrices().then((live) async {
       if (mounted &&

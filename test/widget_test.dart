@@ -99,9 +99,19 @@ void main() {
     await tester.tap(find.text('Driver'));
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Verify Driver view
+    // Verify Driver Cockpit view no longer renders Driver Dashboard
+    expect(find.text('Cockpit'), findsOneWidget);
+    expect(find.text('Radar'), findsOneWidget);
+    expect(find.text('Dashboard'), findsOneWidget);
+    expect(find.text('Driver Dashboard'), findsNothing);
+
+    // Switch to Dashboard tab
+    await tester.tap(find.text('Dashboard'));
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Driver Dashboard'), findsOneWidget);
     expect(find.text('Fixed 2% Fee (Always)'), findsOneWidget);
+    expect(find.text('Daily Khata (Aaj Ki Bachat)'), findsOneWidget);
+    expect(find.text('Trip History'), findsOneWidget);
 
     // Switch to Admin Mode
     await tester.tap(find.text('Admin'));
@@ -183,11 +193,22 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('SwiftRide'), findsWidgets);
 
-      // Switch to Driver mode: Verify no rendering overflows occur
+      // Switch to Driver mode: Verify no rendering overflows occur on Cockpit & Dashboard
       await tester.tap(find.text('Driver'));
       await tester.pump(const Duration(milliseconds: 300));
       expect(tester.takeException(), isNull);
+      expect(find.text('Driver Dashboard'), findsNothing);
+
+      await tester.tap(find.text('Dashboard'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull);
       expect(find.text('Driver Dashboard'), findsOneWidget);
+      expect(find.text('Fixed 2% Fee (Always)'), findsOneWidget);
+
+      await tester.tap(find.text('Cockpit'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull);
+      expect(find.text('Driver Dashboard'), findsNothing);
 
       // Switch to Admin mode: Verify no rendering overflows occur
       await tester.tap(find.text('Admin'));

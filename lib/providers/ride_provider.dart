@@ -542,12 +542,33 @@ class RideProvider extends ChangeNotifier {
   }
 
   /// Driver submits a dynamic counter offer. Persisted server-side.
-  void submitDriverCounterOffer({
+  /// Returns `null` on success, or a user-facing error message on failure.
+  Future<String?> submitDriverCounterOffer({
     required String rideId,
     required DriverProfile driver,
     required String driverName,
     required double counterFare,
-  }) {
+  }) async {
+    RideModel? targetRide;
+    if (_currentRide?.id == rideId) {
+      targetRide = _currentRide;
+    } else {
+      for (final r in _availableRides) {
+        if (r.id == rideId) {
+          targetRide = r;
+          break;
+        }
+      }
+    }
+    if (targetRide != null &&
+        targetRide.riderId.isNotEmpty &&
+        targetRide.riderId == driver.userId) {
+      const msg =
+          'Cannot accept your own passenger request — test with a second driver account.';
+      _setError(msg);
+      return msg;
+    }
+
     final offer = _rideService.createDriverCounterOffer(
       rideId: rideId,
       driver: driver,
@@ -559,12 +580,25 @@ class RideProvider extends ChangeNotifier {
     // by someone else is dropped rather than shown as theirs.
     _subscribeToRide(rideId, asDriverId: driver.userId);
 
-    unawaited(
-      _firestore.submitOffer(offer).catchError((Object e) {
-        debugPrint('[RideProvider.submitDriverCounterOffer] failed: $e');
-        _setError('We could not send your offer. Please try again.');
-      }),
-    );
+    try {
+      await _firestore.submitOffer(offer);
+      return null;
+    } on FirebaseFunctionsException catch (e) {
+      debugPrint('[RideProvider.submitDriverCounterOffer] failed: ${e.code} ${e.message}');
+      final msg = e.message ?? 'We could not send your offer. Please try again.';
+      _setError(msg);
+      return msg;
+    } on FirebaseException catch (e) {
+      debugPrint('[RideProvider.submitDriverCounterOffer] failed: ${e.code} ${e.message}');
+      final msg = e.message ?? 'We could not send your offer. Please try again.';
+      _setError(msg);
+      return msg;
+    } catch (e) {
+      debugPrint('[RideProvider.submitDriverCounterOffer] failed: $e');
+      const msg = 'We could not send your offer. Please try again.';
+      _setError(msg);
+      return msg;
+    }
   }
 
   /// Rider accepts a driver's offer. Trip state advances via the ride stream.

@@ -5,6 +5,7 @@ import '../../domain/models/location_point_model.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../services/map_service.dart';
+import '../common/collapsible_route_sheet.dart';
 import '../common/google_map_view.dart';
 import '../common/map_markers.dart';
 import '../view_models/rider_view_model.dart';
@@ -34,8 +35,6 @@ class RoutePreviewScreen extends StatefulWidget {
 
 class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
   GoogleMapController? _mapController;
-  late final DraggableScrollableController _sheetController;
-  ScrollController? _activeScrollController;
   late int _selectedRouteIndex;
   int? _selectedStepIndex;
 
@@ -49,7 +48,6 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
   @override
   void initState() {
     super.initState();
-    _sheetController = DraggableScrollableController();
     MapMarkers.ensureOriginDot();
     _selectedRouteIndex =
         widget.viewModel?.selectedRouteIndex ?? widget.initialRouteIndex;
@@ -57,7 +55,6 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
 
   @override
   void dispose() {
-    _sheetController.dispose();
     super.dispose();
   }
 
@@ -105,25 +102,6 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
     setState(() {
       _selectedStepIndex = stepIndex;
     });
-
-    // Minimize directions sheet so both direction text and map turn are simultaneously visible
-    if (minimize && _sheetController.isAttached) {
-      _sheetController.animateTo(
-        0.22,
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeOutCubic,
-      );
-    }
-
-    if (minimize &&
-        _activeScrollController != null &&
-        _activeScrollController!.hasClients) {
-      _activeScrollController!.animateTo(
-        0.0,
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOut,
-      );
-    }
 
     final step = route.steps[stepIndex];
     LatLng? targetLoc = step.startLocation;
@@ -178,17 +156,6 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
     });
     if (route != null) {
       _fitRoute(route);
-    }
-    _expandSheet(0.60);
-  }
-
-  void _expandSheet([double size = 0.60]) {
-    if (_sheetController.isAttached) {
-      _sheetController.animateTo(
-        size,
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeOutCubic,
-      );
     }
   }
 
@@ -455,56 +422,41 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
             },
           ),
 
-          // 2. Draggable Google Maps Fidelity Directions Sheet
-          DraggableScrollableSheet(
-            controller: _sheetController,
-            initialChildSize: 0.60,
-            minChildSize: 0.20,
-            maxChildSize: 0.92,
-            snap: true,
-            snapSizes: const [0.22, 0.60, 0.92],
-            builder: (context, scrollController) {
-              _activeScrollController = scrollController;
-              return Container(
-                decoration: BoxDecoration(
-                  color: AppTheme.primaryNavy.withValues(alpha: 0.97),
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(24),
-                  ),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Colors.black54,
-                      blurRadius: 20,
-                      offset: Offset(0, -5),
-                    ),
-                  ],
+          // 2. Collapsible Google Maps Fidelity Directions Sheet (collapsed by default)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: CollapsibleRouteSheet(
+              resetKey: 'route_preview_${selected?.summary ?? _selectedRouteIndex}',
+              horizontalPadding: 20,
+              compactTitle: selected != null
+                  ? '${_formatDurationDetailed(selected.durationMin)} • ${selected.formattedDistance}'
+                  : 'Route Preview',
+              compactSubtitle: selected != null
+                  ? '${selected.steps.length} turns • ${selected.summary}'
+                  : 'No route selected',
+              compactAction: ElevatedButton.icon(
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.navigation, size: 16),
+                label: const Text(
+                  'Start',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
                 ),
-                child: ListView(
-                  controller: scrollController,
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                  children: [
-                    // Handle Bar with tap to toggle expand/minimize
-                    InkWell(
-                      onTap: () {
-                        if (_selectedStepIndex != null) {
-                          _expandSheet(0.60);
-                        }
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Center(
-                          child: Container(
-                            width: 44,
-                            height: 4,
-                            decoration: BoxDecoration(
-                              color: Colors.white38,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.primaryBlue,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  minimumSize: const Size(0, 36),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              expandedChild: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
 
                     // Active Step Card shown when a direction is clicked
                     if (selected != null &&
@@ -799,9 +751,8 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
                     const SizedBox(height: 20),
                   ],
                 ),
-              );
-            },
-          ),
+              ),
+            ),
 
           // 3. Top-left Close Button & Route Controls (Always floating on top)
           Positioned(
@@ -992,7 +943,7 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
               Row(
                 children: [
                   InkWell(
-                    onTap: () => _expandSheet(0.60),
+                    onTap: () => setState(() => _selectedStepIndex = null),
                     borderRadius: BorderRadius.circular(12),
                     child: const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),

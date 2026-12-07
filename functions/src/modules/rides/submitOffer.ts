@@ -19,7 +19,7 @@ export const submitOffer = onCall(
     const driver = await assertRole(request, ['driver', 'admin']);
     const data = validateInput(SubmitOfferSchema, request.data);
 
-    // Prevent duplicate pending offers from the same driver on the same ride
+    // Check if the driver already has an active pending offer on this ride
     const existingOfferQuery = await db
       .collection(APP_CONSTANTS.COLLECTIONS.RIDE_OFFERS)
       .where('rideId', '==', data.rideId)
@@ -27,10 +27,6 @@ export const submitOffer = onCall(
       .where('status', '==', 'PENDING')
       .limit(1)
       .get();
-
-    if (!existingOfferQuery.empty) {
-      throw new HttpsError('already-exists', 'You already have an active pending offer for this ride.');
-    }
 
     // Verify ride exists and is still in REQUESTED status
     const rideRef = db.collection(APP_CONSTANTS.COLLECTIONS.RIDES).doc(data.rideId);
@@ -41,6 +37,12 @@ export const submitOffer = onCall(
     }
 
     const rideData = rideDoc.data();
+    if (rideData?.riderId === driver.uid) {
+      throw new HttpsError(
+        'failed-precondition',
+        'You cannot bid on your own passenger request. Use a second driver account to test.'
+      );
+    }
     if (rideData?.status !== 'REQUESTED') {
       throw new HttpsError('failed-precondition', 'Ride is no longer open for offers.');
     }
@@ -78,7 +80,7 @@ export const submitOffer = onCall(
     }
 
     const plate = driverData.vehiclePlate;
-    if (!plate || plate === 'SWIFT-101' || plate === 'ABC-1234' || !driverData.vehicleMake) {
+    if (!plate || plate === 'SWIFT-101' || plate === 'ABC-1234' || (!driverData.vehicleType && !driverData.vehicleMake)) {
       throw new HttpsError('failed-precondition', 'Please configure your vehicle details before submitting offers.');
     }
 
@@ -100,6 +102,21 @@ export const submitOffer = onCall(
           'You have Women Passengers Only mode enabled and cannot bid on this ride.'
         );
       }
+    }
+
+    if (!existingOfferQuery.empty) {
+      const existingDoc = existingOfferQuery.docs[0];
+      await existingDoc.ref.update({
+        counterFare: data.counterFare,
+        etaMinutes: data.etaMinutes || 5,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return {
+        success: true,
+        offerId: existingDoc.id,
+        counterFare: data.counterFare,
+        updated: true,
+      };
     }
 
     const offerRef = db.collection(APP_CONSTANTS.COLLECTIONS.RIDE_OFFERS).doc();

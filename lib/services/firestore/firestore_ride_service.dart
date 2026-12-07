@@ -557,6 +557,7 @@ class FirestoreRideService {
       });
     } catch (e) {
       debugPrint('[FirestoreRideService] Error submitting offer: $e');
+      rethrow;
     }
   }
 

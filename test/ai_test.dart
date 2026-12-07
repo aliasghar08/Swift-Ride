@@ -355,20 +355,22 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('AI Data Sharing Permission'), findsOneWidget);
+        expect(find.text('Optional Cloud AI • Encrypted & Revocable'), findsOneWidget);
         expect(
-          find.text('Google LLC (via Google Gemini AI / Firebase AI Logic).'),
+          find.textContaining('Processed by Google LLC (Google Gemini AI via Firebase AI Logic)'),
           findsOneWidget,
         );
         expect(
-          find.textContaining('Your chat messages, user role (Rider/Driver)'),
+          find.textContaining('Your phone number, OTP, and contacts are never shared.'),
           findsOneWidget,
         );
         expect(
-          find.textContaining('Data is encrypted in transit, used strictly for in-app assistance'),
+          find.textContaining('Encrypted in transit (TLS), never sold or used for ad profiling.'),
           findsOneWidget,
         );
+        expect(find.text('Read Full Privacy Policy'), findsOneWidget);
         expect(find.text('Decline'), findsOneWidget);
-        expect(find.text('Agree & Continue'), findsOneWidget);
+        expect(find.text('Agree & Allow'), findsOneWidget);
 
         // 2. Tap Decline -> returns false and keeps consent false
         await tester.tap(find.text('Decline'));
@@ -380,7 +382,7 @@ void main() {
         // 3. Tap trigger again and tap Agree & Continue -> saves true and returns true
         await tester.tap(find.text('Trigger AI Consent'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Agree & Continue'));
+        await tester.tap(find.text('Agree & Allow'));
         await tester.pumpAndSettle();
 
         expect(dialogResult, isTrue);

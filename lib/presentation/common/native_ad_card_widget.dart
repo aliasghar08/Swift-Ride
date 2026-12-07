@@ -97,6 +97,12 @@ class _NativeAdCardWidgetState extends State<NativeAdCardWidget> {
           (isDark ? AppColors.dark : AppColors.light);
 
       final unitId = AdService.instance.nativeAdUnitId;
+      if (!kDebugMode &&
+          (unitId == AdService.testAndroidNativeId ||
+              unitId == AdService.testIosNativeId)) {
+        _isLoading = false;
+        return;
+      }
       debugPrint(
         '[NativeAdCardWidget] Loading NativeAd (${widget.templateType.name}) with adUnitId: $unitId (debug=$kDebugMode)',
       );
@@ -164,22 +170,23 @@ class _NativeAdCardWidgetState extends State<NativeAdCardWidget> {
         (isDark ? AppColors.dark : AppColors.light);
 
     final isMedium = widget.templateType == TemplateType.medium;
-    final minH = isMedium ? 280.0 : 90.0;
-    final maxH = isMedium ? 340.0 : 120.0;
-    final adH = isMedium ? 310.0 : 100.0;
+    final minH = isMedium ? 280.0 : 76.0;
+    final maxH = isMedium ? 340.0 : 96.0;
+    final adH = isMedium ? 310.0 : 88.0;
 
     return Container(
       key: const Key('native_ad_card'),
       margin: widget.margin,
+      padding: isMedium ? EdgeInsets.zero : const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       constraints: BoxConstraints(
         minHeight: minH,
         maxHeight: maxH,
       ),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF141B2D) : Colors.white,
+        color: isDark ? const Color(0xFF141B2D) : c.surface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: c.border.withValues(alpha: isDark ? 0.3 : 0.6),
+          color: c.border.withValues(alpha: isDark ? 0.35 : 0.65),
           width: 1.0,
         ),
         boxShadow: [

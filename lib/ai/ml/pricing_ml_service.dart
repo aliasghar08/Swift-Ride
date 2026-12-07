@@ -2,8 +2,27 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
+import '../../domain/models/ride_model.dart';
 import '../../domain/models/trip_economics_model.dart';
 import '../../domain/models/vehicle_type.dart';
+
+class SharedFareRecalculationResult {
+  final List<SharedPassengerLeg> legs;
+  final double totalDriverGross;
+  final double totalFuelCost;
+  final double totalMaintenanceCost;
+  final double directCostFloor;
+  final double driverNetProfit;
+
+  const SharedFareRecalculationResult({
+    required this.legs,
+    required this.totalDriverGross,
+    required this.totalFuelCost,
+    required this.totalMaintenanceCost,
+    required this.directCostFloor,
+    required this.driverNetProfit,
+  });
+}
 
 class _CachedEconomicsEntry {
   final TripEconomics economics;
@@ -41,6 +60,164 @@ class PricingMLService {
     _quoteCache.clear();
     _activeModelVersion = 'cloud_v1';
     cloudCallerForTesting = null;
+  }
+
+  /// Recalculates live step-down fares for all PIN-verified onboard passengers
+  /// in a shared trip while enforcing the 1.18x direct cost floor and clamping
+  /// every passenger's fare to <= their locked [SharedPassengerLeg.soloMaxFare].
+  SharedFareRecalculationResult recalculateSharedLegFares({
+    required List<SharedPassengerLeg> legs,
+    required VehicleType vehicleType,
+    required double fuelPricePerL,
+    double detourKm = 0.0,
+    double? fuelAverageKmPerL,
+    double platformFeeRate = 0.02,
+  }) {
+    if (legs.isEmpty) {
+      return const SharedFareRecalculationResult(
+        legs: [],
+        totalDriverGross: 0,
+        totalFuelCost: 0,
+        totalMaintenanceCost: 0,
+        directCostFloor: 0,
+        driverNetProfit: 0,
+      );
+    }
+
+    final profile = VehiclePoolingProfile.forVehicle(vehicleType);
+    final kmPerL = fuelAverageKmPerL ??
+        (vehicleType == VehicleType.sevenSeater
+            ? 11.5
+            : (vehicleType == VehicleType.rikshaw ? 23.0 : 16.0));
+    final wearPerKm = vehicleType == VehicleType.sevenSeater
+        ? 5.0
+        : (vehicleType == VehicleType.rikshaw ? 2.5 : 4.0);
+
+    final verifiedLegs = legs.where((l) => l.pinVerified).toList();
+    // If <= 1 passenger is PIN-verified onboard, everyone stays at 100% soloMaxFare.
+    if (verifiedLegs.length <= 1) {
+      final soloLegs = legs.map((l) {
+        final dist = l.totalDistanceKm.clamp(0.5, 120.0);
+        final cong = l.congestionRatio.clamp(1.0, 3.0);
+        final roadMult = l.roadQuality == 0 ? 1.0 : (l.roadQuality == 1 ? 1.075 : 1.19);
+        final acMult = l.acEnabled && vehicleType != VehicleType.rikshaw ? 1.065 : 1.0;
+        final fuelShare = (dist / kmPerL) * (1.0 + (cong - 1.0) * 0.35) * roadMult * acMult * fuelPricePerL;
+        final fee = (l.soloMaxFare * platformFeeRate * 10).round() / 10.0;
+        return l.copyWith(
+          currentFare: l.soloMaxFare,
+          estimatedFuelSharePkr: (fuelShare * 10).round() / 10.0,
+          platformFeePkr: fee,
+          driverPayoutSharePkr: l.soloMaxFare - fee,
+        );
+      }).toList();
+      final totalDist = soloLegs.first.totalDistanceKm.clamp(0.5, 120.0);
+      final cong = soloLegs.first.congestionRatio.clamp(1.0, 3.0);
+      final fuelCost = (totalDist / kmPerL) * (1.0 + (cong - 1.0) * 0.35) * fuelPricePerL;
+      final maintCost = totalDist * wearPerKm * (1.0 + (cong - 1.0) * 0.50);
+      final gross = soloLegs.fold<double>(0.0, (s, l) => s + l.currentFare);
+      final fee = gross * platformFeeRate;
+      return SharedFareRecalculationResult(
+        legs: soloLegs,
+        totalDriverGross: gross,
+        totalFuelCost: fuelCost,
+        totalMaintenanceCost: maintCost,
+        directCostFloor: (fuelCost + maintCost) * 1.18,
+        driverNetProfit: gross - fuelCost - maintCost - fee,
+      );
+    }
+
+    final totalSeatsOnboard =
+        verifiedLegs.fold<int>(0, (s, l) => s + l.bookedSeats).clamp(1, profile.maxPassengerSeats);
+    final extraPassengers = (totalSeatsOnboard - 1).clamp(0, 6);
+
+    final baseRouteKm = verifiedLegs
+        .map((l) => l.soloDistanceKm + l.sharedDistanceKm)
+        .reduce(math.max);
+    final totalRouteKm = (baseRouteKm + detourKm.clamp(0.0, 15.0)).clamp(0.5, 150.0);
+
+    final avgCongestion = verifiedLegs
+            .map((l) => l.congestionRatio.clamp(1.0, 3.0))
+            .reduce((a, b) => a + b) /
+        verifiedLegs.length;
+    final avgRoadMult = verifiedLegs
+            .map((l) => l.roadQuality == 0 ? 1.0 : (l.roadQuality == 1 ? 1.075 : 1.19))
+            .reduce((a, b) => a + b) /
+        verifiedLegs.length;
+    final anyAc = verifiedLegs.any((l) => l.acEnabled) && vehicleType != VehicleType.rikshaw;
+
+    // Traffic idle drag + road surface + A/C load + 3.5% payload drag per extra seat
+    final trafficFuelMult = 1.0 + (avgCongestion - 1.0) * 0.35;
+    final trafficMaintMult = 1.0 + (avgCongestion - 1.0) * 0.50;
+    final acMult = anyAc ? 1.065 : 1.0;
+    final payloadPenalty = 1.0 + (extraPassengers * 0.035);
+
+    final totalFuelLiters = (totalRouteKm / kmPerL) * trafficFuelMult * avgRoadMult * acMult * payloadPenalty;
+    final totalFuelCost = totalFuelLiters * fuelPricePerL;
+    final totalMaintCost = totalRouteKm * wearPerKm * trafficMaintMult;
+    final directCostFloor = (totalFuelCost + totalMaintCost) * 1.18;
+
+    final detourCost =
+        ((detourKm / kmPerL) * trafficFuelMult * avgRoadMult * acMult * payloadPenalty * fuelPricePerL) +
+            (detourKm * wearPerKm * trafficMaintMult);
+    final multiStopUplift = profile.multiStopUplift;
+
+    // Compute raw step-down per leg scaled by per-segment traffic & vehicle uplift
+    final rawFares = <double>[];
+    for (final leg in verifiedLegs) {
+      final legTotalKm = math.max(0.5, leg.totalDistanceKm);
+      final legTrafficFactor = 1.0 + (leg.congestionRatio.clamp(1.0, 3.0) - 1.0) * 0.12;
+      final perKmSolo = (leg.soloMaxFare / legTotalKm) * legTrafficFactor;
+      final soloPortion = leg.soloDistanceKm * perKmSolo;
+      final sharedDivisor = 1.0 + (totalSeatsOnboard - 1) * 0.42;
+      final sharedPortion = (leg.sharedDistanceKm * perKmSolo * multiStopUplift) / sharedDivisor;
+      final detourShare = (detourCost * (leg.bookedSeats / totalSeatsOnboard)) * multiStopUplift;
+      final raw = ((soloPortion + sharedPortion + detourShare) / 5.0).round() * 5.0;
+      rawFares.add(raw.clamp(50.0, leg.soloMaxFare));
+    }
+
+    // Enforce 1.18x direct cost floor across combined trip (respecting soloMaxFare ceiling)
+    double sumFares = rawFares.fold(0.0, (s, v) => s + v);
+    if (sumFares < directCostFloor) {
+      final deficit = directCostFloor - sumFares;
+      final perLegAdd = ((deficit / verifiedLegs.length) / 5.0).ceil() * 5.0;
+      for (var i = 0; i < rawFares.length; i++) {
+        rawFares[i] = math.min(verifiedLegs[i].soloMaxFare, rawFares[i] + perLegAdd);
+      }
+      sumFares = rawFares.fold(0.0, (s, v) => s + v);
+    }
+
+    final updatedLegs = <SharedPassengerLeg>[];
+    var vIdx = 0;
+    for (final leg in legs) {
+      if (!leg.pinVerified) {
+        final fee = (leg.soloMaxFare * platformFeeRate * 10).round() / 10.0;
+        updatedLegs.add(leg.copyWith(
+          currentFare: leg.soloMaxFare,
+          platformFeePkr: fee,
+          driverPayoutSharePkr: leg.soloMaxFare - fee,
+        ));
+      } else {
+        final fare = rawFares[vIdx++];
+        final fuelShare = (totalFuelCost * (leg.bookedSeats / totalSeatsOnboard) * 10).round() / 10.0;
+        final fee = (fare * platformFeeRate * 10).round() / 10.0;
+        updatedLegs.add(leg.copyWith(
+          currentFare: fare,
+          estimatedFuelSharePkr: fuelShare,
+          platformFeePkr: fee,
+          driverPayoutSharePkr: fare - fee,
+        ));
+      }
+    }
+
+    final fee = sumFares * platformFeeRate;
+    return SharedFareRecalculationResult(
+      legs: updatedLegs,
+      totalDriverGross: sumFares,
+      totalFuelCost: totalFuelCost,
+      totalMaintenanceCost: totalMaintCost,
+      directCostFloor: directCostFloor,
+      driverNetProfit: sumFares - totalFuelCost - totalMaintCost - fee,
+    );
   }
 
   /// No-op compatibility initializers (weights now live server-side).

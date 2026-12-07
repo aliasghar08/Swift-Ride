@@ -40,6 +40,7 @@ import '../view_models/rider_view_model.dart';
 import 'address_search_screen.dart';
 import 'route_preview_screen.dart';
 import '../widgets/trip_economics_sheet.dart';
+import '../widgets/shared_trip_economics_sheet.dart';
 import '../auth/phone_auth_screen.dart';
 import '../../services/ad_service.dart';
 import '../../services/native/native_storage_service.dart';
@@ -1354,11 +1355,23 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
               ),
             ],
           ),
-          floatingActionButton: Column(
-            mainAxisAlignment: MainAxisAlignment.end,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              if (_userMovedMap) ...[
+          floatingActionButton: Builder(
+            builder: (context) {
+              final hasActiveBottomSheet = !_viewModel.isPinMode &&
+                  (currentRide != null || _viewModel.dropoffLocation != null);
+              final sheetOffset = hasActiveBottomSheet
+                  ? (_bottomSheetHeight > 0
+                      ? _bottomSheetHeight + 12
+                      : screenHeight * 0.45 + 12)
+                  : 0.0;
+              return Padding(
+                padding: EdgeInsets.only(bottom: sheetOffset),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (_userMovedMap) ...[
                 FloatingActionButton.small(
                   heroTag: 'my_location_btn',
                   backgroundColor: AppTheme.primaryNavy,
@@ -1417,18 +1430,23 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                     }
                   },
                 ),
-                const SizedBox(height: 12),
+                if (!hasActiveBottomSheet) const SizedBox(height: 12),
               ],
-              FloatingActionButton.small(
-                heroTag: 'ride_history_btn',
-                tooltip: 'My Trips',
-                backgroundColor: AppTheme.primaryNavy,
-                foregroundColor: AppTheme.accentCyan,
-                child: const Icon(Icons.history_rounded, size: 20),
-                onPressed: () => Navigator.of(context).pushNamed('/history'),
-              ),
-              if (!isAskAiDocked) const SizedBox(height: 60),
+              if (!hasActiveBottomSheet)
+                FloatingActionButton.small(
+                  heroTag: 'ride_history_btn',
+                  tooltip: 'My Trips',
+                  backgroundColor: AppTheme.primaryNavy,
+                  foregroundColor: AppTheme.accentCyan,
+                  child: const Icon(Icons.history_rounded, size: 20),
+                  onPressed: () => Navigator.of(context).pushNamed('/history'),
+                ),
+              if (!isAskAiDocked && !hasActiveBottomSheet)
+                const SizedBox(height: 60),
             ],
+          ),
+              );
+            },
           ),
         );
       },
@@ -2736,75 +2754,122 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                         SizedBox(height: layout.scale(10)),
             StaggeredEntryWidget(
               index: 0,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppTheme.primaryBlue.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.sync,
-                          color: AppTheme.primaryBlue,
-                          size: 16,
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                ride.status == RideStatus.requested
+                                    ? Icons.radar_rounded
+                                    : Icons.sync,
+                                color: AppTheme.primaryBlue,
+                                size: 16,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Semantics(
+                                  liveRegion: true,
+                                  label: 'Trip status: ${ride.status.displayName}',
+                                  child: Text(
+                                    ride.status.displayName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: AppTheme.primaryBlue,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: layout.fontSize(13),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                        const SizedBox(width: 6),
-                        Semantics(
-                          liveRegion: true,
-                          label: 'Trip status: ${ride.status.displayName}',
-                          child: Text(
-                            ride.status.displayName,
-                            style: TextStyle(
-                              color: AppTheme.primaryBlue,
-                              fontWeight: FontWeight.w700,
-                              fontSize: layout.fontSize(13),
+                      ),
+                      const SizedBox(width: 8),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () async {
+                          await Clipboard.setData(ClipboardData(text: ride.pin));
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Boarding PIN ${ride.pin} copied'),
+                              duration: const Duration(seconds: 2),
+                            ),
+                          );
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.darkNavy,
+                            borderRadius: BorderRadius.circular(8),
+                            boxShadow: AppTheme.glowShadow(
+                              AppTheme.accentCyan,
+                              opacity: 0.25,
+                              blur: 8,
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppTheme.darkNavy,
-                      borderRadius: BorderRadius.circular(8),
-                      boxShadow: AppTheme.glowShadow(
-                        AppTheme.accentCyan,
-                        opacity: 0.25,
-                        blur: 8,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.shield_outlined,
-                          color: AppTheme.accentCyan,
-                          size: 16,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          'PIN: ${ride.pin}',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 2,
-                            fontSize: layout.fontSize(13),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.shield_outlined,
+                                color: AppTheme.accentCyan,
+                                size: 16,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'PIN: ${ride.pin}',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 2,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                  fontSize: layout.fontSize(13),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Icon(
+                                Icons.copy_rounded,
+                                size: 12,
+                                color: AppTheme.accentCyan.withValues(alpha: 0.8),
+                              ),
+                            ],
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
+                  if (ride.status == RideStatus.requested) ...[
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(2),
+                      child: LinearProgressIndicator(
+                        minHeight: 2,
+                        backgroundColor: AppTheme.accentCyan.withValues(alpha: 0.14),
+                        valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.accentCyan),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -2906,9 +2971,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                         ),
                       ),
                       Text(
-                        CurrencyFormatter.format(
-                          ride.acceptedFare ?? ride.offeredFare,
-                        ),
+                        CurrencyFormatter.format(ride.fare),
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: layout.fontSize(15),
@@ -2919,6 +2982,10 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   ),
                 ),
               ),
+              if (ride.isShared || ride.isPooled) ...[
+                const SizedBox(height: 10),
+                _buildSharedFareTrackerCard(layout, ride),
+              ],
               // Live Trip Economics & Fuel Calculation Card for Rider
               Builder(
                 builder: (ctx) {
@@ -3118,26 +3185,20 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
               StaggeredEntryWidget(
                 index: 2,
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SizedBox(
-                      height: layout.touchTarget(48),
-                      width: layout.touchTarget(48),
-                      child: IconButton(
-                        style: IconButton.styleFrom(
-                          backgroundColor: AppTheme.emeraldGreen.withValues(
-                            alpha: 0.15,
-                          ),
-                          foregroundColor: AppTheme.emeraldGreen,
-                        ),
-                        icon: const Icon(Icons.phone),
+                    // 1. Call
+                    Expanded(
+                      child: _buildUniformActionButton(
+                        icon: Icons.phone_rounded,
+                        label: 'Call',
+                        color: AppTheme.emeraldGreen,
                         tooltip: 'Call Driver',
                         onPressed: () => _showCallDriverSheet(context, layout),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      height: layout.touchTarget(48),
-                      width: layout.touchTarget(48),
+                    // 2. Chat
+                    Expanded(
                       child: StreamBuilder<int>(
                         stream: RideChatService().streamUnreadCount(
                           rideId: ride.id,
@@ -3145,90 +3206,75 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                         ),
                         builder: (context, snap) {
                           final unread = snap.data ?? 0;
-                          return Badge(
-                            isLabelVisible: unread > 0,
-                            label: Text('$unread', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-                            backgroundColor: AppTheme.sunsetCoral,
-                            child: IconButton(
-                              style: IconButton.styleFrom(
-                                backgroundColor: AppTheme.primaryBlue.withValues(
-                                  alpha: 0.15,
-                                ),
-                                foregroundColor: AppTheme.primaryBlue,
+                          return _buildUniformActionButton(
+                            icon: Icons.chat_bubble_rounded,
+                            label: 'Chat',
+                            color: AppTheme.primaryBlue,
+                            tooltip: 'Chat with Driver',
+                            badgeCount: unread,
+                            onPressed: () {
+                              RideChatSheet.show(
+                                context,
+                                rideId: ride.id,
+                                currentUserId: authProv.currentUser.id,
+                                currentUserRole: 'rider',
+                                otherUserName: _driverName ?? 'Driver',
+                                otherUserId: ride.driverId ?? '',
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                    // 3. Share
+                    Expanded(
+                      child: _buildUniformActionButton(
+                        icon: Icons.share_rounded,
+                        label: 'Share',
+                        color: AppTheme.accentCyan,
+                        tooltip: 'Share Trip',
+                        onPressed: () async {
+                          final url = await _viewModel.generateShareLink(
+                            safetyProv: safetyProv,
+                            rideProv: rideProv,
+                          );
+                          if (url != null) {
+                            await Clipboard.setData(ClipboardData(text: url));
+                          }
+                          if (!mounted || !context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                url != null
+                                    ? 'Trip share link copied to clipboard:\n$url'
+                                    : 'We could not create a share link. Check your connection and try again.',
                               ),
-                              icon: const Icon(Icons.chat_bubble_rounded),
-                              tooltip: 'Chat with Driver',
-                              onPressed: () {
-                                RideChatSheet.show(
-                                  context,
-                                  rideId: ride.id,
-                                  currentUserId: authProv.currentUser.id,
-                                  currentUserRole: 'rider',
-                                  otherUserName: _driverName ?? 'Driver',
-                                  otherUserId: ride.driverId ?? '',
-                                );
-                              },
+                              backgroundColor: url != null
+                                  ? AppTheme.primaryBlue
+                                  : AppTheme.sunsetCoral,
+                              duration: const Duration(seconds: 4),
+                              action: url != null
+                                  ? SnackBarAction(
+                                      label: 'COPIED',
+                                      textColor: AppTheme.accentCyan,
+                                      onPressed: () {},
+                                    )
+                                  : null,
                             ),
                           );
                         },
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    // 4. SOS
                     Expanded(
-                      child: SizedBox(
-                        height: layout.touchTarget(48),
-                        child: OutlinedButton.icon(
-                          icon: const Icon(Icons.share, size: 16),
-                          label: const Text('Share Trip'),
-                          onPressed: () async {
-                            final url = await _viewModel.generateShareLink(
-                              safetyProv: safetyProv,
-                              rideProv: rideProv,
-                            );
-                            if (url != null) {
-                              await Clipboard.setData(ClipboardData(text: url));
-                            }
-                            if (!mounted || !context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  url != null
-                                      ? 'Trip share link copied to clipboard:\n$url'
-                                      : 'We could not create a share link. Check your connection and try again.',
-                                ),
-                                backgroundColor: url != null
-                                    ? AppTheme.primaryBlue
-                                    : AppTheme.sunsetCoral,
-                                duration: const Duration(seconds: 4),
-                                action: url != null
-                                    ? SnackBarAction(
-                                        label: 'COPIED',
-                                        textColor: AppTheme.accentCyan,
-                                        onPressed: () {},
-                                      )
-                                    : null,
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    PulsingGlowWidget(
-                      glowColor: AppTheme.sunsetCoral,
-                      minSpread: 1.0,
-                      maxSpread: 5.0,
-                      child: SizedBox(
-                        height: layout.touchTarget(48),
-                        width: layout.touchTarget(48),
-                        child: IconButton(
-                          style: IconButton.styleFrom(
-                            backgroundColor: AppTheme.sunsetCoral.withValues(
-                              alpha: 0.18,
-                            ),
-                            foregroundColor: AppTheme.sunsetCoral,
-                          ),
-                          icon: const Icon(Icons.warning_amber_rounded),
+                      child: PulsingGlowWidget(
+                        glowColor: AppTheme.sunsetCoral,
+                        minSpread: 1.0,
+                        maxSpread: 4.5,
+                        child: _buildUniformActionButton(
+                          icon: Icons.warning_amber_rounded,
+                          label: 'SOS',
+                          color: AppTheme.sunsetCoral,
                           tooltip: 'Emergency SOS',
                           onPressed: () => _showSosDialog(
                             context,
@@ -3241,17 +3287,14 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      height: layout.touchTarget(48),
-                      width: layout.touchTarget(48),
-                      child: IconButton(
-                        style: IconButton.styleFrom(
-                          backgroundColor: Colors.grey.shade200,
-                          foregroundColor: Colors.black87,
-                        ),
-                        icon: const Icon(Icons.close),
+                    // 5. Cancel
+                    Expanded(
+                      child: _buildUniformActionButton(
+                        icon: Icons.close_rounded,
+                        label: 'Cancel',
+                        color: AppColors.of(context).textSecondary,
                         tooltip: 'Cancel Ride',
+                        isNeutralOutlined: true,
                         onPressed: () => _showCancelRideSheet(
                           context,
                           ride,
@@ -3263,12 +3306,65 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   ],
                 ),
               ),
+              if (ride.status == RideStatus.requested && offers.isEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.of(context).surfaceRaised,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: AppTheme.accentCyan.withValues(alpha: 0.28),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.radar_rounded, color: AppTheme.accentCyan, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Scanning nearby captains...',
+                          style: TextStyle(
+                            fontSize: layout.fontSize(12),
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.of(context).textPrimary,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () async {
+                          await rideProv.boostActiveRideFare(30);
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Offered fare boosted by +PKR 30!'),
+                              duration: Duration(seconds: 2),
+                            ),
+                          );
+                        },
+                        style: TextButton.styleFrom(
+                          backgroundColor: AppTheme.accentCyan.withValues(alpha: 0.16),
+                          foregroundColor: AppTheme.accentCyan,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        child: const Text(
+                          '+PKR 30 Boost',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ],
             const SizedBox(height: 12),
-            NativeAdCardWidget(
-              templateType: MediaQuery.sizeOf(context).height >= 700
-                  ? TemplateType.medium
-                  : TemplateType.small,
+            const NativeAdCardWidget(
+              templateType: TemplateType.small,
               margin: EdgeInsets.zero,
             ),
             ],
@@ -3282,6 +3378,188 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
 },
 );
 }
+
+  Widget _buildUniformActionButton({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required String tooltip,
+    required VoidCallback onPressed,
+    int badgeCount = 0,
+    bool isNeutralOutlined = false,
+  }) {
+    final c = AppColors.of(context);
+    final button = Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onPressed,
+          child: Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: isNeutralOutlined
+                  ? c.surfaceRaised.withValues(alpha: 0.7)
+                  : color.withValues(alpha: 0.14),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: isNeutralOutlined
+                    ? c.border.withValues(alpha: 0.8)
+                    : color.withValues(alpha: 0.35),
+                width: 1.0,
+              ),
+            ),
+            child: Icon(icon, size: 20, color: color),
+          ),
+        ),
+      ),
+    );
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        badgeCount > 0
+            ? Badge(
+                label: Text(
+                  '$badgeCount',
+                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
+                ),
+                backgroundColor: AppTheme.sunsetCoral,
+                child: button,
+              )
+            : button,
+        const SizedBox(height: 5),
+        Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: c.textSecondary,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSharedFareTrackerCard(ResponsiveLayoutHelper layout, RideModel ride) {
+    final c = AppColors.of(context);
+    final hasDiscount = ride.totalSavedPkr > 0;
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => SharedTripEconomicsSheet.show(
+        context,
+        ride: ride,
+        isDriverView: false,
+      ),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppTheme.emeraldGreen.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: AppTheme.emeraldGreen.withValues(alpha: 0.35),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if ((ride.lastFareDropPkr ?? 0) > 0) ...[
+              Text(
+                'Co-passenger boarded! Your fare dropped by PKR ${ride.lastFareDropPkr!.toStringAsFixed(0)}',
+                style: TextStyle(
+                  fontSize: layout.fontSize(11.5),
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.emeraldGreen,
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Solo Max Fare',
+                        style: TextStyle(fontSize: layout.fontSize(10.5), color: c.textMuted),
+                      ),
+                      Text(
+                        'PKR ${ride.soloMaxFare.toStringAsFixed(0)}',
+                        style: TextStyle(
+                          fontSize: layout.fontSize(13),
+                          fontWeight: FontWeight.w700,
+                          decoration: hasDiscount ? TextDecoration.lineThrough : null,
+                          color: hasDiscount ? c.textMuted : c.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Current Live Fare',
+                        style: TextStyle(fontSize: layout.fontSize(10.5), color: c.textMuted),
+                      ),
+                      Text(
+                        'PKR ${ride.currentEffectiveFare.toStringAsFixed(0)}',
+                        style: TextStyle(
+                          fontSize: layout.fontSize(14),
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.emeraldGreen,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      'Total Saved so far',
+                      style: TextStyle(fontSize: layout.fontSize(10.5), color: c.textMuted),
+                    ),
+                    Text(
+                      'PKR ${ride.totalSavedPkr.toStringAsFixed(0)}',
+                      style: TextStyle(
+                        fontSize: layout.fontSize(13),
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.accentCyan,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                Text(
+                  'Tap for shared fare breakdown',
+                  style: TextStyle(
+                    fontSize: layout.fontSize(10),
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.accentCyan,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                const Icon(Icons.chevron_right_rounded, size: 14, color: AppTheme.accentCyan),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _buildVehicleTypeSelector(ResponsiveLayoutHelper layout) {
     final c = AppColors.of(layout.context);
@@ -3578,6 +3856,39 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                     color: c.textMuted,
                   ),
                 ),
+                if (_viewModel.bookedSeats < selectedType.seats) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppTheme.emeraldGreen.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: AppTheme.emeraldGreen.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.trending_down_rounded,
+                          size: 16,
+                          color: AppTheme.emeraldGreen,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Solo Max: PKR ${(fares[selectedType] ?? 0).round()} • Fare drops automatically as co-passengers join',
+                            style: TextStyle(
+                              fontSize: layout.fontSize(11),
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.emeraldGreen,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 Row(
                   children: List.generate(selectedType.seats, (index) {

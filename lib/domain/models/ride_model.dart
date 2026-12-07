@@ -56,6 +56,174 @@ class DriverTelemetry {
       };
 }
 
+/// Vehicle-specific corridor, overlap, and multi-stop uplift rules for shared pooling.
+class VehiclePoolingProfile {
+  final VehicleType vehicleType;
+  final int maxPassengerSeats;
+  final double maxDetourKm;
+  final double minOverlapKm;
+  final double multiStopUplift;
+
+  const VehiclePoolingProfile({
+    required this.vehicleType,
+    required this.maxPassengerSeats,
+    required this.maxDetourKm,
+    required this.minOverlapKm,
+    required this.multiStopUplift,
+  });
+
+  bool get isPoolingEnabled => maxPassengerSeats >= 2 && maxDetourKm > 0;
+
+  static VehiclePoolingProfile forVehicle(VehicleType type, {String? cityName}) {
+    final city = (cityName ?? '').trim().toLowerCase();
+    final isMetro = city == 'lahore' || city == 'islamabad' || city == 'karachi';
+    switch (type) {
+      case VehicleType.bike:
+        return const VehiclePoolingProfile(
+          vehicleType: VehicleType.bike,
+          maxPassengerSeats: 1,
+          maxDetourKm: 0.0,
+          minOverlapKm: 0.0,
+          multiStopUplift: 1.0,
+        );
+      case VehicleType.rikshaw:
+        return const VehiclePoolingProfile(
+          vehicleType: VehicleType.rikshaw,
+          maxPassengerSeats: 2,
+          maxDetourKm: 0.8,
+          minOverlapKm: 1.5,
+          multiStopUplift: 1.08,
+        );
+      case VehicleType.sevenSeater:
+        return VehiclePoolingProfile(
+          vehicleType: VehicleType.sevenSeater,
+          maxPassengerSeats: 6,
+          maxDetourKm: isMetro ? 2.5 : 2.2,
+          minOverlapKm: 2.5,
+          multiStopUplift: 1.16,
+        );
+      case VehicleType.car:
+        return const VehiclePoolingProfile(
+          vehicleType: VehicleType.car,
+          maxPassengerSeats: 4,
+          maxDetourKm: 1.5,
+          minOverlapKm: 2.0,
+          multiStopUplift: 1.12,
+        );
+    }
+  }
+}
+
+/// Represents an individual passenger leg in a shared / pooled trip.
+class SharedPassengerLeg {
+  final String passengerUid;
+  final String rideId;
+  final int bookedSeats;
+  final double soloDistanceKm;
+  final double sharedDistanceKm;
+  final double soloMaxFare;
+  final double currentFare;
+  final bool pinVerified;
+  final double congestionRatio;
+  final int roadQuality;
+  final bool acEnabled;
+  final double estimatedFuelSharePkr;
+  final double platformFeePkr;
+  final double driverPayoutSharePkr;
+
+  const SharedPassengerLeg({
+    required this.passengerUid,
+    this.rideId = '',
+    this.bookedSeats = 1,
+    required this.soloDistanceKm,
+    required this.sharedDistanceKm,
+    required this.soloMaxFare,
+    required this.currentFare,
+    this.pinVerified = false,
+    this.congestionRatio = 1.0,
+    this.roadQuality = 1,
+    this.acEnabled = true,
+    this.estimatedFuelSharePkr = 0.0,
+    this.platformFeePkr = 0.0,
+    this.driverPayoutSharePkr = 0.0,
+  });
+
+  double get totalDistanceKm => soloDistanceKm + sharedDistanceKm;
+  double get savedPkr => (soloMaxFare - currentFare).clamp(0.0, soloMaxFare);
+
+  SharedPassengerLeg copyWith({
+    String? passengerUid,
+    String? rideId,
+    int? bookedSeats,
+    double? soloDistanceKm,
+    double? sharedDistanceKm,
+    double? soloMaxFare,
+    double? currentFare,
+    bool? pinVerified,
+    double? congestionRatio,
+    int? roadQuality,
+    bool? acEnabled,
+    double? estimatedFuelSharePkr,
+    double? platformFeePkr,
+    double? driverPayoutSharePkr,
+  }) {
+    return SharedPassengerLeg(
+      passengerUid: passengerUid ?? this.passengerUid,
+      rideId: rideId ?? this.rideId,
+      bookedSeats: bookedSeats ?? this.bookedSeats,
+      soloDistanceKm: soloDistanceKm ?? this.soloDistanceKm,
+      sharedDistanceKm: sharedDistanceKm ?? this.sharedDistanceKm,
+      soloMaxFare: soloMaxFare ?? this.soloMaxFare,
+      currentFare: currentFare ?? this.currentFare,
+      pinVerified: pinVerified ?? this.pinVerified,
+      congestionRatio: congestionRatio ?? this.congestionRatio,
+      roadQuality: roadQuality ?? this.roadQuality,
+      acEnabled: acEnabled ?? this.acEnabled,
+      estimatedFuelSharePkr: estimatedFuelSharePkr ?? this.estimatedFuelSharePkr,
+      platformFeePkr: platformFeePkr ?? this.platformFeePkr,
+      driverPayoutSharePkr: driverPayoutSharePkr ?? this.driverPayoutSharePkr,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'passengerUid': passengerUid,
+        'rideId': rideId,
+        'bookedSeats': bookedSeats,
+        'soloDistanceKm': soloDistanceKm,
+        'sharedDistanceKm': sharedDistanceKm,
+        'soloMaxFare': soloMaxFare,
+        'currentFare': currentFare,
+        'pinVerified': pinVerified,
+        'congestionRatio': congestionRatio,
+        'roadQuality': roadQuality,
+        'acEnabled': acEnabled,
+        'estimatedFuelSharePkr': estimatedFuelSharePkr,
+        'platformFeePkr': platformFeePkr,
+        'driverPayoutSharePkr': driverPayoutSharePkr,
+      };
+
+  factory SharedPassengerLeg.fromMap(Map<String, dynamic> map) {
+    final soloMax = (map['soloMaxFare'] as num?)?.toDouble() ?? 0.0;
+    final curr = (map['currentFare'] as num?)?.toDouble() ?? soloMax;
+    return SharedPassengerLeg(
+      passengerUid: map['passengerUid']?.toString() ?? '',
+      rideId: map['rideId']?.toString() ?? '',
+      bookedSeats: (map['bookedSeats'] as num?)?.toInt() ?? 1,
+      soloDistanceKm: (map['soloDistanceKm'] as num?)?.toDouble() ?? 0.0,
+      sharedDistanceKm: (map['sharedDistanceKm'] as num?)?.toDouble() ?? 0.0,
+      soloMaxFare: soloMax,
+      currentFare: soloMax > 0 ? curr.clamp(0.0, soloMax) : curr,
+      pinVerified: map['pinVerified'] == true,
+      congestionRatio: (map['congestionRatio'] as num?)?.toDouble() ?? 1.0,
+      roadQuality: (map['roadQuality'] as num?)?.toInt() ?? 1,
+      acEnabled: map['acEnabled'] as bool? ?? true,
+      estimatedFuelSharePkr: (map['estimatedFuelSharePkr'] as num?)?.toDouble() ?? 0.0,
+      platformFeePkr: (map['platformFeePkr'] as num?)?.toDouble() ?? 0.0,
+      driverPayoutSharePkr: (map['driverPayoutSharePkr'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
 class RideModel {
   final String id;
   final String riderId;
@@ -93,11 +261,18 @@ class RideModel {
   final String? parentPoolRideId;
   final int remainingSeats;
   final List<Map<String, dynamic>> waypoints;
+  final double soloMaxFare;
+  final double currentEffectiveFare;
+  final List<SharedPassengerLeg> activeLegs;
+  final bool isShared;
+  final double? lastFareDropPkr;
+  final int coPassengersCount;
 
   int get totalSeats => VehicleTypeX.fromString(vehicleType).seats;
   int get emptySeats => (remainingSeats > 0 ? remainingSeats : (totalSeats - bookedSeats)).clamp(0, totalSeats);
   bool get hasEmptySeats => emptySeats > 0 || bookedSeats < totalSeats;
-  bool get isPooled => parentPoolRideId != null || waypoints.isNotEmpty;
+  bool get isPooled => parentPoolRideId != null || waypoints.isNotEmpty || activeLegs.length > 1;
+  double get totalSavedPkr => (soloMaxFare - currentEffectiveFare).clamp(0.0, soloMaxFare);
 
   const RideModel({
     required this.id,
@@ -133,10 +308,18 @@ class RideModel {
     this.parentPoolRideId,
     int? remainingSeats,
     this.waypoints = const [],
-  }) : remainingSeats = remainingSeats ?? (4 - bookedSeats);
+    double? soloMaxFare,
+    double? currentEffectiveFare,
+    this.activeLegs = const [],
+    this.isShared = false,
+    this.lastFareDropPkr,
+    this.coPassengersCount = 0,
+  })  : remainingSeats = remainingSeats ?? (4 - bookedSeats),
+        soloMaxFare = soloMaxFare ?? (acceptedFare ?? offeredFare),
+        currentEffectiveFare = currentEffectiveFare ?? (soloMaxFare ?? (acceptedFare ?? offeredFare));
 
-  /// Effective fare: accepted fare once matched, or offered fare while pending.
-  double get fare => acceptedFare ?? offeredFare;
+  /// Effective fare: live step-down fare when shared, or accepted/offered fare.
+  double get fare => currentEffectiveFare > 0 ? currentEffectiveFare : (acceptedFare ?? offeredFare);
 
   RideModel copyWith({
     String? id,
@@ -172,6 +355,12 @@ class RideModel {
     String? parentPoolRideId,
     int? remainingSeats,
     List<Map<String, dynamic>>? waypoints,
+    double? soloMaxFare,
+    double? currentEffectiveFare,
+    List<SharedPassengerLeg>? activeLegs,
+    bool? isShared,
+    double? lastFareDropPkr,
+    int? coPassengersCount,
   }) {
     return RideModel(
       id: id ?? this.id,
@@ -207,6 +396,12 @@ class RideModel {
       parentPoolRideId: parentPoolRideId ?? this.parentPoolRideId,
       remainingSeats: remainingSeats ?? this.remainingSeats,
       waypoints: waypoints ?? this.waypoints,
+      soloMaxFare: soloMaxFare ?? this.soloMaxFare,
+      currentEffectiveFare: currentEffectiveFare ?? this.currentEffectiveFare,
+      activeLegs: activeLegs ?? this.activeLegs,
+      isShared: isShared ?? this.isShared,
+      lastFareDropPkr: lastFareDropPkr ?? this.lastFareDropPkr,
+      coPassengersCount: coPassengersCount ?? this.coPassengersCount,
     );
   }
 
@@ -244,6 +439,12 @@ class RideModel {
         if (parentPoolRideId != null) 'parentPoolRideId': parentPoolRideId,
         'remainingSeats': remainingSeats,
         'waypoints': waypoints,
+        'soloMaxFare': soloMaxFare,
+        'currentEffectiveFare': currentEffectiveFare,
+        'activeLegs': activeLegs.map((l) => l.toMap()).toList(),
+        'isShared': isShared,
+        if (lastFareDropPkr != null) 'lastFareDropPkr': lastFareDropPkr,
+        'coPassengersCount': coPassengersCount,
       };
 
   static double _parseDouble(dynamic val, [double fallback = 0.0]) {
@@ -346,6 +547,15 @@ class RideModel {
               ?.map((e) => Map<String, dynamic>.from(e as Map))
               .toList() ??
           const [],
+      soloMaxFare: _parseNullableDouble(map['soloMaxFare']),
+      currentEffectiveFare: _parseNullableDouble(map['currentEffectiveFare']),
+      activeLegs: (map['activeLegs'] as List<dynamic>?)
+              ?.map((e) => SharedPassengerLeg.fromMap(Map<String, dynamic>.from(e as Map)))
+              .toList() ??
+          const [],
+      isShared: map['isShared'] == true,
+      lastFareDropPkr: _parseNullableDouble(map['lastFareDropPkr']),
+      coPassengersCount: _parseInt(map['coPassengersCount'], 0),
     );
   }
 }

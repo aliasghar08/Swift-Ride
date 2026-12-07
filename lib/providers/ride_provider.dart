@@ -311,6 +311,27 @@ class RideProvider extends ChangeNotifier {
     }
   }
 
+  /// Boosts the active ride's offered fare by [incrementPkr] (e.g. +PKR 30) to attract drivers.
+  Future<void> boostActiveRideFare(double incrementPkr) async {
+    final ride = _currentRide;
+    if (ride == null || ride.status != RideStatus.requested) return;
+    final newFare = (ride.offeredFare + incrementPkr).roundToDouble();
+    final updated = ride.copyWith(
+      offeredFare: newFare,
+      commissionAmount: ((newFare * 0.02) * 10).round() / 10.0,
+    );
+    _currentRide = updated;
+    notifyListeners();
+    try {
+      await _firestore.updateRideFields(ride.id, {
+        'offeredFare': newFare,
+        'commissionAmount': updated.commissionAmount,
+      });
+    } catch (e) {
+      debugPrint('[RideProvider.boostActiveRideFare] notice: $e');
+    }
+  }
+
   /// Closes the open emergency alert on the tracked trip.
   ///
   /// Returns null on success, or a message explaining the refusal.

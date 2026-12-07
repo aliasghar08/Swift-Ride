@@ -1,7 +1,7 @@
 name: swiftride
 description: "SwiftRide - 2% Commission Ride-Hailing Platform"
 publish_to: 'none'
-version: 2.0.1+57
+version: 2.0.1+59
 
 environment:
   sdk: ^3.13.4

@@ -3,6 +3,7 @@ import { db } from '../config/firebase';
 import { APP_CONSTANTS, REQUIRE_DRIVER_VERIFICATION } from '../config/constants';
 import { notifyDriversOfRide, notifyDriverOfPoolDetour } from '../modules/notifications';
 import { resolveCityFootprint } from '../utils/cityFootprint';
+import { getVehiclePoolingProfile } from '../modules/rides/recalculateSharedFares';
 import * as geofire from 'geofire-common';
 
 export const onRideCreated = onDocumentCreated(
@@ -224,8 +225,17 @@ export const onRideCreated = onDocumentCreated(
             0,
             distDriverToNewPickup + distNewPickupToNewDrop + distNewDropToExistingDrop - distDirect
           );
+          const poolProfile = getVehiclePoolingProfile(aRide.vehicleType, cityFootprint.name);
+          const sharedOverlapKm = Math.max(
+            0,
+            distDirect - Math.max(0, distDriverToNewPickup + distNewDropToExistingDrop)
+          );
 
-          if (addedDetourKm <= APP_CONSTANTS.POOL_MAX_DETOUR_KM) {
+          if (
+            poolProfile.maxPassengerSeats >= 2 &&
+            addedDetourKm <= poolProfile.maxDetourKm &&
+            sharedOverlapKm >= poolProfile.minOverlapKm
+          ) {
             await notifyDriverOfPoolDetour(aRide.driverId, {
               rideId,
               parentRideId: aDoc.id,

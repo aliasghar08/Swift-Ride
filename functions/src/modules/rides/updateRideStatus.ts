@@ -4,6 +4,8 @@ import { db, rtdb } from '../../config/firebase';
 import { APP_CONSTANTS } from '../../config/constants';
 import { assertAuthenticated } from '../../middleware/auth';
 import { validateInput } from '../../middleware/validation';
+import { sendNotificationToUser } from '../notifications';
+import { recalculateSharedLegFares, SharedPassengerLeg } from './recalculateSharedFares';
 import { z } from 'zod';
 
 const UpdateRideStatusSchema = z.object({
@@ -61,6 +63,80 @@ export const updateRideStatus = onCall(
     if (data.status === 'IN_PROGRESS') {
       updates.startedAt = FieldValue.serverTimestamp();
       updates.pinVerified = true;
+
+      // Trigger atomic PIN-verified shared fare step-down if part of a pooled trip
+      const targetParentId = (rideData.parentPoolRideId as string | undefined) || data.rideId;
+      const parentRef = db.collection(APP_CONSTANTS.COLLECTIONS.RIDES).doc(targetParentId);
+      const fareDropsToNotify: Array<{ uid: string; rideId: string; prev: number; next: number }> = [];
+
+      await db.runTransaction(async (tx) => {
+        const parentSnap = await tx.get(parentRef);
+        if (!parentSnap.exists) return;
+        const pData = parentSnap.data()!;
+        const rawLegs = Array.isArray(pData.activeLegs) ? (pData.activeLegs as SharedPassengerLeg[]) : [];
+        if (rawLegs.length === 0) return;
+
+        const updatedInputLegs = rawLegs.map((leg) =>
+          leg.rideId === data.rideId || leg.passengerUid === rideData.riderId
+            ? { ...leg, pinVerified: true }
+            : leg
+        );
+
+        const recalc = recalculateSharedLegFares({
+          legs: updatedInputLegs,
+          vehicleType: (pData.vehicleType as string) || 'car',
+        });
+
+        const verifiedCount = recalc.legs.filter((l) => l.pinVerified).length;
+        const coPassengersCount = Math.max(0, verifiedCount - 1);
+
+        tx.update(parentRef, {
+          activeLegs: recalc.legs,
+          coPassengersCount,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
+        for (let i = 0; i < recalc.legs.length; i++) {
+          const oldLeg = rawLegs[i];
+          const newLeg = recalc.legs[i];
+          const drop = Math.max(0, (oldLeg?.currentFare ?? newLeg.soloMaxFare) - newLeg.currentFare);
+          const legRideRef = db.collection(APP_CONSTANTS.COLLECTIONS.RIDES).doc(newLeg.rideId || targetParentId);
+
+          if (newLeg.rideId === data.rideId) {
+            updates.currentEffectiveFare = newLeg.currentFare;
+            updates.lastFareDropPkr = drop;
+            updates.coPassengersCount = coPassengersCount;
+          } else if (newLeg.rideId) {
+            tx.update(legRideRef, {
+              currentEffectiveFare: newLeg.currentFare,
+              lastFareDropPkr: drop,
+              coPassengersCount,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+
+          if (drop > 0 && newLeg.passengerUid) {
+            fareDropsToNotify.push({
+              uid: newLeg.passengerUid,
+              rideId: newLeg.rideId || targetParentId,
+              prev: oldLeg?.currentFare ?? newLeg.soloMaxFare,
+              next: newLeg.currentFare,
+            });
+          }
+        }
+      });
+
+      for (const item of fareDropsToNotify) {
+        await sendNotificationToUser(item.uid, {
+          title: 'Shared Fare Dropped! 🎉',
+          body: `Co-passenger boarded! Your fare dropped from PKR ${item.prev.toFixed(0)} to PKR ${item.next.toFixed(0)}.`,
+          data: {
+            rideId: item.rideId,
+            type: 'SHARED_FARE_DROP',
+            currentEffectiveFare: item.next.toString(),
+          },
+        }).catch(() => {});
+      }
     } else if (data.status === 'COMPLETED') {
       updates.completedAt = FieldValue.serverTimestamp();
       updates.paymentStatus = 'paid';

@@ -860,6 +860,16 @@ class FirestoreRideService {
       return false;
     }
   }
+
+  /// Updates arbitrary fields on `rides/{rideId}` (e.g. boosting `offeredFare`).
+  Future<void> updateRideFields(String rideId, Map<String, dynamic> fields) async {
+    final fs = _firestore;
+    if (fs == null) return;
+    await fs.collection(AppConstants.ridesCollection).doc(rideId).update({
+      ...fields,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
 }
 
 

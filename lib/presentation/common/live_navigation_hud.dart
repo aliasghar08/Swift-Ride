@@ -35,6 +35,7 @@ class LiveNavigationHud extends StatefulWidget {
   final ValueChanged<bool> onToggleTraffic;
   final VoidCallback? onExitNavigation;
   final VoidCallback? onOffRoute;
+  final double bottomControlsOffset;
 
   const LiveNavigationHud({
     super.key,
@@ -54,6 +55,7 @@ class LiveNavigationHud extends StatefulWidget {
     required this.onToggleTraffic,
     this.onExitNavigation,
     this.onOffRoute,
+    this.bottomControlsOffset = 260.0,
   });
 
   @override
@@ -217,9 +219,11 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
         ),
 
         // 2. Floating Action Controls (Re-center, 3D/2D, Traffic Layer)
-        Positioned(
+        AnimatedPositioned(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
           right: 14,
-          bottom: 260,
+          bottom: widget.bottomControlsOffset,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.end,

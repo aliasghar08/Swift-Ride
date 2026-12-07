@@ -155,19 +155,54 @@ export const acceptPoolOffer = onCall(
       existingWaypoints.unshift(newPickupWaypoint);
       existingWaypoints.push(newDropoffWaypoint);
 
-      // 1. Update parent ride with decremented seats and updated waypoints
+      // Build ordered waypoints & keep existing passenger fares locked until PIN verification
+      const existingLegs: Array<Record<string, unknown>> = Array.isArray(parentData.activeLegs)
+        ? [...parentData.activeLegs]
+        : [
+            {
+              passengerUid: parentData.riderId,
+              rideId: parentRideId,
+              bookedSeats: parentData.bookedSeats ?? 1,
+              soloDistanceKm: parentData.distanceKm ?? 1.0,
+              sharedDistanceKm: 0.0,
+              soloMaxFare: parentData.soloMaxFare ?? parentData.acceptedFare ?? parentData.offeredFare,
+              currentFare: parentData.currentEffectiveFare ?? parentData.acceptedFare ?? parentData.offeredFare,
+              pinVerified: parentData.status === 'IN_PROGRESS' || parentData.pinVerified === true,
+            },
+          ];
+
+      const incomingSoloMax = incomingData.soloMaxFare ?? incomingData.offeredFare;
+      const incomingDist = Number(incomingData.distanceKm ?? 1.0);
+      const overlapKm = Math.min(incomingDist, Number(parentData.distanceKm ?? incomingDist) * 0.6);
+      existingLegs.push({
+        passengerUid: incomingData.riderId,
+        rideId,
+        bookedSeats: incomingSeats,
+        soloDistanceKm: Math.max(0, incomingDist - overlapKm),
+        sharedDistanceKm: overlapKm,
+        soloMaxFare: incomingSoloMax,
+        currentFare: incomingSoloMax,
+        pinVerified: false, // Locked until 4-digit boarding PIN is verified
+      });
+
+      // 1. Update parent ride with decremented seats, waypoints, and unverified leg
       transaction.update(parentRideRef, {
         remainingSeats: currentRemaining - incomingSeats,
         waypoints: existingWaypoints,
+        activeLegs: existingLegs,
+        isShared: true,
         updatedAt: FieldValue.serverTimestamp(),
       });
 
-      // 2. Accept incoming ride and link parent
+      // 2. Accept incoming ride and link parent (fare locked at soloMaxFare until PIN verified)
       transaction.update(incomingRideRef, {
         driverId: caller.uid,
         parentPoolRideId: parentRideId,
-        acceptedFare: incomingData.offeredFare,
-        commissionAmount: Math.round(incomingData.offeredFare * APP_CONSTANTS.COMMISSION_RATE_YEAR_ONE * 10) / 10,
+        acceptedFare: incomingSoloMax,
+        soloMaxFare: incomingSoloMax,
+        currentEffectiveFare: incomingSoloMax,
+        isShared: true,
+        commissionAmount: Math.round(incomingSoloMax * APP_CONSTANTS.COMMISSION_RATE_YEAR_ONE * 10) / 10,
         status: 'ACCEPTED',
         acceptedAt: FieldValue.serverTimestamp(),
       });

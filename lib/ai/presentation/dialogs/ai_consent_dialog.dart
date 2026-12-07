@@ -157,13 +157,23 @@ class AiConsentDialog extends StatelessWidget {
                     color: textPrimary,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  'Apple Guideline 5.1.1(i) & 5.1.2(i) Disclosure',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w500,
-                    color: textSecondary,
+                const SizedBox(height: 5),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppTheme.emeraldGreen.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: AppTheme.emeraldGreen.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: const Text(
+                    'Optional Cloud AI • Encrypted & Revocable',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.emeraldGreen,
+                    ),
                   ),
                 ),
               ],
@@ -171,120 +181,132 @@ class AiConsentDialog extends StatelessWidget {
           ),
         ],
       ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Before using SwiftRide cloud AI features, please review how your data is processed:',
-              style: TextStyle(
-                fontSize: 13,
-                height: 1.4,
-                color: textSecondary,
-              ),
-            ),
-            const SizedBox(height: 12),
-            _buildDisclosureTile(
-              icon: Icons.cloud_outlined,
-              title: 'Recipient',
-              body: 'Google LLC (via Google Gemini AI / Firebase AI Logic).',
-              cardColor: cardColor,
-              borderColor: borderColor,
-              textPrimary: textPrimary,
-              textSecondary: textSecondary,
-            ),
-            const SizedBox(height: 8),
-            _buildDisclosureTile(
-              icon: Icons.data_object_rounded,
-              title: 'Data Sent',
-              body:
-                  'Your chat messages, user role (Rider/Driver), active trip route metrics (distance, duration, fare), and vehicle status needed to generate responses or safety check-ins.',
-              cardColor: cardColor,
-              borderColor: borderColor,
-              textPrimary: textPrimary,
-              textSecondary: textSecondary,
-            ),
-            const SizedBox(height: 8),
-            _buildDisclosureTile(
-              icon: Icons.lock_outline_rounded,
-              title: 'Protection & Control',
-              body:
-                  'Data is encrypted in transit, used strictly for in-app assistance, and never sold. You can decline and continue using all core ride-hailing features (powered by on-device pricing) without cloud AI.',
-              cardColor: cardColor,
-              borderColor: borderColor,
-              textPrimary: textPrimary,
-              textSecondary: textSecondary,
-            ),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                  visualDensity: VisualDensity.compact,
-                ),
-                onPressed: () => LegalTermsModal.showPrivacy(context),
-                icon: const Icon(Icons.description_outlined, size: 15),
-                label: const Text(
-                  'Read Full Privacy Policy',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                "Before enabling SwiftRide's optional AI Assistant, review how your trip context is handled:",
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.38,
+                  color: textSecondary,
                 ),
               ),
-            ),
-          ],
+              const SizedBox(height: 10),
+              _buildDisclosureTile(
+                icon: Icons.cloud_done_outlined,
+                title: 'AI Service Provider',
+                body:
+                    'Processed by Google LLC (Google Gemini AI via Firebase AI Logic) solely to answer your prompts and run safety check-ins.',
+                cardColor: cardColor,
+                borderColor: borderColor,
+                textPrimary: textPrimary,
+                textSecondary: textSecondary,
+              ),
+              const SizedBox(height: 10),
+              _buildDisclosureTile(
+                icon: Icons.data_object_rounded,
+                title: 'What Is Shared (Only When Used)',
+                body:
+                    'Chat messages, role (Rider/Driver), active route metrics (distance, duration, fare), and vehicle status. Your phone number, OTP, and contacts are never shared.',
+                cardColor: cardColor,
+                borderColor: borderColor,
+                textPrimary: textPrimary,
+                textSecondary: textSecondary,
+              ),
+              const SizedBox(height: 10),
+              _buildDisclosureTile(
+                icon: Icons.verified_user_outlined,
+                title: 'Your Privacy & Control',
+                body:
+                    'Encrypted in transit (TLS), never sold or used for ad profiling. Core ride-hailing and on-device fare pricing work 100% without Cloud AI, and you can revoke access anytime in Profile Settings.',
+                cardColor: cardColor,
+                borderColor: borderColor,
+                textPrimary: textPrimary,
+                textSecondary: textSecondary,
+              ),
+              const SizedBox(height: 6),
+              Center(
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => LegalTermsModal.showPrivacy(context),
+                  icon: const Icon(Icons.description_outlined, size: 15),
+                  label: const Text(
+                    'Read Full Privacy Policy',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
       actions: [
         Row(
           children: [
             Expanded(
-              child: OutlinedButton(
-                key: const Key('ai_consent_decline_btn'),
-                onPressed: () async {
-                  await setConsent(false);
-                  if (context.mounted) {
-                    Navigator.of(context).pop(false);
-                  }
-                },
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  side: BorderSide(color: borderColor),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+              child: SizedBox(
+                height: 48,
+                child: OutlinedButton(
+                  key: const Key('ai_consent_decline_btn'),
+                  onPressed: () async {
+                    await setConsent(false);
+                    if (context.mounted) {
+                      Navigator.of(context).pop(false);
+                    }
+                  },
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: borderColor),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
-                ),
-                child: Text(
-                  'Decline',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: textPrimary,
+                  child: Text(
+                    'Decline',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: textPrimary,
+                    ),
                   ),
                 ),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             Expanded(
-              child: ElevatedButton(
-                key: const Key('ai_consent_agree_btn'),
-                onPressed: () async {
-                  await setConsent(true);
-                  if (context.mounted) {
-                    Navigator.of(context).pop(true);
-                  }
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primaryBlue,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+              child: SizedBox(
+                height: 48,
+                child: FilledButton(
+                  key: const Key('ai_consent_agree_btn'),
+                  onPressed: () async {
+                    await setConsent(true);
+                    if (context.mounted) {
+                      Navigator.of(context).pop(true);
+                    }
+                  },
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.primaryBlue,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
-                ),
-                child: const Text(
-                  'Agree & Continue',
-                  style: TextStyle(fontWeight: FontWeight.w700),
+                  child: const Text(
+                    'Agree & Allow',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
                 ),
               ),
             ),

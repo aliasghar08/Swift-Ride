@@ -49,14 +49,13 @@ class ReservedBottomAdBar extends StatelessWidget {
     final isKeyboardOpen = mediaQuery.viewInsets.bottom > 0;
     final bottomInset = mediaQuery.padding.bottom;
 
-    // Evaluate centralized bottom-banner policy
-    final policyAllows = AdVisibilityPolicy.shouldShowBottomBanner(
+    // Evaluate centralized bottom-banner policy (global default-ON)
+    final policyAllows = AdVisibilityPolicy.shouldShowBannerAds(
       role: auth?.activeRole,
       tripStatus: rideProv?.currentRide?.status,
       isNavigationActive: rideProv?.isNavigationActive ?? false,
       isSosActive: rideProv?.activeSos != null,
       isDriverOnline: driverProv?.isOnline ?? false,
-      isUtilityRoute: isUtilityRoute,
       routeName: routeName,
     );
 
@@ -77,6 +76,7 @@ class ReservedBottomAdBar extends StatelessWidget {
           height: totalHeight,
           width: double.infinity,
           constraints: const BoxConstraints(maxWidth: 600),
+          padding: const EdgeInsets.only(top: 8.0),
           decoration: BoxDecoration(
             color: c.surface,
             border: Border(
@@ -87,7 +87,7 @@ class ReservedBottomAdBar extends StatelessWidget {
             top: false,
             bottom: true,
             child: SizedBox(
-              height: barHeight,
+              height: barHeight - 8.0,
               child: const Center(
                 child: AdBannerWidget(
                   padding: EdgeInsets.zero,

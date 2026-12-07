@@ -19,16 +19,24 @@ void main() {
     return CustomChangeNotifierProvider<LocationProvider>(
       notifier: locationProvider,
       child: MaterialApp(
-        home: MediaQuery(
-          data: MediaQueryData(
-            size: size,
-            viewInsets: viewInsets,
-            textScaler: TextScaler.linear(textScale),
-          ),
-          child: AddressSearchScreen(
-            title: isPickup ? 'Set Pickup Location' : 'Set Destination',
-            isPickup: isPickup,
-          ),
+        builder: (ctx, child) {
+          return MediaQuery(
+            data: MediaQueryData(
+              size: size,
+              viewInsets: viewInsets,
+              textScaler: TextScaler.linear(textScale),
+            ),
+            child: Column(
+              children: [
+                Expanded(child: child!),
+                const ReservedBottomAdBar(),
+              ],
+            ),
+          );
+        },
+        home: AddressSearchScreen(
+          title: isPickup ? 'Set Pickup Location' : 'Set Destination',
+          isPickup: isPickup,
         ),
       ),
     );
@@ -62,7 +70,7 @@ void main() {
       expect(find.text('Type a destination or area name'), findsOneWidget);
 
       // Bottom ad slot must stay hidden while keyboard is open
-      expect(find.byType(ReservedBottomAdBar), findsNothing);
+      expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsNothing);
 
       // Verify content can be dragged/scrolled without overflow
       await tester.drag(find.text('Choose on Map'), const Offset(0, -100));
@@ -87,7 +95,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('Choose on Map'), findsOneWidget);
       expect(find.text('Type a destination or area name'), findsOneWidget);
-      expect(find.byType(ReservedBottomAdBar), findsNothing);
+      expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsNothing);
     });
 
     testWidgets('Large tablet viewport constrains max content width and renders bottom ad bar', (tester) async {
@@ -107,7 +115,7 @@ void main() {
       expect(tester.takeException(), isNull);
 
       // Bottom ad slot is shown when keyboard is closed
-      expect(find.byType(ReservedBottomAdBar), findsOneWidget);
+      expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsOneWidget);
 
       // Verify max width constraint (constrained to 640px)
       final constrainedBoxes = tester.widgetList<ConstrainedBox>(

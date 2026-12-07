@@ -165,7 +165,7 @@ void main() {
       expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsOneWidget);
     });
 
-    testWidgets('Hides for Driver when Online (even without active ride)', (tester) async {
+    testWidgets('Shows for Driver when Online and waiting for offers (no active ride)', (tester) async {
       final user = AppUser(
         id: 'driver_1',
         phone: '+923001234567',
@@ -199,8 +199,8 @@ void main() {
       await tester.pumpWidget(buildTestHost(auth: auth, driver: driver, ride: ride));
       await tester.pump();
 
-      // Online drivers must never be distracted by bottom banner ads
-      expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsNothing);
+      // Online idle/waiting drivers see the reserved bottom banner
+      expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsOneWidget);
     });
 
     testWidgets('Hides for Driver during active ride (driving)', (tester) async {
@@ -255,7 +255,7 @@ void main() {
       expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsNothing);
     });
 
-    testWidgets('Hides (0 dp) on full-bleed map, feed, and auth routes when isUtilityRoute is false', (tester) async {
+    testWidgets('Shows 60 dp bar across map, feed, and auth routes under global default-ON policy', (tester) async {
       final user = AppUser(
         id: 'rider_1',
         phone: '+923001234567',
@@ -268,6 +268,8 @@ void main() {
       for (final route in [
         'RiderHomeScreen',
         'DriverHomeScreen',
+        'DriverDemandRadarScreen',
+        'DriverDashboardScreen',
         'RoutePreviewScreen',
         'RideHistoryScreen',
         'DriverKhataSheet',
@@ -281,7 +283,7 @@ void main() {
           ),
         );
         await tester.pump();
-        expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsNothing);
+        expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsOneWidget);
       }
     });
 

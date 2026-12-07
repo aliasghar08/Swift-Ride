@@ -18,6 +18,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'firebase_options.dart';
 import 'providers/safety_provider.dart';
 import 'presentation/auth/phone_auth_screen.dart';
+import 'presentation/common/reserved_bottom_ad_bar.dart';
 import 'services/fuel_price_service.dart';
 import 'services/ad_service.dart';
 import 'services/native/native_storage_service.dart';
@@ -258,6 +259,15 @@ class _SwiftRideAppState extends State<SwiftRideApp> with WidgetsBindingObserver
             ];
           },
           onGenerateRoute: AppRouter.onGenerateRoute,
+          builder: (context, child) {
+            if (child == null) return const SizedBox.shrink();
+            return Column(
+              children: [
+                Expanded(child: child),
+                const ReservedBottomAdBar(),
+              ],
+            );
+          },
         );
       },
     );

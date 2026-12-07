@@ -16,7 +16,6 @@ import '../../providers/driver_provider.dart';
 import '../../services/ml/cloud_document_scanner_service.dart';
 import '../../services/referral_link_service.dart';
 import '../common/ai_consent_dialog.dart';
-import '../common/reserved_bottom_ad_bar.dart';
 import '../view_models/responsive_layout_helper.dart';
 
 /// Screen allowing drivers to input vehicle legal and visual specifications,
@@ -1070,7 +1069,6 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
           ],
         ),
       ),
-      bottomNavigationBar: const ReservedBottomAdBar(),
     );
   }
 

@@ -13,16 +13,19 @@ import 'native/native_storage_service.dart';
 
 /// Centralized ad visibility policy for Swift Ride.
 ///
-/// Core Rule:
-/// - Inline Native Advanced cards appear on high-dwell non-map surfaces (Rider Idle sheet,
-///   Passenger Active Ride sheet, Trip Economics, Ride History, Driver Khata).
-/// - Docked bottom Adaptive Banners ([ReservedBottomAdBar]) render ONLY on full-screen,
-///   non-map utility routes ([utilityBannerRoutes]) and stay hidden (0 dp) on map/feed/auth/SOS screens.
-/// - Driver Cockpit (map), Fare Bidding, Auth, Admin, and Emergency SOS stay 100% ad-free.
+/// Core Rule (Global Default-ON):
+/// - A single persistent bottom banner ([ReservedBottomAdBar]) appears on EVERY screen
+///   in the app EXCEPT when:
+///   1. `isDriverMode == true` AND the driver is actively driving/handling a trip
+///      (`accepted`, `driverArrived`, `inProgress`) or active turn-by-turn navigation is running, OR
+///   2. Emergency SOS is active, OR
+///   3. `role == UserRole.admin` (`isAdminMode == true`).
+/// - Inline Native Advanced cards appear on scrollable non-map views (`RideHistoryScreen`,
+///   `DriverKhataSheet`, `TripEconomicsSheet`, `DriverDashboardScreen`, Rider sheets).
 class AdVisibilityPolicy {
   AdVisibilityPolicy._();
 
-  /// Full-screen, non-map utility routes allowed to host [ReservedBottomAdBar].
+  /// Utility route names (retained for callers/diagnostics; banner policy is global default-ON).
   static const Set<String> utilityBannerRoutes = {
     'AddressSearchScreen',
     'ProfileScreen',
@@ -39,17 +42,18 @@ class AdVisibilityPolicy {
     bool isSosActive = false,
     bool isDriverMode = false,
     bool isDriverOnline = false,
+    bool isAdminMode = false,
   }) {
     // Safety critical: emergency SOS hides ads for all users
     if (isSosActive) return false;
 
     // Admin dashboard: strictly no ads
-    if (role == UserRole.admin) return false;
+    if (isAdminMode || role == UserRole.admin) return false;
 
-    // Driver Mode check: hide when Online, actively driving a trip, or navigating
+    // Driver Mode check: hide ONLY when actively driving/handling a trip or navigating
     final isDriver = isDriverMode || role == UserRole.driver;
     if (isDriver) {
-      if (isDriverOnline || isNavigationActive) return false;
+      if (isNavigationActive) return false;
       if (tripStatus != null) {
         if (tripStatus == RideStatus.accepted ||
             tripStatus == RideStatus.driverArrived ||
@@ -62,24 +66,17 @@ class AdVisibilityPolicy {
     return true;
   }
 
-  /// Evaluates whether the docked [ReservedBottomAdBar] should render.
-  ///
-  /// Returns `true` ONLY on full-screen, non-map utility routes ([utilityBannerRoutes])
-  /// when [shouldShowAds] also permits ads.
-  static bool shouldShowBottomBanner({
+  /// Global default-ON policy for [ReservedBottomAdBar].
+  static bool shouldShowBannerAds({
     required UserRole? role,
     RideStatus? tripStatus,
     bool isNavigationActive = false,
     bool isSosActive = false,
     bool isDriverMode = false,
     bool isDriverOnline = false,
-    bool isUtilityRoute = false,
+    bool isAdminMode = false,
     String? routeName,
   }) {
-    final allowedRoute = isUtilityRoute ||
-        (routeName != null && utilityBannerRoutes.contains(routeName));
-    if (!allowedRoute) return false;
-
     return shouldShowAds(
       role: role,
       tripStatus: tripStatus,
@@ -87,6 +84,33 @@ class AdVisibilityPolicy {
       isSosActive: isSosActive,
       isDriverMode: isDriverMode,
       isDriverOnline: isDriverOnline,
+      isAdminMode: isAdminMode,
+    );
+  }
+
+  /// Evaluates whether the docked [ReservedBottomAdBar] should render.
+  ///
+  /// Delegates to [shouldShowBannerAds] (global default-ON).
+  static bool shouldShowBottomBanner({
+    required UserRole? role,
+    RideStatus? tripStatus,
+    bool isNavigationActive = false,
+    bool isSosActive = false,
+    bool isDriverMode = false,
+    bool isDriverOnline = false,
+    bool isAdminMode = false,
+    bool isUtilityRoute = false,
+    String? routeName,
+  }) {
+    return shouldShowBannerAds(
+      role: role,
+      tripStatus: tripStatus,
+      isNavigationActive: isNavigationActive,
+      isSosActive: isSosActive,
+      isDriverMode: isDriverMode,
+      isDriverOnline: isDriverOnline,
+      isAdminMode: isAdminMode,
+      routeName: routeName,
     );
   }
 }

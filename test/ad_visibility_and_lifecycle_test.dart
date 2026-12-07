@@ -371,15 +371,23 @@ void main() {
       expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsNothing);
     });
 
-    test('AdVisibilityPolicy.shouldShowBottomBanner allows ONLY utility routes and hides map/feed/auth/SOS', () {
+    test('AdVisibilityPolicy.shouldShowBannerAds shows on all screens except active driving, SOS, and Admin', () {
       for (final route in [
         'AddressSearchScreen',
         'ProfileScreen',
         'WalletScreen',
         'SettingsScreen',
+        'RiderHomeScreen',
+        'DriverHomeScreen',
+        'DriverDemandRadarScreen',
+        'DriverDashboardScreen',
+        'RoutePreviewScreen',
+        'RideHistoryScreen',
+        'DriverKhataSheet',
+        'PhoneAuthScreen',
       ]) {
         expect(
-          AdVisibilityPolicy.shouldShowBottomBanner(
+          AdVisibilityPolicy.shouldShowBannerAds(
             role: UserRole.rider,
             routeName: route,
           ),
@@ -387,37 +395,54 @@ void main() {
         );
       }
 
-      for (final route in [
-        'RiderHomeScreen',
-        'DriverHomeScreen',
-        'RoutePreviewScreen',
-        'RideHistoryScreen',
-        'DriverKhataSheet',
-        'PhoneAuthScreen',
-      ]) {
-        expect(
-          AdVisibilityPolicy.shouldShowBottomBanner(
-            role: UserRole.rider,
-            routeName: route,
-          ),
-          isFalse,
-        );
-      }
-
-      // Utility route still suppressed during Emergency SOS or active driving
+      // Driver offline or online waiting for offers -> SHOWN
       expect(
-        AdVisibilityPolicy.shouldShowBottomBanner(
+        AdVisibilityPolicy.shouldShowBannerAds(
+          role: UserRole.driver,
+          isDriverMode: true,
+          isDriverOnline: true,
+          routeName: 'DriverHomeScreen',
+        ),
+        isTrue,
+      );
+
+      // Suppressed during Emergency SOS, Admin, or active driving/navigation
+      expect(
+        AdVisibilityPolicy.shouldShowBannerAds(
           role: UserRole.rider,
-          routeName: 'AddressSearchScreen',
+          routeName: 'RiderHomeScreen',
           isSosActive: true,
         ),
         isFalse,
       );
       expect(
-        AdVisibilityPolicy.shouldShowBottomBanner(
+        AdVisibilityPolicy.shouldShowBannerAds(
+          role: UserRole.admin,
+          isAdminMode: true,
+          routeName: 'AdminDashboardScreen',
+        ),
+        isFalse,
+      );
+      for (final activeStatus in [
+        RideStatus.accepted,
+        RideStatus.driverArrived,
+        RideStatus.inProgress,
+      ]) {
+        expect(
+          AdVisibilityPolicy.shouldShowBannerAds(
+            role: UserRole.driver,
+            routeName: 'DriverHomeScreen',
+            tripStatus: activeStatus,
+            isDriverMode: true,
+          ),
+          isFalse,
+        );
+      }
+      expect(
+        AdVisibilityPolicy.shouldShowBannerAds(
           role: UserRole.driver,
-          routeName: 'WalletScreen',
-          tripStatus: RideStatus.inProgress,
+          routeName: 'DriverHomeScreen',
+          isNavigationActive: true,
           isDriverMode: true,
         ),
         isFalse,

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../../core/provider/custom_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/design_tokens.dart';
@@ -6,6 +7,7 @@ import '../../core/utils/currency_formatter.dart';
 import '../../domain/models/driver_profile_model.dart';
 import '../../providers/driver_provider.dart';
 import '../../services/driver_khata_service.dart';
+import '../common/native_ad_card_widget.dart';
 import '../common/staggered_animation.dart';
 import '../rider/ride_history_screen.dart';
 import '../view_models/driver_view_model.dart';
@@ -238,6 +240,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
                             builder: (_) => const RideHistoryScreen(),
                           ),
                         ),
+                      ),
+                      const NativeAdCardWidget(
+                        templateType: TemplateType.small,
+                        margin: EdgeInsets.only(top: 16),
                       ),
                     ],
                   ),

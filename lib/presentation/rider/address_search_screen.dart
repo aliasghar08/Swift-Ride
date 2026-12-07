@@ -13,7 +13,6 @@ import '../../services/map_service.dart';
 import '../common/prominent_disclosure_dialog.dart';
 import '../common/glass_container.dart';
 import '../common/skeleton.dart';
-import '../common/reserved_bottom_ad_bar.dart';
 import '../view_models/responsive_layout_helper.dart';
 
 /// Hybrid signal returned when rider chooses to select location on map.
@@ -724,15 +723,11 @@ class _AddressSearchScreenState extends State<AddressSearchScreen> {
     final c = AppColors.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final trimmed = _searchController.text.trim();
-    final viewInsets = MediaQuery.viewInsetsOf(context);
-    final isKeyboardOpen = viewInsets.bottom > 0;
     final responsive = ResponsiveLayoutHelper(context);
 
     return Scaffold(
       backgroundColor: c.canvas,
       resizeToAvoidBottomInset: true,
-      bottomNavigationBar:
-          isKeyboardOpen ? null : const ReservedBottomAdBar(isUtilityRoute: true),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,

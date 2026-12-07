@@ -32,13 +32,13 @@ void main() {
       expect(auth.currentUser.hasBeenOnlineAsDriver, isTrue);
     });
 
-    test('AdVisibilityPolicy hides bottom banner when Driver Mode is Online even without an active trip', () {
+    test('AdVisibilityPolicy shows bottom banner when Driver Mode is Online idle, hides when actively driving', () {
       expect(
         AdVisibilityPolicy.shouldShowAds(
           role: UserRole.driver,
           isDriverOnline: true,
         ),
-        isFalse,
+        isTrue,
       );
       expect(
         AdVisibilityPolicy.shouldShowBottomBanner(
@@ -46,15 +46,15 @@ void main() {
           isDriverOnline: true,
           isUtilityRoute: true,
         ),
-        isFalse,
+        isTrue,
       );
       expect(
         AdVisibilityPolicy.shouldShowBottomBanner(
           role: UserRole.driver,
-          isDriverOnline: false,
-          isUtilityRoute: true,
+          isDriverOnline: true,
+          isNavigationActive: true,
         ),
-        isTrue,
+        isFalse,
       );
     });
 

@@ -139,7 +139,7 @@ void main() {
 
       await tester.drag(
         find.text('Drag up for route guidance'),
-        const Offset(0, -100),
+        const Offset(0, -160),
       );
       await tester.pumpAndSettle();
 

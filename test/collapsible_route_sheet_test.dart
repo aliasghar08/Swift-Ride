@@ -59,7 +59,7 @@ void main() {
         // Drag upward to expand
         await tester.drag(
           find.text('Drag up to see route details'),
-          const Offset(0, -100),
+          const Offset(0, -160),
         );
         await tester.pumpAndSettle();
 
@@ -71,7 +71,7 @@ void main() {
         // Drag downward to collapse
         await tester.drag(
           find.text('Drag down to collapse'),
-          const Offset(0, 100),
+          const Offset(0, 160),
         );
         await tester.pumpAndSettle();
 
@@ -125,6 +125,45 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Drag up to see route details'), findsOneWidget);
       expect(find.text('Expanded Route Details'), findsNothing);
+    });
+
+    testWidgets('supports intermediate finger-tracking drag and initialExpanded',
+        (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: CollapsibleRouteSheet(
+                    initialExpanded: true,
+                    compactTitle: 'Car • PKR 200',
+                    expandedChild: Text('Vehicle Cards Visible'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Starts expanded when initialExpanded == true
+      expect(find.text('Vehicle Cards Visible'), findsOneWidget);
+      expect(find.text('Drag down to collapse'), findsOneWidget);
+
+      // Drag down halfway and hold -> intermediate state before release
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('Drag down to collapse')),
+      );
+      await gesture.moveBy(const Offset(0, 60));
+      await tester.pump();
+      expect(find.text('Vehicle Cards Visible'), findsOneWidget);
+      await gesture.up();
+      await tester.pumpAndSettle();
     });
   });
 }

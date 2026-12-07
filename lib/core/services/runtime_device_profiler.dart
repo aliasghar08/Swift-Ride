@@ -104,8 +104,12 @@ class RuntimeDeviceProfiler extends ChangeNotifier with WidgetsBindingObserver {
         DevicePerformanceTier.survival => 0.0,
       };
 
+  /// Gates ONLY infinite background loops (e.g., PulsingGlowWidget, shimmer).
+  /// Interactive user-triggered transitions (CollapsibleRouteSheet, vehicle cards)
+  /// must remain active regardless of this flag.
   bool get enableContinuousAnimations =>
       _tier != DevicePerformanceTier.survival;
+  bool get enableDecorativeAnimations => enableContinuousAnimations;
   bool get enable3dMapBuildings => _tier == DevicePerformanceTier.ultra;
 
   int get maxPolylinePoints {

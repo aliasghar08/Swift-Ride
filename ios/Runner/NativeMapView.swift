@@ -1,3 +1,4 @@
+import CoreLocation
 import Flutter
 import UIKit
 import GoogleMaps
@@ -178,9 +179,17 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
         }
 
         if let existing = markers[id] {
-          // Update in-place to prevent flicker/texture tear
+          // Smooth 250ms glide for moving vehicle markers (< 150m), instant otherwise
+          let isVehicleMarker = id == "driver_self" || id.hasPrefix("driver_") || id == "location_puck" || id == "user_location"
+          let dist = CLLocation(latitude: existing.position.latitude, longitude: existing.position.longitude)
+            .distance(from: CLLocation(latitude: targetCoord.latitude, longitude: targetCoord.longitude))
           CATransaction.begin()
-          CATransaction.setDisableActions(true)
+          if isVehicleMarker && dist >= 1.0 && dist < 150.0 {
+            CATransaction.setAnimationDuration(0.25)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .linear))
+          } else {
+            CATransaction.setDisableActions(true)
+          }
           if existing.position.latitude != targetCoord.latitude || existing.position.longitude != targetCoord.longitude {
             existing.position = targetCoord
           }

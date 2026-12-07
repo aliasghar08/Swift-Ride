@@ -2186,6 +2186,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
 
     return CollapsibleRouteSheet(
       resetKey: 'fare_${_viewModel.dropoffLocation?.address ?? ''}',
+      initialExpanded: true,
       maxWidth: layout.maxCardWidth,
       horizontalPadding: layout.horizontalPadding,
       compactTitle:
@@ -3565,8 +3566,8 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   onTap: () => _viewModel.selectVehicleType(type),
                   borderRadius: BorderRadius.circular(16),
                   child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOut,
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
                     padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
                     decoration: BoxDecoration(
                       color: isSelected

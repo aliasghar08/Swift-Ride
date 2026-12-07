@@ -1,8 +1,11 @@
 package com.dartnexuslab.swiftride
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
+import android.location.Location
 import android.view.View
+import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.GoogleMap
@@ -43,6 +46,7 @@ class NativeMapView(
     private var googleMap: GoogleMap? = null
     private val markers = mutableMapOf<String, Marker>()
     private val markerHues = mutableMapOf<String, Float>()
+    private val markerAnimators = mutableMapOf<String, ValueAnimator>()
     private val polylines = mutableMapOf<String, Polyline>()
 
     private val initialLat = (args?.get("initialLat") as? Number)?.toDouble() ?: 31.2785
@@ -203,11 +207,46 @@ class NativeMapView(
                         val existing = markers[id]
                         if (existing != null) {
                             // In-place update to prevent flicker/texture re-allocation
-                            if (existing.position != newPosition) {
-                                existing.position = newPosition
-                            }
-                            if (existing.rotation != rotation) {
-                                existing.rotation = rotation
+                            val startPos = existing.position
+                            val startRot = existing.rotation
+                            val isVehicleMarker = id == "driver_self" ||
+                                id.startsWith("driver_") ||
+                                id == "location_puck" ||
+                                id == "user_location"
+                            val distResult = FloatArray(1)
+                            Location.distanceBetween(
+                                startPos.latitude,
+                                startPos.longitude,
+                                newPosition.latitude,
+                                newPosition.longitude,
+                                distResult
+                            )
+                            val distM = distResult[0]
+
+                            if (isVehicleMarker && distM in 1.0f..150.0f) {
+                                markerAnimators.remove(id)?.cancel()
+                                val deltaRot = ((rotation - startRot + 540.0f) % 360.0f) - 180.0f
+                                val animator = ValueAnimator.ofFloat(0.0f, 1.0f).apply {
+                                    duration = 250L
+                                    interpolator = LinearInterpolator()
+                                    addUpdateListener { anim ->
+                                        val f = anim.animatedValue as Float
+                                        val curLat = startPos.latitude + (newPosition.latitude - startPos.latitude) * f
+                                        val curLng = startPos.longitude + (newPosition.longitude - startPos.longitude) * f
+                                        existing.position = LatLng(curLat, curLng)
+                                        existing.rotation = (startRot + deltaRot * f + 360.0f) % 360.0f
+                                    }
+                                }
+                                markerAnimators[id] = animator
+                                animator.start()
+                            } else {
+                                markerAnimators.remove(id)?.cancel()
+                                if (startPos != newPosition) {
+                                    existing.position = newPosition
+                                }
+                                if (startRot != rotation) {
+                                    existing.rotation = rotation
+                                }
                             }
                             if (existing.title != title) {
                                 existing.title = title
@@ -240,6 +279,7 @@ class NativeMapView(
                     // Remove stale markers not in the new list
                     val staleIds = markers.keys.filter { it !in incomingIds }
                     for (staleId in staleIds) {
+                        markerAnimators.remove(staleId)?.cancel()
                         markers.remove(staleId)?.remove()
                         markerHues.remove(staleId)
                     }

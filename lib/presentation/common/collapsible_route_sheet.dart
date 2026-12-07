@@ -4,12 +4,12 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/design_tokens.dart';
 import 'adaptive_ask_ai_button.dart';
 
-/// Reusable, GPU-safe glassmorphic bottom sheet that starts collapsed (~82dp)
-/// so 85%+ of the navigation map stays unobstructed by default.
+/// Reusable, GPU-safe glassmorphic bottom sheet that supports continuous
+/// finger-tracking drag physics and smooth `Curves.easeOutCubic` settling.
 ///
-/// Dragging upward or tapping the handle bar expands the sheet smoothly into a
-/// scrollable detail drawer. Whenever [resetKey] changes (e.g., new ride offer
-/// or trip phase), the sheet automatically resets to its collapsed state.
+/// Defaults to collapsed (~82dp) so 85%+ of the navigation map stays
+/// unobstructed by default, or can start expanded via [initialExpanded].
+/// Whenever [resetKey] changes, the sheet resets to its initial state.
 class CollapsibleRouteSheet extends StatefulWidget {
   /// Compact 1-line primary summary shown in the collapsed bar (e.g. "PKR 85 • 2.5 km").
   final String compactTitle;
@@ -33,17 +33,20 @@ class CollapsibleRouteSheet extends StatefulWidget {
   /// Defaults to `'Drag up to see route details'`.
   final String dragUpCue;
 
-  /// Key used to reset the sheet back to collapsed whenever a new ride,
+  /// Key used to reset the sheet back to [initialExpanded] whenever a new ride,
   /// offer, or trip phase begins.
   final String? resetKey;
 
   /// Whether the sheet starts expanded. Defaults to `false` (collapsed).
+  final bool initialExpanded;
+
+  /// Alias for [initialExpanded] kept for backward compatibility.
   final bool initiallyExpanded;
 
   /// Optional maximum width constraint (e.g. for tablet/desktop layouts).
   final double? maxWidth;
 
-  /// Optional maximum expanded height. Capped at `MediaQuery.sizeOf(context).height * 0.58`.
+  /// Optional maximum expanded height. Capped at `MediaQuery.sizeOf(context).height * 0.62`.
   final double? maxExpandedHeight;
 
   /// Horizontal padding inside the sheet.
@@ -62,6 +65,7 @@ class CollapsibleRouteSheet extends StatefulWidget {
     required this.expandedChild,
     this.dragUpCue = 'Drag up to see route details',
     this.resetKey,
+    this.initialExpanded = false,
     this.initiallyExpanded = false,
     this.maxWidth,
     this.maxExpandedHeight,
@@ -75,45 +79,85 @@ class CollapsibleRouteSheet extends StatefulWidget {
 
 class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
     with SingleTickerProviderStateMixin {
-  late bool _isExpanded;
-  double _dragDeltaY = 0.0;
+  late final AnimationController _controller;
+  late final CurvedAnimation _curved;
+  bool _isDragging = false;
+  double _dragStartValue = 0.0;
+
+  bool get _defaultExpanded => widget.initialExpanded || widget.initiallyExpanded;
+
+  /// Exposed for testing intermediate drag progress (`0.0` .. `1.0`).
+  @visibleForTesting
+  double get progress => _controller.value;
 
   @override
   void initState() {
     super.initState();
-    _isExpanded = widget.initiallyExpanded;
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+      reverseDuration: const Duration(milliseconds: 220),
+      value: _defaultExpanded ? 1.0 : 0.0,
+    );
+    _curved = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeOutCubic,
+    );
   }
 
   @override
   void didUpdateWidget(covariant CollapsibleRouteSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.resetKey != oldWidget.resetKey && !widget.initiallyExpanded) {
-      _isExpanded = false;
+    if (widget.resetKey != oldWidget.resetKey) {
+      _isDragging = false;
+      _controller.value = _defaultExpanded ? 1.0 : 0.0;
     }
   }
 
-  void _setExpanded(bool expanded) {
-    if (_isExpanded == expanded) return;
+  @override
+  void dispose() {
+    _curved.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _toggleExpanded() {
+    _isDragging = false;
     HapticFeedback.selectionClick();
-    setState(() => _isExpanded = expanded);
+    if (_controller.value >= 0.5) {
+      _controller.reverse();
+    } else {
+      _controller.forward();
+    }
   }
 
   void _handleDragStart(DragStartDetails _) {
-    _dragDeltaY = 0.0;
+    _controller.stop();
+    _dragStartValue = _controller.value;
+    setState(() => _isDragging = true);
   }
 
-  void _handleDragUpdate(DragUpdateDetails details) {
-    _dragDeltaY += details.delta.dy;
+  void _handleDragUpdate(DragUpdateDetails details, double dragRange) {
+    final next = (_controller.value - details.delta.dy / dragRange).clamp(0.0, 1.0);
+    _controller.value = next;
   }
 
   void _handleDragEnd(DragEndDetails details) {
     final velocity = details.primaryVelocity ?? 0.0;
-    if (!_isExpanded && (_dragDeltaY < -20.0 || velocity < -150.0)) {
-      _setExpanded(true);
-    } else if (_isExpanded && (_dragDeltaY > 20.0 || velocity > 150.0)) {
-      _setExpanded(false);
+    setState(() => _isDragging = false);
+    HapticFeedback.selectionClick();
+    final isOpeningDrag = _controller.value >= _dragStartValue;
+    final shouldExpand = velocity < -150.0 ||
+        (velocity <= 150.0 &&
+            (isOpeningDrag
+                ? _controller.value >= 0.4
+                : _controller.value > 0.65));
+    if (shouldExpand) {
+      _controller.forward();
+    } else {
+      _controller.reverse();
     }
-    _dragDeltaY = 0.0;
   }
 
   @override
@@ -125,6 +169,7 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
     final effectiveMaxHeight = widget.maxExpandedHeight != null
         ? widget.maxExpandedHeight!.clamp(160.0, maxCap)
         : maxCap;
+    final dragRange = (effectiveMaxHeight - 82.0).clamp(120.0, 420.0);
 
     return Align(
       alignment: Alignment.bottomCenter,
@@ -134,164 +179,195 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
         ),
         child: MeasureSize(
           onChange: (size) => widget.onHeightChanged?.call(size.height),
-          child: Container(
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xF7111827) : const Color(0xFAFFFFFF),
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(24),
-              ),
-              border: Border.all(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.14)
-                    : Colors.black.withValues(alpha: 0.08),
-                width: 1.0,
-              ),
-              boxShadow: isDark
-                  ? AppTheme.darkElevation
-                  : AppTheme.premiumElevation,
-            ),
-            child: AnimatedSize(
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.bottomCenter,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Drag & tap handle header
-                  GestureDetector(
-                    behavior: HitTestBehavior.deferToChild,
-                    onTap: () => _setExpanded(!_isExpanded),
-                    onVerticalDragStart: _handleDragStart,
-                    onVerticalDragUpdate: _handleDragUpdate,
-                    onVerticalDragEnd: _handleDragEnd,
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        widget.horizontalPadding,
-                        8,
-                        widget.horizontalPadding,
-                        _isExpanded ? 6 : 10,
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // Centered drag pill (40x4dp)
-                          Center(
-                            child: Container(
-                              width: 40,
-                              height: 4,
-                              decoration: BoxDecoration(
-                                color: isDark
-                                    ? Colors.white.withValues(alpha: 0.28)
-                                    : Colors.black.withValues(alpha: 0.22),
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 5),
-                          // Up/down chevron + explicit instruction cue
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                _isExpanded
-                                    ? Icons.keyboard_arrow_down_rounded
-                                    : Icons.keyboard_arrow_up_rounded,
-                                size: 16,
-                                color: AppTheme.accentCyan,
-                              ),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: Text(
-                                  _isExpanded
-                                      ? 'Drag down to collapse'
-                                      : widget.dragUpCue,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: c.textMuted,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (!_isExpanded) ...[
-                            const SizedBox(height: 6),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Semantics(
-                                        liveRegion: widget.compactTitleLiveRegion,
-                                        label: widget.compactTitleSemanticsLabel,
-                                        child: Text(
-                                          widget.compactTitle,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: c.textPrimary,
-                                            fontWeight: FontWeight.w800,
-                                            fontSize: 13.5,
-                                          ),
-                                        ),
-                                      ),
-                                      if (widget.compactSubtitle != null &&
-                                          widget
-                                              .compactSubtitle!
-                                              .isNotEmpty) ...[
-                                        const SizedBox(height: 1),
-                                        Text(
-                                          widget.compactSubtitle!,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: c.textMuted,
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                                if (widget.compactAction != null) ...[
-                                  const SizedBox(width: 10),
-                                  widget.compactAction!,
-                                ],
-                              ],
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
+          child: AnimatedBuilder(
+            animation: _controller,
+            builder: (context, _) {
+              final t = _isDragging ? _controller.value : _curved.value;
+              final isExpandedVisual = t >= 0.5;
+              final collapsedOpacity = (1.0 - t * 2.5).clamp(0.0, 1.0);
+
+              return Container(
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? const Color(0xF7111827)
+                      : const Color(0xFAFFFFFF),
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(24),
                   ),
-                  // Scrollable expanded body
-                  if (_isExpanded)
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxHeight: effectiveMaxHeight - 52,
-                      ),
-                      child: SingleChildScrollView(
-                        physics: const BouncingScrollPhysics(),
+                  border: Border.all(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.14)
+                        : Colors.black.withValues(alpha: 0.08),
+                    width: 1.0,
+                  ),
+                  boxShadow: isDark
+                      ? AppTheme.darkElevation
+                      : AppTheme.premiumElevation,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Drag & tap handle header
+                    GestureDetector(
+                      behavior: HitTestBehavior.deferToChild,
+                      onTap: _toggleExpanded,
+                      onVerticalDragStart: _handleDragStart,
+                      onVerticalDragUpdate: (d) => _handleDragUpdate(d, dragRange),
+                      onVerticalDragEnd: _handleDragEnd,
+                      child: Padding(
                         padding: EdgeInsets.fromLTRB(
                           widget.horizontalPadding,
-                          0,
+                          8,
                           widget.horizontalPadding,
-                          12,
+                          isExpandedVisual ? 6 : 10,
                         ),
-                        child: widget.expandedChild,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Centered drag pill (40x4dp)
+                            Center(
+                              child: Container(
+                                width: 40,
+                                height: 4,
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.28)
+                                      : Colors.black.withValues(alpha: 0.22),
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            // Up/down chevron + explicit instruction cue
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  isExpandedVisual
+                                      ? Icons.keyboard_arrow_down_rounded
+                                      : Icons.keyboard_arrow_up_rounded,
+                                  size: 16,
+                                  color: AppTheme.accentCyan,
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    isExpandedVisual
+                                        ? 'Drag down to collapse'
+                                        : widget.dragUpCue,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: c.textMuted,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (collapsedOpacity > 0.01)
+                              ClipRect(
+                                child: Align(
+                                  alignment: Alignment.topCenter,
+                                  heightFactor: (1.0 - t).clamp(0.0, 1.0),
+                                  child: Opacity(
+                                    opacity: collapsedOpacity,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(top: 6),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Semantics(
+                                                  liveRegion: widget
+                                                      .compactTitleLiveRegion,
+                                                  label: widget
+                                                      .compactTitleSemanticsLabel,
+                                                  child: Text(
+                                                    widget.compactTitle,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      color: c.textPrimary,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      fontSize: 13.5,
+                                                    ),
+                                                  ),
+                                                ),
+                                                if (widget.compactSubtitle !=
+                                                        null &&
+                                                    widget.compactSubtitle!
+                                                        .isNotEmpty) ...[
+                                                  const SizedBox(height: 1),
+                                                  Text(
+                                                    widget.compactSubtitle!,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      color: c.textMuted,
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.w500,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ],
+                                            ),
+                                          ),
+                                          if (widget.compactAction != null) ...[
+                                            const SizedBox(width: 10),
+                                            widget.compactAction!,
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
-                ],
-              ),
-            ),
+                    // Continuously animated scrollable expanded body
+                    if (t > 0.0)
+                      ClipRect(
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          heightFactor: t.clamp(0.0, 1.0),
+                          child: Opacity(
+                            opacity: t.clamp(0.0, 1.0),
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxHeight: effectiveMaxHeight - 52,
+                              ),
+                              child: SingleChildScrollView(
+                                physics: const BouncingScrollPhysics(),
+                                padding: EdgeInsets.fromLTRB(
+                                  widget.horizontalPadding,
+                                  0,
+                                  widget.horizontalPadding,
+                                  12,
+                                ),
+                                child: widget.expandedChild,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
           ),
         ),
       ),

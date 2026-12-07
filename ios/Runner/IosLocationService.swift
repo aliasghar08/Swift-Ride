@@ -1,5 +1,6 @@
 import Flutter
 import CoreLocation
+import CoreMotion
 import Foundation
 import UIKit
 
@@ -7,8 +8,10 @@ import UIKit
 /// Mirrors Android's NativeLocationService.kt architecture.
 public class IosLocationService: NSObject, CLLocationManagerDelegate {
     private let locationManager = CLLocationManager()
+    private let motionManager = CMMotionManager()
     private var lastKnownLocation: CLLocation?
     private var pendingLocationRequests: [(id: UUID, result: FlutterResult)] = []
+    private var isDeviceVibratingOrMoving: Bool = false
 
     // Method channels retained strongly
     private var channel1: FlutterMethodChannel?
@@ -236,11 +239,14 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
             }
             result([
                 "manufacturer": "apple",
+                "manufacturerDisplayName": "Apple",
+                "oemFamily": "stock",
                 "model": UIDevice.current.model,
                 "sdkInt": 0,
                 "isTranssionXos": false,
                 "isAggressiveOem": false,
                 "isLocationEnabled": servicesEnabled,
+                "isGoogleLocationAccuracyEnabled": false,
                 "isDeviceOnlyMode": false,
                 "isGooglePlayServicesAvailable": false,
                 "isPermissionPermanentlyDenied": permanentlyDenied,
@@ -248,11 +254,28 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
                 "networkProviderEnabled": servicesEnabled,
                 "hasFineLocation": authorized && !isApproximate,
                 "hasCoarseLocation": authorized,
+                "hasCoarseOnlyLocation": isApproximate,
                 "isApproximateOnly": isApproximate,
                 "isIgnoringBatteryOptimizations": true,
+                "iosReducedAccuracy": isApproximate,
             ])
 
-        case "openAppSettings", "openLocationSettings", "promptLocationAccuracy":
+        case "promptLocationAccuracy":
+            if #available(iOS 14.0, *), locationManager.accuracyAuthorization == .reducedAccuracy {
+                locationManager.requestTemporaryFullAccuracyAuthorization(withPurposeKey: "NavigationAccuracy") { _ in
+                    result(self.locationManager.accuracyAuthorization == .fullAccuracy)
+                }
+            } else if let url = URL(string: UIApplication.openSettingsURLString) {
+                DispatchQueue.main.async {
+                    UIApplication.shared.open(url, options: [:]) { opened in
+                        result(opened)
+                    }
+                }
+            } else {
+                result(false)
+            }
+
+        case "openAppSettings", "openLocationSettings":
             if let url = URL(string: UIApplication.openSettingsURLString) {
                 DispatchQueue.main.async {
                     UIApplication.shared.open(url, options: [:]) { opened in
@@ -302,6 +325,14 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
         if authorized {
             manager.startUpdatingLocation()
             manager.requestLocation()
+            if motionManager.isDeviceMotionAvailable && !motionManager.isDeviceMotionActive {
+                motionManager.deviceMotionUpdateInterval = 0.5
+                motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+                    guard let accel = motion?.userAcceleration else { return }
+                    let mag = sqrt(accel.x * accel.x + accel.y * accel.y + accel.z * accel.z)
+                    self?.isDeviceVibratingOrMoving = mag > 0.05
+                }
+            }
             if let loc = manager.location, loc.horizontalAccuracy >= 0 {
                 lastKnownLocation = loc
                 resolvePendingLocationRequests(with: loc)
@@ -354,6 +385,7 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
             "speed": loc.speed >= 0 ? loc.speed : 0.0,
             "altitude": loc.altitude,
             "accuracy": loc.horizontalAccuracy,
+            "provider": "corelocation",
             "timestamp": loc.timestamp.timeIntervalSince1970 * 1000.0,
             "isMock": isMock,
         ]

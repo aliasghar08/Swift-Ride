@@ -12,6 +12,10 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.location.Address
 import android.location.Geocoder
 import android.location.Location
@@ -62,13 +66,24 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 4. 4-hour stationary auto-sleep safety cutoff.
  * 5. MethodChannel API for permissions, fast-fix geolocation, and native geocoding.
  */
-class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
+class NativeLocationService() : Service(), MethodChannel.MethodCallHandler, SensorEventListener {
 
     private var fusedClientInternal: FusedLocationProviderClient? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var locationCallback: LocationCallback? = null
     private var continuousLocationManagerListener: android.location.LocationListener? = null
+    private var networkLocationListener: android.location.LocationListener? = null
+    private var sensorManager: SensorManager? = null
+    private var linearAccelSensor: Sensor? = null
+    @Volatile
+    private var lastMotionSensorTimestamp: Long = 0L
+    @Volatile
+    private var isDeviceVibratingOrMoving: Boolean = false
+    private var lastValidGnssTimestamp: Long = 0L
+    private var hasValidGnssFix: Boolean = false
+    private var isNetworkFusionActive: Boolean = false
+    private var lastNetworkAnchor: Location? = null
     private var lastSignificantMoveTimestamp: Long = System.currentTimeMillis()
     private var lastSignificantLocation: Location? = null
     private var lastFirestoreSyncLocation: Location? = null
@@ -353,18 +368,18 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
         val (priority, interval, minDistance) = when (targetTier) {
             TIER_ACTIVE_TRIP -> Triple(
                 Priority.PRIORITY_HIGH_ACCURACY,
+                2500L,
+                5f
+            )
+            TIER_ONLINE_MOVING -> Triple(
+                Priority.PRIORITY_HIGH_ACCURACY,
                 3000L,
                 10f
             )
-            TIER_ONLINE_MOVING -> Triple(
-                Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-                10000L,
-                20f
-            )
             TIER_STATIONARY -> Triple(
                 Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-                45000L,
-                30f
+                30000L,
+                25f
             )
             else -> Triple(
                 Priority.PRIORITY_BALANCED_POWER_ACCURACY,
@@ -398,6 +413,9 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
         } catch (_: Exception) {}
 
         // Parallel fallback via LocationManager for aggressive OEMs (Infinix, Xiaomi, etc.)
+        // Demand-gated Network policy: GPS_PROVIDER runs when not stationary;
+        // NETWORK_PROVIDER is enabled ONLY for cold start, >45s atRest battery saver,
+        // or >5s GNSS dropout.
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         if (lm != null) {
             val lmListener = object : android.location.LocationListener {
@@ -414,24 +432,121 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
             continuousLocationManagerListener = lmListener
             try {
                 @Suppress("MissingPermission")
-                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                if (targetTier != TIER_STATIONARY && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                     lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, interval, minDistance, lmListener, Looper.getMainLooper())
                 }
-                @Suppress("MissingPermission")
-                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, interval, minDistance, lmListener, Looper.getMainLooper())
-                }
             } catch (_: Exception) {}
+
+            // Cold start or stationary battery saver -> enable demand-gated network fusion
+            if (!hasValidGnssFix || targetTier == TIER_STATIONARY) {
+                enableNetworkFusion(
+                    lm,
+                    intervalMs = if (targetTier == TIER_STATIONARY) 30000L else 3000L,
+                    minDistanceM = if (targetTier == TIER_STATIONARY) 25f else 0f
+                )
+            }
+        }
+        registerLinearAccelerationSensor(ctx)
+    }
+
+    private fun enableNetworkFusion(lm: LocationManager, intervalMs: Long, minDistanceM: Float) {
+        if (isNetworkFusionActive) return
+        try {
+            if (!lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) return
+            val netListener = object : android.location.LocationListener {
+                override fun onLocationChanged(loc: Location) {
+                    lastNetworkAnchor = loc
+                    if (isValidFix(loc, maxAccuracyMeters = 150f)) {
+                        handleNewLocation(loc)
+                    }
+                }
+                override fun onProviderEnabled(p: String) {}
+                override fun onProviderDisabled(p: String) {}
+                @Deprecated("Deprecated in Java")
+                override fun onStatusChanged(p: String?, s: Int, e: android.os.Bundle?) {}
+            }
+            networkLocationListener = netListener
+            @Suppress("MissingPermission")
+            lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, intervalMs, minDistanceM, netListener, Looper.getMainLooper())
+            isNetworkFusionActive = true
+        } catch (_: Exception) {}
+    }
+
+    private fun disableNetworkFusion(lm: LocationManager?) {
+        if (!isNetworkFusionActive) return
+        try {
+            networkLocationListener?.let { lm?.removeUpdates(it) }
+        } catch (_: Exception) {}
+        networkLocationListener = null
+        isNetworkFusionActive = false
+    }
+
+    private fun registerLinearAccelerationSensor(ctx: Context) {
+        try {
+            if (sensorManager == null) {
+                sensorManager = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                linearAccelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+            }
+            linearAccelSensor?.let { sensor ->
+                sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+            }
+        } catch (_: Exception) {}
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event?.sensor?.type != Sensor.TYPE_LINEAR_ACCELERATION) return
+        val ax = event.values[0]
+        val ay = event.values[1]
+        val az = event.values[2]
+        val magnitude = kotlin.math.sqrt((ax * ax + ay * ay + az * az).toDouble())
+        val now = System.currentTimeMillis()
+        if (magnitude > 0.45) {
+            lastMotionSensorTimestamp = now
+            isDeviceVibratingOrMoving = true
+            if (currentTier == TIER_STATIONARY) {
+                lastSignificantMoveTimestamp = now
+                mainHandler.post { applyAdaptiveLocationRequest() }
+            }
+        } else if (now - lastMotionSensorTimestamp > 3000L) {
+            isDeviceVibratingOrMoving = false
         }
     }
 
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
     private fun isStationary(): Boolean {
         val elapsed = System.currentTimeMillis() - lastSignificantMoveTimestamp
-        return elapsed > 60_000L
+        return elapsed > 45_000L
     }
 
     private fun handleNewLocation(loc: Location) {
         val now = System.currentTimeMillis()
+        val ctx = getActiveContext()
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val isGnssHealthy = loc.provider != LocationManager.NETWORK_PROVIDER && loc.accuracy <= 25f
+
+        if (isGnssHealthy) {
+            hasValidGnssFix = true
+            lastValidGnssTimestamp = now
+            // Turn OFF Network fusion the moment healthy GNSS <= 25m locks while moving/crawling
+            if (currentTier != TIER_STATIONARY && isNetworkFusionActive) {
+                disableNetworkFusion(lm)
+            }
+        } else if (currentTier != TIER_STATIONARY && lastValidGnssTimestamp > 0L && (now - lastValidGnssTimestamp) > 5000L) {
+            // Urban canyon / satellite dropout (>5s stale GNSS) -> temporary Network bridge
+            if (lm != null && !isNetworkFusionActive) {
+                enableNetworkFusion(lm, intervalMs = 3000L, minDistanceM = 5f)
+            }
+        }
+
+        // Indoor multipath anchor: suppress 30-60m reflection spikes while atRest
+        val netAnchor = lastNetworkAnchor
+        if (currentTier == TIER_STATIONARY && loc.provider == LocationManager.GPS_PROVIDER && loc.accuracy > 25f && netAnchor != null) {
+            if (loc.distanceTo(netAnchor) < 20f) {
+                loc.speed = 0f
+            }
+        }
+
         val lastSignificant = lastSignificantLocation
 
         // Suppress redundant rapid callbacks from dual-engine race
@@ -445,7 +560,7 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
             lastSignificantMoveTimestamp = now
         } else {
             val dist = loc.distanceTo(lastSignificant)
-            if (dist >= 15f) {
+            if (dist >= 25f) {
                 lastSignificantLocation = loc
                 lastSignificantMoveTimestamp = now
                 if (currentTier == TIER_STATIONARY) {
@@ -467,8 +582,8 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
                     return
                 }
 
-                // Stationary (>60s with <15m displacement): drop to passive 45s interval
-                if (!hasActiveRide && elapsed > 60_000L && currentTier != TIER_STATIONARY) {
+                // Confirmed atRest (>45s with <25m displacement): drop to low-power Network/Balanced watch
+                if (!hasActiveRide && elapsed > 45_000L && currentTier != TIER_STATIONARY) {
                     applyAdaptiveLocationRequest()
                 }
             }
@@ -583,6 +698,13 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
             } catch (_: Exception) {}
         }
         continuousLocationManagerListener = null
+
+        val lm = getActiveContext().getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        disableNetworkFusion(lm)
+        try {
+            sensorManager?.unregisterListener(this)
+        } catch (_: Exception) {}
+        isDeviceVibratingOrMoving = false
     }
 
     fun stopContinuousUpdates() {
@@ -1187,13 +1309,25 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
             true
         }
 
+        val oemFamily = when {
+            isTranssion -> "transsion"
+            listOf("xiaomi", "redmi", "poco").contains(manufacturer) -> "xiaomi"
+            listOf("oppo", "realme", "oneplus").contains(manufacturer) -> "oppo_realme"
+            listOf("vivo", "iqoo").contains(manufacturer) -> "vivo"
+            manufacturer == "samsung" -> "samsung"
+            else -> "stock"
+        }
+
         return mapOf(
             "manufacturer" to manufacturer,
+            "manufacturerDisplayName" to Build.MANUFACTURER,
+            "oemFamily" to oemFamily,
             "model" to Build.MODEL,
             "sdkInt" to Build.VERSION.SDK_INT,
             "isTranssionXos" to isTranssion,
             "isAggressiveOem" to isAggressive,
             "isLocationEnabled" to locationEnabled,
+            "isGoogleLocationAccuracyEnabled" to (networkEnabled || !deviceOnlyMode),
             "isDeviceOnlyMode" to deviceOnlyMode,
             "isGooglePlayServicesAvailable" to playServicesAvailable,
             "isPermissionPermanentlyDenied" to permanentlyDenied,
@@ -1201,8 +1335,10 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
             "networkProviderEnabled" to networkEnabled,
             "hasFineLocation" to hasFine,
             "hasCoarseLocation" to hasCoarse,
+            "hasCoarseOnlyLocation" to isApprox,
             "isApproximateOnly" to isApprox,
-            "isIgnoringBatteryOptimizations" to isIgnoringBattery
+            "isIgnoringBatteryOptimizations" to isIgnoringBattery,
+            "iosReducedAccuracy" to false
         )
     }
 
@@ -1282,7 +1418,13 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
             "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"
         )))
 
-        // 5. Universal Fallback: App Details Settings
+        // 5. Samsung (OneUI Device Care)
+        candidateIntents.add(Intent().setComponent(android.content.ComponentName(
+            "com.samsung.android.lool",
+            "com.samsung.android.sm.ui.battery.BatteryActivity"
+        )))
+
+        // 6. Universal Fallback: App Details Settings
         val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.parse("package:$pkg")
         }
@@ -1331,6 +1473,8 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler {
             "speed" to loc.speed.toDouble(),
             "altitude" to loc.altitude,
             "accuracy" to loc.accuracy.toDouble(),
+            "provider" to (loc.provider ?: "fused"),
+            "isDeviceVibratingOrMoving" to isDeviceVibratingOrMoving,
             "timestamp" to loc.time.toDouble(),
             "isMock" to if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) loc.isMock else false
         )

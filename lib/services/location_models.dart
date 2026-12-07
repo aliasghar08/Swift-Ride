@@ -20,11 +20,24 @@ class NativeLocationPoint {
   });
 }
 
+enum VehicleMotionState { atRest, crawling, moving }
+
+enum NetworkFusionReason {
+  none,
+  coldStart,
+  atRestBatterySaver,
+  urbanCanyonDropout,
+  indoorMultipathAnchor,
+}
+
 class LocationUpdate {
   final double latitude;
   final double longitude;
   final double heading;
   final double speed;
+  final double? accuracy;
+  final String? provider;
+  final bool isDeviceVibratingOrMoving;
   final String geohash;
   final DateTime timestamp;
 
@@ -33,6 +46,9 @@ class LocationUpdate {
     required this.longitude,
     required this.heading,
     this.speed = 0.0,
+    this.accuracy,
+    this.provider,
+    this.isDeviceVibratingOrMoving = false,
     required this.geohash,
     required this.timestamp,
   });
@@ -99,8 +115,13 @@ class OemLocationDiagnostics {
   final bool networkProviderEnabled;
   final bool hasFineLocation;
   final bool hasCoarseLocation;
+  final bool hasCoarseOnlyLocation;
   final bool isApproximateOnly;
   final bool isIgnoringBatteryOptimizations;
+  final bool isGoogleLocationAccuracyEnabled;
+  final String oemFamily;
+  final String manufacturerDisplayName;
+  final bool iosReducedAccuracy;
 
   const OemLocationDiagnostics({
     this.manufacturer = '',
@@ -116,12 +137,20 @@ class OemLocationDiagnostics {
     this.networkProviderEnabled = true,
     this.hasFineLocation = true,
     this.hasCoarseLocation = true,
+    this.hasCoarseOnlyLocation = false,
     this.isApproximateOnly = false,
     this.isIgnoringBatteryOptimizations = true,
+    this.isGoogleLocationAccuracyEnabled = true,
+    this.oemFamily = 'stock',
+    this.manufacturerDisplayName = '',
+    this.iosReducedAccuracy = false,
   });
 
   factory OemLocationDiagnostics.fromMap(Map<String, dynamic>? map) {
     if (map == null) return const OemLocationDiagnostics();
+    final isApprox = (map['isApproximateOnly'] as bool?) ??
+        (map['hasCoarseOnlyLocation'] as bool?) ??
+        false;
     return OemLocationDiagnostics(
       manufacturer: (map['manufacturer'] as String?)?.toLowerCase().trim() ?? '',
       model: (map['model'] as String?) ?? '',
@@ -138,9 +167,15 @@ class OemLocationDiagnostics {
       networkProviderEnabled: (map['networkProviderEnabled'] as bool?) ?? true,
       hasFineLocation: (map['hasFineLocation'] as bool?) ?? true,
       hasCoarseLocation: (map['hasCoarseLocation'] as bool?) ?? true,
-      isApproximateOnly: (map['isApproximateOnly'] as bool?) ?? false,
+      hasCoarseOnlyLocation: isApprox,
+      isApproximateOnly: isApprox,
       isIgnoringBatteryOptimizations:
           (map['isIgnoringBatteryOptimizations'] as bool?) ?? true,
+      isGoogleLocationAccuracyEnabled:
+          (map['isGoogleLocationAccuracyEnabled'] as bool?) ?? true,
+      oemFamily: (map['oemFamily'] as String?) ?? 'stock',
+      manufacturerDisplayName: (map['manufacturerDisplayName'] as String?) ?? '',
+      iosReducedAccuracy: (map['iosReducedAccuracy'] as bool?) ?? false,
     );
   }
 

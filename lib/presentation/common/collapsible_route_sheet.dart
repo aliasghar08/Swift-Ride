@@ -121,7 +121,7 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
     final c = AppColors.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final screenHeight = MediaQuery.sizeOf(context).height;
-    final maxCap = screenHeight * 0.58;
+    final maxCap = screenHeight * 0.62;
     final effectiveMaxHeight = widget.maxExpandedHeight != null
         ? widget.maxExpandedHeight!.clamp(160.0, maxCap)
         : maxCap;

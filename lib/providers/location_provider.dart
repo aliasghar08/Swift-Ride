@@ -4,6 +4,7 @@ import 'package:swiftride/services/location_service.dart';
 import '../core/constants/app_constants.dart';
 import '../core/utils/geohash_util.dart';
 import '../domain/models/location_point_model.dart';
+import '../domain/models/vehicle_type.dart';
 import '../presentation/common/oem_location_fix_sheet.dart';
 import '../services/coordinate_parser.dart';
 import '../services/map_service.dart';
@@ -23,6 +24,18 @@ class LocationProvider extends ChangeNotifier {
   double _longitude = AppConstants.defaultLng;
   double _heading = 0.0;
   double _speed = 0.0;
+  double _currentSpeedKmh = 0.0;
+  double? _accuracyMeters;
+  double? _prevLat;
+  double? _prevLng;
+  DateTime? _prevTimestamp;
+  VehicleType _vehicleType = VehicleType.car;
+  VehicleMotionState _motionState = VehicleMotionState.atRest;
+  NetworkFusionReason _networkFusionReason = NetworkFusionReason.coldStart;
+  final List<LocationUpdate> _recentFixes = [];
+  int _consecutiveMovingGnssFixes = 0;
+  DateTime? _lastValidGnssTimestamp;
+  DateTime? _lastMovedTimestamp;
   bool _isBroadcasting = false;
   bool _hasRealFix = false;
   String _address = '';
@@ -50,10 +63,7 @@ class LocationProvider extends ChangeNotifier {
     unawaited(refreshDiagnostics());
 
     _subscription = _locationService.locationStream.listen((update) {
-      _latitude = update.latitude;
-      _longitude = update.longitude;
-      _heading = update.heading;
-      _speed = update.speed;
+      _processIncomingFix(update);
       final wasFirst = !_hasRealFix;
       _hasRealFix = true;
       _stallTimer?.cancel();
@@ -112,6 +122,249 @@ class LocationProvider extends ChangeNotifier {
   double get longitude => _longitude;
   double get heading => _heading;
   double get speed => _speed;
+  double get currentSpeedKmh => _currentSpeedKmh;
+  double? get accuracyMeters => _accuracyMeters;
+  VehicleType get vehicleType => _vehicleType;
+  VehicleMotionState get motionState => _motionState;
+  bool get isAtRest => _motionState == VehicleMotionState.atRest;
+  NetworkFusionReason get networkFusionReason => _networkFusionReason;
+  bool get isNetworkFusionActive => _networkFusionReason != NetworkFusionReason.none;
+
+  void setVehicleType(VehicleType type) {
+    if (_vehicleType != type) {
+      _vehicleType = type;
+      notifyListeners();
+    }
+  }
+
+  /// Processes an incoming [LocationUpdate] through the 4-signal motion classifier
+  /// and demand-gated Network fusion state machine.
+  void _processIncomingFix(LocationUpdate update) {
+    final effectiveAccuracy =
+        update.accuracy ?? (_diagnostics.isApproximateOnly ? 50.0 : null);
+    final isNetworkProvider = update.provider?.toLowerCase() == 'network';
+    final isHealthyGnss =
+        !isNetworkProvider && (effectiveAccuracy == null || effectiveAccuracy <= 25.0);
+
+    // 1. Track sliding window of last 4 fixes (~6 s)
+    _recentFixes.add(update);
+    if (_recentFixes.length > 4) {
+      _recentFixes.removeAt(0);
+    }
+
+    // 2. Network Speed Guard: never compute non-zero speed from network or >25m accuracy
+    double filteredKmh = (isNetworkProvider ||
+            (effectiveAccuracy != null && effectiveAccuracy > 25.0))
+        ? 0.0
+        : computeFilteredSpeedKmh(
+            speedMps: update.speed,
+            accuracyMeters: effectiveAccuracy,
+            prevLat: _prevLat,
+            prevLng: _prevLng,
+            prevTimestamp: _prevTimestamp,
+            currentLat: update.latitude,
+            currentLng: update.longitude,
+            currentTimestamp: update.timestamp,
+          );
+
+    // 3. Vehicle-class thresholds
+    final isBike = _vehicleType == VehicleType.bike;
+    final clampFloorKmh = isBike ? 2.0 : 2.5;
+    final moveThresholdKmh = isBike ? 2.5 : 3.5;
+    final minWindowDisplacementM = isBike ? 5.0 : 8.0;
+
+    if (filteredKmh < clampFloorKmh) {
+      filteredKmh = 0.0;
+    }
+
+    // Sliding-window net displacement & bearing variance check
+    var windowDisplacementM = 0.0;
+    var bearingVarianceDeg = 0.0;
+    if (_recentFixes.length >= 2) {
+      final oldest = _recentFixes.first;
+      windowDisplacementM = GeohashUtil.distanceKm(
+            oldest.latitude,
+            oldest.longitude,
+            update.latitude,
+            update.longitude,
+          ) *
+          1000.0;
+      bearingVarianceDeg = _computeBearingSpreadDeg(_recentFixes);
+    }
+
+    // Reject stationary bounce if displacement is tiny or bearing swings wildly (>65 deg)
+    final isStationaryBounce = _recentFixes.length >= 3 &&
+        (windowDisplacementM < minWindowDisplacementM || bearingVarianceDeg > 65.0);
+
+    if (isHealthyGnss && filteredKmh >= moveThresholdKmh && !isStationaryBounce) {
+      _consecutiveMovingGnssFixes++;
+    } else if (filteredKmh == 0.0 || isStationaryBounce) {
+      _consecutiveMovingGnssFixes = 0;
+    }
+
+    // 4. 4-signal classification + inertial tie-breaker for borderline speeds (2.0-4.5 km/h)
+    final isBorderlineMoving = filteredKmh >= 2.0 &&
+        filteredKmh <= 4.5 &&
+        update.isDeviceVibratingOrMoving &&
+        !isStationaryBounce;
+
+    if (filteredKmh == 0.0 || isStationaryBounce) {
+      _motionState = VehicleMotionState.atRest;
+      filteredKmh = 0.0;
+    } else if (_consecutiveMovingGnssFixes >= 2 || isBorderlineMoving) {
+      _motionState = filteredKmh >= 12.0
+          ? VehicleMotionState.moving
+          : VehicleMotionState.crawling;
+      _lastMovedTimestamp = update.timestamp;
+    } else {
+      // Single noisy fix without 2-fix confirmation stays atRest
+      _motionState = VehicleMotionState.atRest;
+      filteredKmh = 0.0;
+    }
+
+    // 5. Demand-Gated Network Fusion State Machine
+    if (isHealthyGnss) {
+      _lastValidGnssTimestamp = update.timestamp;
+    }
+
+    if (_lastValidGnssTimestamp == null) {
+      _networkFusionReason = NetworkFusionReason.coldStart;
+    } else if (_motionState == VehicleMotionState.atRest) {
+      final restDuration = _lastMovedTimestamp != null
+          ? update.timestamp.difference(_lastMovedTimestamp!)
+          : Duration.zero;
+      _networkFusionReason = restDuration.inSeconds > 45
+          ? NetworkFusionReason.atRestBatterySaver
+          : NetworkFusionReason.none;
+    } else {
+      final gnssAgeMs =
+          update.timestamp.difference(_lastValidGnssTimestamp!).inMilliseconds;
+      _networkFusionReason = gnssAgeMs > 5000
+          ? NetworkFusionReason.urbanCanyonDropout
+          : NetworkFusionReason.none;
+    }
+
+    // Freeze map marker rotation while atRest
+    if (_motionState != VehicleMotionState.atRest) {
+      _heading = update.heading;
+    }
+
+    _prevLat = update.latitude;
+    _prevLng = update.longitude;
+    _prevTimestamp = update.timestamp;
+    _latitude = update.latitude;
+    _longitude = update.longitude;
+    _speed = update.speed;
+    _accuracyMeters = effectiveAccuracy;
+    _currentSpeedKmh = filteredKmh;
+  }
+
+  static double _computeBearingSpreadDeg(List<LocationUpdate> fixes) {
+    if (fixes.length < 2) return 0.0;
+    var minH = 360.0;
+    var maxH = 0.0;
+    for (final f in fixes) {
+      final h = ((f.heading % 360.0) + 360.0) % 360.0;
+      if (h < minH) minH = h;
+      if (h > maxH) maxH = h;
+    }
+    final diff = maxH - minH;
+    return diff > 180.0 ? 360.0 - diff : diff;
+  }
+
+  /// Computes filtered vehicle speed in km/h from live GNSS Doppler speed (`m/s`),
+  /// falling back to timestamped Haversine displacement only when `speedMps < 0`.
+  /// Applies a stationary deadband (`< 1.5 km/h` or `accuracy > 25m` -> `0.0`).
+  static double computeFilteredSpeedKmh({
+    required double speedMps,
+    double? accuracyMeters,
+    double? prevLat,
+    double? prevLng,
+    DateTime? prevTimestamp,
+    double? currentLat,
+    double? currentLng,
+    DateTime? currentTimestamp,
+  }) {
+    if (accuracyMeters != null && accuracyMeters > 25.0) {
+      return 0.0;
+    }
+
+    var speedKmh = 0.0;
+    if (speedMps >= 0.0 && !speedMps.isNaN && !speedMps.isInfinite) {
+      speedKmh = speedMps * 3.6;
+    } else if (prevLat != null &&
+        prevLng != null &&
+        prevTimestamp != null &&
+        currentLat != null &&
+        currentLng != null &&
+        currentTimestamp != null) {
+      final dtSeconds =
+          currentTimestamp.difference(prevTimestamp).inMilliseconds / 1000.0;
+      if (dtSeconds >= 0.5 && dtSeconds <= 30.0) {
+        final distMeters =
+            GeohashUtil.distanceKm(prevLat, prevLng, currentLat, currentLng) *
+                1000.0;
+        speedKmh = (distMeters / dtSeconds) * 3.6;
+      }
+    }
+
+    if (speedKmh < 1.5 || speedKmh.isNaN || speedKmh.isInfinite) {
+      return 0.0;
+    }
+    return speedKmh.clamp(0.0, 180.0);
+  }
+
+  @visibleForTesting
+  void setTelemetryForTesting({
+    required double speedMps,
+    double? accuracyMeters,
+    double? latitude,
+    double? longitude,
+    double heading = 0.0,
+    String? provider = 'gps',
+    bool isDeviceVibratingOrMoving = false,
+    DateTime? timestamp,
+    bool useFullPipeline = false,
+  }) {
+    final now = timestamp ?? DateTime.now();
+    final lat = latitude ?? _latitude;
+    final lng = longitude ?? _longitude;
+    if (useFullPipeline) {
+      _processIncomingFix(
+        LocationUpdate(
+          latitude: lat,
+          longitude: lng,
+          heading: heading,
+          speed: speedMps,
+          accuracy: accuracyMeters,
+          provider: provider,
+          isDeviceVibratingOrMoving: isDeviceVibratingOrMoving,
+          geohash: '',
+          timestamp: now,
+        ),
+      );
+      notifyListeners();
+      return;
+    }
+    _currentSpeedKmh = computeFilteredSpeedKmh(
+      speedMps: speedMps,
+      accuracyMeters: accuracyMeters,
+      prevLat: _prevLat,
+      prevLng: _prevLng,
+      prevTimestamp: _prevTimestamp,
+      currentLat: lat,
+      currentLng: lng,
+      currentTimestamp: now,
+    );
+    _prevLat = lat;
+    _prevLng = lng;
+    _prevTimestamp = now;
+    _latitude = lat;
+    _longitude = lng;
+    _speed = speedMps;
+    _accuracyMeters = accuracyMeters;
+    notifyListeners();
+  }
   bool get isBroadcasting => _isBroadcasting;
   bool get hasRealFix => _hasRealFix;
   String get address => _address;

@@ -1181,8 +1181,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                   ),
                 ),
 
-              // 2. Live Navigation HUD when active trip, or Top Header Bar
-              if (currentRide != null) ...[
+              // 2. Live Navigation HUD when actively driving, or Top Header Bar
+              if (currentRide != null &&
+                  currentRide.status != RideStatus.requested) ...[
                 () {
                   final cachedPlan =
                       _viewModel.getCachedRoutePlan(currentRide.id);
@@ -1199,7 +1200,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                     activeRoute: route,
                     currentVehicleLocation:
                         LatLng(locProv.latitude, locProv.longitude),
-                    currentSpeedKmh: (locProv.speed * 3.6).clamp(0.0, 160.0),
+                    currentSpeedKmh: locProv.currentSpeedKmh,
+                    accuracyMeters: locProv.accuracyMeters,
                     heading: locProv.heading,
                     destinationAddress: targetName,
                     remainingDistanceKm: route?.distanceKm ?? 2.5,
@@ -2042,13 +2044,38 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                         );
                       }
 
+                      final cachedPlan =
+                          _viewModel.getCachedRoutePlan(currentRide.id);
+                      final route = cachedPlan?.routes.firstOrNull;
+                      final etaMin =
+                          (route?.durationMin ?? currentRide.durationMin)
+                              .round()
+                              .clamp(1, 999);
+                      final distKm =
+                          route?.distanceKm ?? currentRide.distanceKm;
+                      final arrival =
+                          DateTime.now().add(Duration(minutes: etaMin));
+                      final arrivalHour =
+                          arrival.hour % 12 == 0 ? 12 : arrival.hour % 12;
+                      final arrivalMinStr =
+                          arrival.minute.toString().padLeft(2, '0');
+                      final arrivalPeriod = arrival.hour >= 12 ? 'PM' : 'AM';
+                      final arrivalStr =
+                          '$arrivalHour:$arrivalMinStr $arrivalPeriod';
+                      final isOffer =
+                          currentRide.status == RideStatus.requested;
+
                       return CollapsibleRouteSheet(
                         resetKey:
                             'active_${currentRide.id}_${currentRide.status.name}',
+                        dragUpCue: isOffer
+                            ? 'Drag up to see route details'
+                            : 'Drag up for route guidance',
                         maxWidth: layout.maxCardWidth,
                         horizontalPadding: layout.horizontalPadding,
-                        compactTitle:
-                            'Fare: ${CurrencyFormatter.format(displayFare)} • ${currentRide.distanceKm.toStringAsFixed(1)} km',
+                        compactTitle: isOffer
+                            ? 'Fare: ${CurrencyFormatter.format(displayFare)} • ${distKm.toStringAsFixed(1)} km'
+                            : '$etaMin min • ${distKm.toStringAsFixed(1)} km • Arrival $arrivalStr',
                         compactSubtitle: '$statusLabel • $targetAddr',
                         compactAction: compactAction,
                         onHeightChanged: (h) {
@@ -3337,6 +3364,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
         if (ride.waypoints.isNotEmpty) ...[
           _buildMultiStopWaypointsSection(layout, ride, rideProv, authProv, driverProv, isDark, c),
         ],
+        if (ride.status != RideStatus.requested)
+          _buildActiveRouteTimeline(layout, ride, isDark, c),
         // Active Trip Economics (Fuel, Maintenance, Profit)
         Builder(
           builder: (ctx) {
@@ -4669,6 +4698,215 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildActiveRouteTimeline(
+    ResponsiveLayoutHelper layout,
+    RideModel ride,
+    bool isDark,
+    AppColors c,
+  ) {
+    final cachedPlan = _viewModel.getCachedRoutePlan(ride.id);
+    final route = cachedPlan?.routes.firstOrNull;
+    final steps = route?.steps ?? const <RouteStep>[];
+
+    return Container(
+      margin: EdgeInsets.only(top: layout.scale(8)),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0B1120) : c.surfaceRaised,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFF10B981).withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.alt_route_rounded,
+                size: 16,
+                color: Color(0xFF10B981),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  route != null
+                      ? 'Route Guidance • ${route.trafficLevel} Traffic'
+                      : 'Route Guidance',
+                  style: TextStyle(
+                    color: isDark ? Colors.white : c.textPrimary,
+                    fontSize: layout.fontSize(12),
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () {
+                  if (route != null && route.polylinePoints.length >= 2) {
+                    var minLat = route.polylinePoints.first.latitude;
+                    var maxLat = minLat;
+                    var minLng = route.polylinePoints.first.longitude;
+                    var maxLng = minLng;
+                    for (final p in route.polylinePoints) {
+                      if (p.latitude < minLat) minLat = p.latitude;
+                      if (p.latitude > maxLat) maxLat = p.latitude;
+                      if (p.longitude < minLng) minLng = p.longitude;
+                      if (p.longitude > maxLng) maxLng = p.longitude;
+                    }
+                    setState(() => _isMapPanned = true);
+                    _mapController?.animateCamera(
+                      CameraUpdate.newLatLngBounds(
+                        LatLngBounds(
+                          southwest: LatLng(minLat, minLng),
+                          northeast: LatLng(maxLat, maxLng),
+                        ),
+                        64.0,
+                      ),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.map_outlined, size: 14, color: Color(0xFF06B6D4)),
+                label: const Text(
+                  'Overview',
+                  style: TextStyle(
+                    color: Color(0xFF06B6D4),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () {
+                  final locProv = CustomChangeNotifierProvider.read<LocationProvider>(
+                    layout.context,
+                  );
+                  setState(() => _isMapPanned = false);
+                  _mapController?.followNavigation(
+                    target: LatLng(locProv.latitude, locProv.longitude),
+                    bearing: locProv.heading,
+                    zoom: 17.5,
+                    tilt: 50.0,
+                  );
+                },
+                icon: const Icon(Icons.my_location_rounded, size: 14, color: Color(0xFF10B981)),
+                label: const Text(
+                  'Re-center',
+                  style: TextStyle(
+                    color: Color(0xFF10B981),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (steps.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'Follow live route trajectory to ${ride.status == RideStatus.inProgress ? ride.dropoff.address : ride.pickup.address}',
+                style: TextStyle(
+                  color: c.textMuted,
+                  fontSize: layout.fontSize(11),
+                ),
+              ),
+            )
+          else ...[
+            const SizedBox(height: 6),
+            for (var i = 0; i < steps.length && i < 6; i++)
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () {
+                  final target = steps[i].startLocation;
+                  if (target != null) {
+                    setState(() => _isMapPanned = true);
+                    _mapController?.animateCamera(
+                      CameraUpdate.newLatLngZoom(target, 17.0),
+                    );
+                  }
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 20,
+                        height: 20,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: i == 0
+                              ? const Color(0xFF10B981).withValues(alpha: 0.2)
+                              : Colors.white10,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Text(
+                          '${i + 1}',
+                          style: TextStyle(
+                            color: i == 0 ? const Color(0xFF10B981) : c.textMuted,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              steps[i].primaryAction,
+                              style: TextStyle(
+                                color: isDark ? Colors.white : c.textPrimary,
+                                fontSize: layout.fontSize(11.5),
+                                fontWeight: i == 0 ? FontWeight.w700 : FontWeight.w500,
+                              ),
+                            ),
+                            if (steps[i].landmarkCue != null)
+                              Text(
+                                steps[i].landmarkCue!,
+                                style: const TextStyle(
+                                  color: Color(0xFFFBBF24),
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        steps[i].formattedDistance,
+                        style: const TextStyle(
+                          color: Color(0xFF06B6D4),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ],
       ),
     );
   }

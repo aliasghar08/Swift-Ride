@@ -36,6 +36,8 @@ class LiveNavigationHud extends StatefulWidget {
   final VoidCallback? onExitNavigation;
   final VoidCallback? onOffRoute;
   final double bottomControlsOffset;
+  final double? accuracyMeters;
+  final bool isOfferPreview;
 
   const LiveNavigationHud({
     super.key,
@@ -56,6 +58,8 @@ class LiveNavigationHud extends StatefulWidget {
     this.onExitNavigation,
     this.onOffRoute,
     this.bottomControlsOffset = 260.0,
+    this.accuracyMeters,
+    this.isOfferPreview = false,
   });
 
   @override
@@ -286,17 +290,29 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
 
     final distanceStr = MapService.formatDistance(distanceMeters);
 
+    final safeSpeed = (widget.currentSpeedKmh.isNaN ||
+            widget.currentSpeedKmh.isInfinite ||
+            widget.currentSpeedKmh < 1.5)
+        ? 0
+        : widget.currentSpeedKmh.round().clamp(0, 180);
+    final acc = widget.accuracyMeters;
+    final gnssDotColor = (acc != null && acc > 25.0)
+        ? Colors.white38
+        : (acc != null && acc > 12.0)
+            ? const Color(0xFFF59E0B)
+            : const Color(0xFF10B981);
+
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFF0F172A), // Deep Slate Navy
+        color: const Color(0xFF0B1120), // SwiftRide Obsidian Telemetry
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: AppTheme.accentCyan.withValues(alpha: 0.35),
+          color: const Color(0xFF10B981).withValues(alpha: 0.45),
           width: 1.5,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.45),
+            color: Colors.black.withValues(alpha: 0.48),
             blurRadius: 18,
             offset: const Offset(0, 8),
           ),
@@ -309,23 +325,28 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              // Maneuver Icon
+              // Procedural Vector Maneuver Indicator
               Container(
                 width: 50,
                 height: 50,
                 decoration: BoxDecoration(
-                  color: AppTheme.emeraldGreen.withValues(alpha: 0.2),
+                  color: const Color(0xFF10B981).withValues(alpha: 0.16),
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: AppTheme.emeraldGreen,
+                    color: const Color(0xFF10B981),
                     width: 2,
                   ),
                 ),
                 child: Center(
-                  child: Icon(
-                    _getManeuverIcon(maneuver),
-                    color: AppTheme.emeraldGreen,
-                    size: 30,
+                  child: SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: CustomPaint(
+                      painter: _ManeuverVectorPainter(
+                        maneuver: maneuver,
+                        color: const Color(0xFF10B981),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -343,6 +364,7 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
                         fontWeight: FontWeight.w900,
                         fontSize: 22,
                         letterSpacing: -0.5,
+                        fontFeatures: [FontFeature.tabularFigures()],
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -353,18 +375,18 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
                         fontWeight: FontWeight.w700,
                         fontSize: 14,
                       ),
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                     if (roadName.isNotEmpty && roadName != primaryInstruction) ...[
                       Text(
                         roadName,
-                        style: TextStyle(
-                          color: AppTheme.accentCyan.withValues(alpha: 0.9),
-                          fontWeight: FontWeight.w500,
+                        style: const TextStyle(
+                          color: Color(0xFF06B6D4),
+                          fontWeight: FontWeight.w600,
                           fontSize: 12,
                         ),
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ],
@@ -412,38 +434,72 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  // Speedometer
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: Colors.white24,
+                  // Real-Time GNSS Speedometer or Offer Preview Pill
+                  if (widget.isOfferPreview)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0B1120),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.white24),
+                      ),
+                      child: Text(
+                        'Offer Preview • Est. ${widget.remainingDurationMin.round()} min',
+                        style: const TextStyle(
+                          color: Color(0xFF06B6D4),
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0B1120),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: safeSpeed > 0
+                              ? const Color(0xFF10B981)
+                              : Colors.white24,
+                          width: 1.0,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            margin: const EdgeInsets.only(right: 5),
+                            decoration: BoxDecoration(
+                              color: gnssDotColor,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          Text(
+                            '$safeSpeed',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w900,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                          const SizedBox(width: 3),
+                          const Text(
+                            'km/h',
+                            style: TextStyle(
+                              color: Color(0xFF94A3B8),
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.speed_rounded,
-                          size: 13,
-                          color: AppTheme.accentCyan,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          widget.currentSpeedKmh > 0
-                              ? '${widget.currentSpeedKmh.round()} km/h'
-                              : '42 km/h',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                   const SizedBox(height: 6),
 
                   // Mute / Unmute Button
@@ -866,4 +922,111 @@ class _TrafficStatus {
     required this.label,
     required this.color,
   });
+}
+
+/// Procedural Vienna-Convention-style directional arrow painter for maneuver cues.
+class _ManeuverVectorPainter extends CustomPainter {
+  final String maneuver;
+  final Color color;
+
+  const _ManeuverVectorPainter({
+    required this.maneuver,
+    required this.color,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final m = maneuver.toLowerCase();
+    final path = Path();
+
+    if (m.contains('uturn') || m.contains('u-turn')) {
+      path.moveTo(w * 0.72, h * 0.85);
+      path.lineTo(w * 0.72, h * 0.38);
+      path.arcToPoint(
+        Offset(w * 0.28, h * 0.38),
+        radius: Radius.circular(w * 0.22),
+        clockwise: false,
+      );
+      path.lineTo(w * 0.28, h * 0.72);
+      canvas.drawPath(path, stroke);
+      _drawArrowHead(canvas, Offset(w * 0.28, h * 0.72), math.pi / 2, stroke);
+    } else if (m.contains('roundabout')) {
+      canvas.drawCircle(Offset(w * 0.5, h * 0.55), w * 0.22, stroke);
+      path.moveTo(w * 0.5, h * 0.88);
+      path.lineTo(w * 0.5, h * 0.77);
+      path.moveTo(w * 0.5, h * 0.33);
+      path.lineTo(w * 0.5, h * 0.14);
+      canvas.drawPath(path, stroke);
+      _drawArrowHead(canvas, Offset(w * 0.5, h * 0.14), -math.pi / 2, stroke);
+    } else if (m.contains('left')) {
+      final isSlight = m.contains('slight');
+      path.moveTo(w * 0.55, h * 0.85);
+      path.lineTo(w * 0.55, h * 0.45);
+      if (isSlight) {
+        path.lineTo(w * 0.25, h * 0.18);
+        canvas.drawPath(path, stroke);
+        _drawArrowHead(canvas, Offset(w * 0.25, h * 0.18), -math.pi * 0.75, stroke);
+      } else {
+        path.lineTo(w * 0.18, h * 0.45);
+        canvas.drawPath(path, stroke);
+        _drawArrowHead(canvas, Offset(w * 0.18, h * 0.45), math.pi, stroke);
+      }
+    } else if (m.contains('right')) {
+      final isSlight = m.contains('slight');
+      path.moveTo(w * 0.45, h * 0.85);
+      path.lineTo(w * 0.45, h * 0.45);
+      if (isSlight) {
+        path.lineTo(w * 0.75, h * 0.18);
+        canvas.drawPath(path, stroke);
+        _drawArrowHead(canvas, Offset(w * 0.75, h * 0.18), -math.pi * 0.25, stroke);
+      } else {
+        path.lineTo(w * 0.82, h * 0.45);
+        canvas.drawPath(path, stroke);
+        _drawArrowHead(canvas, Offset(w * 0.82, h * 0.45), 0.0, stroke);
+      }
+    } else if (m.contains('arrive') || m.contains('destination')) {
+      canvas.drawCircle(Offset(w * 0.5, h * 0.38), w * 0.16, stroke);
+      path.moveTo(w * 0.5, h * 0.54);
+      path.lineTo(w * 0.5, h * 0.85);
+      canvas.drawPath(path, stroke);
+    } else {
+      // Straight / continue
+      path.moveTo(w * 0.5, h * 0.85);
+      path.lineTo(w * 0.5, h * 0.16);
+      canvas.drawPath(path, stroke);
+      _drawArrowHead(canvas, Offset(w * 0.5, h * 0.16), -math.pi / 2, stroke);
+    }
+  }
+
+  void _drawArrowHead(Canvas canvas, Offset tip, double angle, Paint paint) {
+    const headLen = 6.5;
+    const spread = 0.55;
+    final p1 = Offset(
+      tip.dx - headLen * math.cos(angle - spread),
+      tip.dy - headLen * math.sin(angle - spread),
+    );
+    final p2 = Offset(
+      tip.dx - headLen * math.cos(angle + spread),
+      tip.dy - headLen * math.sin(angle + spread),
+    );
+    final head = Path()
+      ..moveTo(p1.dx, p1.dy)
+      ..lineTo(tip.dx, tip.dy)
+      ..lineTo(p2.dx, p2.dy);
+    canvas.drawPath(head, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ManeuverVectorPainter oldDelegate) {
+    return oldDelegate.maneuver != maneuver || oldDelegate.color != color;
+  }
 }

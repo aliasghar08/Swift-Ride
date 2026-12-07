@@ -51,6 +51,7 @@ class OemLocationFixSheet extends StatelessWidget {
     if (m.contains('xiaomi') || m.contains('redmi') || m.contains('poco')) return 'Xiaomi / Redmi';
     if (m.contains('realme') || m.contains('oppo')) return 'Realme / Oppo';
     if (m.contains('vivo') || m.contains('iqoo')) return 'Vivo';
+    if (m.contains('samsung')) return 'Samsung';
     return 'your device';
   }
 
@@ -68,6 +69,9 @@ class OemLocationFixSheet extends StatelessWidget {
     if (m.contains('vivo') || m.contains('iqoo')) {
       return 'FuntouchOS iManager puts background location services to sleep unless exempt.';
     }
+    if (m.contains('samsung')) {
+      return 'Samsung OneUI Device Care puts background GPS to sleep unless Swift Ride is set to Unrestricted battery.';
+    }
     return 'Your device power optimizer may pause GPS updates when Swift Ride is in the background.';
   }
 
@@ -84,6 +88,9 @@ class OemLocationFixSheet extends StatelessWidget {
     }
     if (m.contains('vivo') || m.contains('iqoo')) {
       return 'Open iManager Whitelist';
+    }
+    if (m.contains('samsung')) {
+      return 'Open Device Care Battery';
     }
     return 'Open App Battery Settings';
   }
@@ -221,9 +228,12 @@ class OemLocationFixSheet extends StatelessWidget {
                 }
               },
               icon: const Icon(Icons.my_location_rounded, color: Colors.white70),
-              label: const Text(
-                'Turn On High-Accuracy GPS',
-                style: TextStyle(color: Colors.white70),
+              label: Text(
+                (diagnostics.hasCoarseOnlyLocation ||
+                        diagnostics.iosReducedAccuracy)
+                    ? 'Enable Precise Location'
+                    : 'Turn On High-Accuracy GPS',
+                style: const TextStyle(color: Colors.white70),
               ),
               style: OutlinedButton.styleFrom(
                 side: const BorderSide(color: Colors.white12),

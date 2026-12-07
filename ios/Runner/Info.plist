@@ -65,7 +65,7 @@
 	<key>GADApplicationIdentifier</key>
 	<string>ca-app-pub-3940256099942544~1458002511</string>
 	<key>NSUserTrackingUsageDescription</key>
-	<string>This identifier will be used to deliver personalized ads to you.</string>
+	<string>Swift Ride uses this identifier to deliver relevant local mobility offers and keep passenger fares low.</string>
 	<key>SKAdNetworkItems</key>
 	<array>
 		<dict>

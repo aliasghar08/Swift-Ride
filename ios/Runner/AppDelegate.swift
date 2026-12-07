@@ -1,5 +1,7 @@
 import Flutter
 import UIKit
+import AppTrackingTransparency
+import AdSupport
 import PassKit
 import UserNotifications
 import GoogleMaps
@@ -22,6 +24,8 @@ import Network
   private var pendingReferralCode: String?
   private var referralMethodChannel: FlutterMethodChannel?
   private var deviceHealthStreamHandler: DeviceHealthStreamHandler?
+  private var attRequestedOnce = false
+  private var attObserver: NSObjectProtocol?
 
   override func application(
     _ application: UIApplication,
@@ -82,6 +86,20 @@ import Network
     didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
   ) {
     super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+  }
+
+  override func applicationDidBecomeActive(_ application: UIApplication) {
+    super.applicationDidBecomeActive(application)
+    // Safe one-time fallback if Dart has not requested ATT yet
+    if #available(iOS 14, *), !attRequestedOnce {
+      if ATTrackingManager.trackingAuthorizationStatus == .notDetermined {
+        attRequestedOnce = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+          guard UIApplication.shared.applicationState == .active else { return }
+          ATTrackingManager.requestTrackingAuthorization { _ in }
+        }
+      }
+    }
   }
 
   override func application(
@@ -449,6 +467,79 @@ import Network
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
           finish(latestTranscript.isEmpty ? nil : latestTranscript)
         }
+      }
+    }
+
+    // 10. AppTrackingTransparency (ATT) Channel
+    let attChannel = FlutterMethodChannel(
+      name: "com.dartnexuslab.swiftride/att",
+      binaryMessenger: binaryMessenger
+    )
+    attChannel.setMethodCallHandler { [weak self] (call: FlutterMethodCall, result: @escaping FlutterResult) in
+      guard call.method == "requestTrackingAuthorization" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self?.requestTrackingAuthorizationWhenActive(result: result)
+    }
+  }
+
+  @available(iOS 14, *)
+  private static func attStatusString(_ status: ATTrackingManager.AuthorizationStatus) -> String {
+    switch status {
+    case .authorized:
+      return "authorized"
+    case .denied:
+      return "denied"
+    case .restricted:
+      return "restricted"
+    case .notDetermined:
+      return "notDetermined"
+    @unknown default:
+      return "notDetermined"
+    }
+  }
+
+  private func requestTrackingAuthorizationWhenActive(result: @escaping FlutterResult) {
+    attRequestedOnce = true
+    guard #available(iOS 14, *) else {
+      result("authorized")
+      return
+    }
+
+    let current = ATTrackingManager.trackingAuthorizationStatus
+    if current != .notDetermined {
+      result(Self.attStatusString(current))
+      return
+    }
+
+    let performRequest: () -> Void = {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+        ATTrackingManager.requestTrackingAuthorization { status in
+          DispatchQueue.main.async {
+            result(Self.attStatusString(status))
+          }
+        }
+      }
+    }
+
+    if UIApplication.shared.applicationState == .active {
+      performRequest()
+    } else {
+      if let oldObs = attObserver {
+        NotificationCenter.default.removeObserver(oldObs)
+        attObserver = nil
+      }
+      attObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didBecomeActiveNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        if let obs = self?.attObserver {
+          NotificationCenter.default.removeObserver(obs)
+          self?.attObserver = nil
+        }
+        performRequest()
       }
     }
   }

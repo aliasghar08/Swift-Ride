@@ -448,5 +448,10 @@ void main() {
         isFalse,
       );
     });
+
+    test('AdService.requestIosTrackingAuthorization bypasses cleanly in test environment without timeout', () async {
+      final status = await AdService.instance.requestIosTrackingAuthorization();
+      expect(status, anyOf('test_bypass', 'not_ios'));
+    });
   });
 }

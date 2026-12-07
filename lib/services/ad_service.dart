@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:gma_mediation_inmobi/gma_mediation_inmobi.dart';
 import 'package:gma_mediation_liftoffmonetize/gma_mediation_liftoffmonetize.dart';
 import 'package:gma_mediation_meta/gma_mediation_meta.dart';
@@ -141,6 +142,32 @@ class AdService {
   bool _initialized = false;
   bool get isInitialized => _initialized;
   Future<void>? _initFuture;
+  String? _lastAttStatus;
+  String? get lastAttStatus => _lastAttStatus;
+
+  static const MethodChannel _attChannel = MethodChannel(
+    'com.dartnexuslab.swiftride/att',
+  );
+
+  /// Requests iOS AppTrackingTransparency authorization via native channel
+  /// strictly before AdMob initialization. Bypasses cleanly in tests and non-iOS.
+  Future<String> requestIosTrackingAuthorization() async {
+    if (kIsWeb || NativeStorageService.isTestEnvironment) {
+      return 'test_bypass';
+    }
+    try {
+      if (!Platform.isIOS) return 'not_ios';
+      final status = await _attChannel
+          .invokeMethod<String>('requestTrackingAuthorization')
+          .timeout(const Duration(seconds: 15));
+      _lastAttStatus = status ?? 'unknown';
+      return _lastAttStatus!;
+    } catch (e) {
+      debugPrint('[AdService] ATT request skipped/failed: $e');
+      _lastAttStatus = 'unknown';
+      return 'unknown';
+    }
+  }
 
   BannerAd? _prewarmedBannerAd;
   bool _isPrewarming = false;
@@ -266,6 +293,10 @@ class AdService {
   Future<void> _doInitialize() async {
     try {
       if (!Platform.isAndroid && !Platform.isIOS) return;
+      if (Platform.isIOS) {
+        final attStatus = await requestIosTrackingAuthorization();
+        debugPrint('[AdService] iOS ATT resolved before MobileAds.initialize(): $attStatus');
+      }
       debugPrint('[AdService] Configuring mediation consent & starting MobileAds initialization...');
       await _configureMediationConsent();
       final initStatus = await MobileAds.instance.initialize();

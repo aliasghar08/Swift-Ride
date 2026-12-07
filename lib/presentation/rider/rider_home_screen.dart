@@ -1261,7 +1261,13 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                       : _buildActiveRideSheet(
                           layout: layout,
                           ride: currentRide,
-                          offers: rideProv.activeOffers,
+                          offers: rideProv.activeOffers
+                              .where(
+                                (o) =>
+                                    o.driverId.isEmpty ||
+                                    o.driverId != authProv.currentUser.id,
+                              )
+                              .toList(),
                           rideProv: rideProv,
                           safetyProv: safetyProv,
                           authProv: authProv,
@@ -2618,6 +2624,10 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                             ),
                           ),
                         ),
+                        const NativeAdCardWidget(
+                          templateType: TemplateType.small,
+                          margin: EdgeInsets.only(top: 12),
+                        ),
                       ],
                     ),
                   );
@@ -2812,10 +2822,43 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                 ],
               ),
               const SizedBox(height: 8),
-              ...offers.asMap().entries.map(
-                (entry) =>
-                    _buildOfferCard(layout, entry.value, rideProv, entry.key),
-              ),
+              if (offers.isEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                  decoration: BoxDecoration(
+                    color: AppColors.of(context).surfaceRaised,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.of(context).border),
+                  ),
+                  child: Row(
+                    children: [
+                      const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppTheme.accentCyan,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Waiting for nearby drivers to send offers...',
+                          style: TextStyle(
+                            color: AppColors.of(context).textMuted,
+                            fontSize: layout.fontSize(12.5),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                ...offers.asMap().entries.map(
+                  (entry) =>
+                      _buildOfferCard(layout, entry.value, rideProv, entry.key),
+                ),
               const SizedBox(height: 8),
             ],
             if (ride.status != RideStatus.requested) ...[

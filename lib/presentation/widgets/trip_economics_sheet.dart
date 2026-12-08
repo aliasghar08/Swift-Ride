@@ -4,6 +4,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../domain/models/trip_economics_model.dart';
 import '../../domain/models/vehicle_type.dart';
+import '../../services/ad_service.dart';
 import '../../services/fuel_price_service.dart';
 import '../../services/pricing_ml_service.dart';
 import '../common/native_ad_card_widget.dart';
@@ -104,6 +105,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
   @override
   void initState() {
     super.initState();
+    AdService.instance.pushNativeAdSurface();
     _econ = TripEconomicsSheet._sanitizeEconomics(
       widget.economics,
       carEngineTier: widget.carEngineTier,
@@ -122,6 +124,12 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
         if (mounted) setState(() => _econ = updated);
       }
     });
+  }
+
+  @override
+  void dispose() {
+    AdService.instance.popNativeAdSurface();
+    super.dispose();
   }
 
   Future<TripEconomics> _recalculateEconomics({
@@ -936,7 +944,7 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
 
             const SizedBox(height: 12),
             const NativeAdCardWidget(
-              templateType: TemplateType.medium,
+              templateType: TemplateType.small,
               margin: EdgeInsets.zero,
             ),
           ],

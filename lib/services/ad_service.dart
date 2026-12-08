@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:gma_mediation_inmobi/gma_mediation_inmobi.dart';
 import 'package:gma_mediation_liftoffmonetize/gma_mediation_liftoffmonetize.dart';
@@ -32,6 +33,16 @@ class AdVisibilityPolicy {
     'ProfileScreen',
     'WalletScreen',
     'SettingsScreen',
+  };
+
+  /// Scrollable lists and secondary sheets that display inline [NativeAdCardWidget]
+  /// cards and therefore suppress [ReservedBottomAdBar] for mutual exclusion.
+  static const Set<String> nativeAdSurfaceRoutes = {
+    'RideHistoryScreen',
+    'TripEconomicsSheet',
+    'DriverKhataSheet',
+    'DriverDashboardScreen',
+    '/history',
   };
 
   /// Evaluates whether general ads are permitted given user role, active ride status,
@@ -68,6 +79,10 @@ class AdVisibilityPolicy {
   }
 
   /// Global default-ON policy for [ReservedBottomAdBar].
+  ///
+  /// Returns `false` whenever a Native-Ad surface/sheet is active ([isNativeAdSurfaceOpen]
+  /// or [routeName] is in [nativeAdSurfaceRoutes]) so no screen ever displays both
+  /// a Banner and a Native ad simultaneously.
   static bool shouldShowBannerAds({
     required UserRole? role,
     RideStatus? tripStatus,
@@ -76,8 +91,13 @@ class AdVisibilityPolicy {
     bool isDriverMode = false,
     bool isDriverOnline = false,
     bool isAdminMode = false,
+    bool isNativeAdSurfaceOpen = false,
     String? routeName,
   }) {
+    if (isNativeAdSurfaceOpen) return false;
+    if (routeName != null && nativeAdSurfaceRoutes.contains(routeName)) {
+      return false;
+    }
     return shouldShowAds(
       role: role,
       tripStatus: tripStatus,
@@ -101,6 +121,7 @@ class AdVisibilityPolicy {
     bool isDriverOnline = false,
     bool isAdminMode = false,
     bool isUtilityRoute = false,
+    bool isNativeAdSurfaceOpen = false,
     String? routeName,
   }) {
     return shouldShowBannerAds(
@@ -111,6 +132,7 @@ class AdVisibilityPolicy {
       isDriverMode: isDriverMode,
       isDriverOnline: isDriverOnline,
       isAdminMode: isAdminMode,
+      isNativeAdSurfaceOpen: isNativeAdSurfaceOpen,
       routeName: routeName,
     );
   }
@@ -148,6 +170,39 @@ class AdService {
   Future<void>? _initFuture;
   String? _lastAttStatus;
   String? get lastAttStatus => _lastAttStatus;
+
+  /// Reference count of currently visible Native-Ad surfaces (`RideHistoryScreen`,
+  /// `TripEconomicsSheet`, `DriverKhataSheet`, `DriverDashboardScreen`).
+  final ValueNotifier<int> activeNativeAdSurfaces = ValueNotifier<int>(0);
+  int _nativeSurfaceDepth = 0;
+
+  void _syncNativeSurfaceCount() {
+    final target = _nativeSurfaceDepth < 0 ? 0 : _nativeSurfaceDepth;
+    if (activeNativeAdSurfaces.value == target) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        activeNativeAdSurfaces.value =
+            _nativeSurfaceDepth < 0 ? 0 : _nativeSurfaceDepth;
+      });
+    } else {
+      activeNativeAdSurfaces.value = target;
+    }
+  }
+
+  /// Marks a Native-Ad screen or sheet as open, hiding [ReservedBottomAdBar].
+  void pushNativeAdSurface() {
+    _nativeSurfaceDepth++;
+    _syncNativeSurfaceCount();
+  }
+
+  /// Marks a Native-Ad screen or sheet as closed, restoring [ReservedBottomAdBar].
+  void popNativeAdSurface() {
+    if (_nativeSurfaceDepth > 0) {
+      _nativeSurfaceDepth--;
+    }
+    _syncNativeSurfaceCount();
+  }
 
   static const MethodChannel _attChannel = MethodChannel(
     'com.dartnexuslab.swiftride/att',

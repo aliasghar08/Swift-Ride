@@ -172,18 +172,15 @@ class _NativeAdCardWidgetState extends State<NativeAdCardWidget> {
         (isDark ? AppColors.dark : AppColors.light);
 
     final isMedium = widget.templateType == TemplateType.medium;
-    final minH = isMedium ? 280.0 : 76.0;
-    final maxH = isMedium ? 340.0 : 96.0;
-    final adH = isMedium ? 310.0 : 88.0;
+    final minH = isMedium ? 300.0 : 124.0;
+    final maxH = isMedium ? 340.0 : 140.0;
+    final adH = isMedium ? 316.0 : 128.0;
 
     return Container(
       key: const Key('native_ad_card'),
+      width: double.infinity,
       margin: widget.margin,
-      padding: isMedium ? EdgeInsets.zero : const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-      constraints: BoxConstraints(
-        minHeight: minH,
-        maxHeight: maxH,
-      ),
+      padding: EdgeInsets.zero,
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF141B2D) : c.surface,
         borderRadius: BorderRadius.circular(16),
@@ -200,9 +197,16 @@ class _NativeAdCardWidgetState extends State<NativeAdCardWidget> {
         ],
       ),
       clipBehavior: Clip.antiAlias,
-      child: SizedBox(
-        height: adH,
-        child: AdWidget(ad: _nativeAd!),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: minH,
+          maxHeight: maxH,
+        ),
+        child: SizedBox(
+          width: double.infinity,
+          height: adH,
+          child: AdWidget(ad: _nativeAd!),
+        ),
       ),
     );
   }

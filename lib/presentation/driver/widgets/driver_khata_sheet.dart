@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/design_tokens.dart';
 import '../../../core/utils/currency_formatter.dart';
+import '../../../services/ad_service.dart';
 import '../../../services/driver_khata_service.dart';
 import '../../common/native_ad_card_widget.dart';
 import '../../view_models/responsive_layout_helper.dart';
@@ -17,6 +18,7 @@ class DriverKhataSheet extends StatelessWidget {
   });
 
   static Future<void> show(BuildContext context) {
+    AdService.instance.pushNativeAdSurface();
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -24,7 +26,7 @@ class DriverKhataSheet extends StatelessWidget {
       builder: (ctx) => DriverKhataSheet(
         khataService: DriverKhataService(),
       ),
-    );
+    ).whenComplete(AdService.instance.popNativeAdSurface);
   }
 
   @override

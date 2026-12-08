@@ -6,6 +6,7 @@ import '../../core/theme/design_tokens.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../domain/models/driver_profile_model.dart';
 import '../../providers/driver_provider.dart';
+import '../../services/ad_service.dart';
 import '../../services/driver_khata_service.dart';
 import '../common/native_ad_card_widget.dart';
 import '../common/staggered_animation.dart';
@@ -27,7 +28,14 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
   final DriverViewModel _viewModel = DriverViewModel();
 
   @override
+  void initState() {
+    super.initState();
+    AdService.instance.pushNativeAdSurface();
+  }
+
+  @override
   void dispose() {
+    AdService.instance.popNativeAdSurface();
     _viewModel.dispose();
     super.dispose();
   }

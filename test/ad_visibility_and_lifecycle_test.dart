@@ -380,10 +380,7 @@ void main() {
         'RiderHomeScreen',
         'DriverHomeScreen',
         'DriverDemandRadarScreen',
-        'DriverDashboardScreen',
         'RoutePreviewScreen',
-        'RideHistoryScreen',
-        'DriverKhataSheet',
         'PhoneAuthScreen',
       ]) {
         expect(
@@ -458,6 +455,39 @@ void main() {
       expect(AdService.liveIosBannerId, 'ca-app-pub-9402443776639153/5296607324');
       expect(AdService.liveIosNativeId, 'ca-app-pub-9402443776639153/6909071899');
       expect(AdService.instance.interstitialAdUnitId, isEmpty);
+    });
+
+    test('Mutual exclusion: banner is hidden on Native-Ad surfaces and shown on RiderHomeScreen', () {
+      expect(
+        AdVisibilityPolicy.shouldShowBannerAds(
+          role: UserRole.rider,
+          routeName: 'RiderHomeScreen',
+        ),
+        isTrue,
+      );
+      for (final nativeRoute in [
+        'RideHistoryScreen',
+        'TripEconomicsSheet',
+        'DriverKhataSheet',
+        'DriverDashboardScreen',
+      ]) {
+        expect(
+          AdVisibilityPolicy.shouldShowBannerAds(
+            role: UserRole.rider,
+            routeName: nativeRoute,
+          ),
+          isFalse,
+          reason: '$nativeRoute should suppress bottom banner',
+        );
+      }
+      expect(
+        AdVisibilityPolicy.shouldShowBannerAds(
+          role: UserRole.rider,
+          routeName: 'RiderHomeScreen',
+          isNativeAdSurfaceOpen: true,
+        ),
+        isFalse,
+      );
     });
   });
 }

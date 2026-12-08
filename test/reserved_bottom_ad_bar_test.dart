@@ -12,6 +12,7 @@ import 'package:swiftride/presentation/common/reserved_bottom_ad_bar.dart';
 import 'package:swiftride/providers/auth_provider.dart';
 import 'package:swiftride/providers/driver_provider.dart';
 import 'package:swiftride/providers/ride_provider.dart';
+import 'package:swiftride/services/ad_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -269,10 +270,7 @@ void main() {
         'RiderHomeScreen',
         'DriverHomeScreen',
         'DriverDemandRadarScreen',
-        'DriverDashboardScreen',
         'RoutePreviewScreen',
-        'RideHistoryScreen',
-        'DriverKhataSheet',
         'PhoneAuthScreen',
       ]) {
         await tester.pumpWidget(
@@ -313,6 +311,53 @@ void main() {
         await tester.pump();
         expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsOneWidget);
       }
+    });
+
+    testWidgets('Hides (0 dp) on Native-Ad screens and when native surface is open', (tester) async {
+      final user = AppUser(
+        id: 'rider_1',
+        phone: '+923001234567',
+        fullName: 'Rider User',
+        role: UserRole.rider,
+        createdAt: DateTime.now(),
+      );
+      final auth = AuthProvider(initialUser: user, initialRole: UserRole.rider);
+
+      for (final route in [
+        'RideHistoryScreen',
+        'TripEconomicsSheet',
+        'DriverKhataSheet',
+        'DriverDashboardScreen',
+      ]) {
+        await tester.pumpWidget(
+          buildTestHost(
+            auth: auth,
+            isUtilityRoute: false,
+            routeName: route,
+          ),
+        );
+        await tester.pump();
+        expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsNothing);
+      }
+
+      // Also verify runtime push/pop native surface suppresses and restores banner on RiderHomeScreen
+      await tester.pumpWidget(
+        buildTestHost(
+          auth: auth,
+          isUtilityRoute: false,
+          routeName: 'RiderHomeScreen',
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsOneWidget);
+
+      AdService.instance.pushNativeAdSurface();
+      await tester.pump();
+      expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsNothing);
+
+      AdService.instance.popNativeAdSurface();
+      await tester.pump();
+      expect(find.byKey(const Key('reserved_bottom_ad_bar')), findsOneWidget);
     });
   });
 }

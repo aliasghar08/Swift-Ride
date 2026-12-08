@@ -49,49 +49,56 @@ class ReservedBottomAdBar extends StatelessWidget {
     final isKeyboardOpen = mediaQuery.viewInsets.bottom > 0;
     final bottomInset = mediaQuery.padding.bottom;
 
-    // Evaluate centralized bottom-banner policy (global default-ON)
-    final policyAllows = AdVisibilityPolicy.shouldShowBannerAds(
-      role: auth?.activeRole,
-      tripStatus: rideProv?.currentRide?.status,
-      isNavigationActive: rideProv?.isNavigationActive ?? false,
-      isSosActive: rideProv?.activeSos != null,
-      isDriverOnline: driverProv?.isOnline ?? false,
-      routeName: routeName,
-    );
-
-    final shouldHide = isKeyboardOpen || !policyAllows;
-
     final c = Theme.of(context).extension<AppColors>() ??
         (Theme.of(context).brightness == Brightness.dark ? AppColors.dark : AppColors.light);
 
     // Reserved explicit height includes system safe area inset so banner is never clipped to < 50dp
     final totalHeight = barHeight + bottomInset;
 
-    return SizedBox(
-      height: shouldHide ? 0.0 : totalHeight,
-      child: Offstage(
-        offstage: shouldHide,
-        child: Container(
-          key: const Key('reserved_bottom_ad_bar'),
-          height: totalHeight,
-          width: double.infinity,
-          constraints: const BoxConstraints(maxWidth: 600),
-          padding: const EdgeInsets.only(top: 8.0),
-          decoration: BoxDecoration(
-            color: c.surface,
-            border: Border(
-              top: BorderSide(color: c.border, width: 1.0),
-            ),
+    return ValueListenableBuilder<int>(
+      valueListenable: AdService.instance.activeNativeAdSurfaces,
+      builder: (context, activeNativeCount, child) {
+        // Evaluate centralized bottom-banner policy (global default-ON, muted on Native-Ad surfaces)
+        final policyAllows = AdVisibilityPolicy.shouldShowBannerAds(
+          role: auth?.activeRole,
+          tripStatus: rideProv?.currentRide?.status,
+          isNavigationActive: rideProv?.isNavigationActive ?? false,
+          isSosActive: rideProv?.activeSos != null,
+          isDriverOnline: driverProv?.isOnline ?? false,
+          isNativeAdSurfaceOpen: activeNativeCount > 0,
+          routeName: routeName,
+        );
+
+        final shouldHide = isKeyboardOpen || !policyAllows;
+
+        return SizedBox(
+          height: shouldHide ? 0.0 : totalHeight,
+          child: Offstage(
+            offstage: shouldHide,
+            child: child,
           ),
-          child: SafeArea(
-            top: false,
-            bottom: true,
-            child: SizedBox(
-              height: barHeight - 8.0,
-              child: const Center(
-                child: AdBannerWidget(
-                  padding: EdgeInsets.zero,
-                ),
+        );
+      },
+      child: Container(
+        key: const Key('reserved_bottom_ad_bar'),
+        height: totalHeight,
+        width: double.infinity,
+        constraints: const BoxConstraints(maxWidth: 600),
+        padding: const EdgeInsets.only(top: 8.0),
+        decoration: BoxDecoration(
+          color: c.surface,
+          border: Border(
+            top: BorderSide(color: c.border, width: 1.0),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          bottom: true,
+          child: SizedBox(
+            height: barHeight - 8.0,
+            child: const Center(
+              child: AdBannerWidget(
+                padding: EdgeInsets.zero,
               ),
             ),
           ),

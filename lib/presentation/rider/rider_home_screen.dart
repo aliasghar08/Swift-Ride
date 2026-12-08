@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import '../../core/provider/custom_provider.dart';
 import '../../core/theme/app_theme.dart';
@@ -34,7 +33,6 @@ import '../common/glass_container.dart';
 import '../common/google_map_view.dart';
 import '../common/location_fallback_prompt.dart';
 import '../common/map_markers.dart';
-import '../common/native_ad_card_widget.dart';
 import '../common/staggered_animation.dart';
 import '../view_models/responsive_layout_helper.dart';
 import '../view_models/rider_view_model.dart';
@@ -1216,33 +1214,6 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   ),
                 ),
               ],
-
-              if (!_isPinningOnMap &&
-                  !_viewModel.isPinMode &&
-                  currentRide == null &&
-                  _viewModel.dropoffLocation == null)
-                SafeArea(
-                  child: Align(
-                    alignment: Alignment.bottomCenter,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: layout.maxCardWidth,
-                      ),
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          layout.horizontalPadding,
-                          12,
-                          layout.horizontalPadding,
-                          layout.scale(12),
-                        ),
-                        child: const NativeAdCardWidget(
-                          templateType: TemplateType.small,
-                          margin: EdgeInsets.zero,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
 
               if (!_isPinningOnMap &&
                   !_viewModel.isPinMode &&
@@ -2625,10 +2596,6 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                             ),
                           ),
                         ),
-                        const NativeAdCardWidget(
-                          templateType: TemplateType.small,
-                          margin: EdgeInsets.only(top: 12),
-                        ),
                       ],
                     ),
                   );
@@ -3323,11 +3290,6 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                 ),
               ],
             ],
-            const SizedBox(height: 12),
-            const NativeAdCardWidget(
-              templateType: TemplateType.small,
-              margin: EdgeInsets.zero,
-            ),
           ],
         ),
       );

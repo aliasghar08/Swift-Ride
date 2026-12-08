@@ -10,6 +10,7 @@ import '../../domain/models/ride_status.dart';
 import '../../domain/models/user_role.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/ride_provider.dart';
+import '../../services/ad_service.dart';
 import '../view_models/responsive_layout_helper.dart';
 import '../common/native_ad_card_widget.dart';
 
@@ -29,6 +30,7 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
   @override
   void initState() {
     super.initState();
+    AdService.instance.pushNativeAdSurface();
     _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _refreshHistory();
@@ -37,6 +39,7 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
 
   @override
   void dispose() {
+    AdService.instance.popNativeAdSurface();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();

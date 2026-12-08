@@ -1,2 +1,7 @@
 export { getDashboardStats } from './getDashboardStats';
-export { verifyDriver, getAdminRides, getDriverDocuments } from './verifyDriver';
+export {
+  verifyDriver,
+  getAdminRides,
+  getDriverDocuments,
+  runAutonomousVerificationSweep,
+} from './verifyDriver';

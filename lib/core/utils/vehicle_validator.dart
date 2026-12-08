@@ -182,9 +182,16 @@ class VehicleValidator {
       return 'Driving license number is required.';
     }
 
-    // Must be 6-20 alphanumeric characters, may include hyphens
+    // Must be 6-20 alphanumeric characters, may include hyphens, and contain at least 2 digits
+    // (blocks all-letter gibberish like UFJFJFJ)
     if (!RegExp(r'^[A-Z0-9-]{6,20}$').hasMatch(clean)) {
       return 'License # must be 6-20 letters/digits (e.g. PK-DL-12345).';
+    }
+
+    final stripped = clean.replaceAll('-', '');
+    final digitCount = RegExp(r'\d').allMatches(stripped).length;
+    if (digitCount < 2 || RegExp(r'^(.)\1+$').hasMatch(stripped)) {
+      return 'Please enter a valid driving license number containing digits (e.g. PK-DL-12345).';
     }
 
     // Reject repeated or sequential dummy numbers
@@ -197,7 +204,6 @@ class VehicleValidator {
       '111111',
       '999999',
     };
-    final stripped = clean.replaceAll('-', '');
     if (dummyLicenses.contains(clean) || dummyLicenses.contains(stripped)) {
       return 'Please enter your genuine driving license number.';
     }

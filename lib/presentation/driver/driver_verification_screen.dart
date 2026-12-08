@@ -2178,6 +2178,64 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
               ),
             ),
           ],
+          if (savedDoc.status == DocVerificationStatus.rejected) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.sunsetCoral.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppTheme.sunsetCoral.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        size: 18,
+                        color: AppTheme.sunsetCoral,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          (savedDoc.summary.isNotEmpty
+                                  ? savedDoc.summary
+                                  : null) ??
+                              'AI rejected this scan. Retake a clear, glare-free photo of the original card.',
+                          style: TextStyle(
+                            fontSize: layout.fontSize(12),
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.sunsetCoral,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  ElevatedButton.icon(
+                    onPressed: isVerifying
+                        ? null
+                        : () => _pickImage(type, ImageSource.camera),
+                    icon: const Icon(Icons.document_scanner_rounded, size: 16),
+                    label: const Text('Re-Scan Document with AI'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.sunsetCoral,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
           Row(
             children: [

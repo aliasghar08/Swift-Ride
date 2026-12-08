@@ -44,15 +44,15 @@ class AdminProvider extends ChangeNotifier {
   /// True once real platform KPIs have been loaded from the backend.
   bool get hasServerStats => _serverKpis != null;
 
-  /// Subscribes to the live queue of driver applications awaiting review.
+  /// Subscribes to the live AI Autonomous Verification Log stream.
   void watchPendingDrivers() {
-    _pendingSub ??= _driverService.streamPendingDrivers().listen(
+    _pendingSub ??= _driverService.streamVerificationAuditDrivers().listen(
       (drivers) {
         _pendingDrivers = drivers;
         notifyListeners();
       },
       onError: (Object e) {
-        debugPrint('[AdminProvider] pending drivers stream failed: $e');
+        debugPrint('[AdminProvider] verification audit stream failed: $e');
       },
     );
   }

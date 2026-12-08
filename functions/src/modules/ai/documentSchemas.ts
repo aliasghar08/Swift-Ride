@@ -125,6 +125,26 @@ export function normalizePakistaniPlate(raw: string | null | undefined): string 
 }
 
 /**
+ * Validates and normalizes a Pakistani driving license number.
+ * Rejects gibberish strings (e.g. `UFJFJFJ`) by requiring >= 6 chars, at least
+ * 2 digits, and no all-letter or repeated-character dummy values.
+ */
+export function normalizePakistaniLicense(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '-')
+    .replace(/[^A-Z0-9-]/g, '');
+
+  if (cleaned.length < 6 || cleaned.length > 24) return null;
+  const digitCount = (cleaned.match(/\d/g) || []).length;
+  if (digitCount < 2) return null;
+  if (/^(.)\1+$/.test(cleaned.replace(/-/g, ''))) return null;
+  return cleaned;
+}
+
+/**
  * Parses `YYYY-MM-DD`, `DD/MM/YYYY`, or `DD-MM-YYYY` and returns true if expired
  * against server UTC date.
  */

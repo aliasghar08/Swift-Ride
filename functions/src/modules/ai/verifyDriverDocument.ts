@@ -1,5 +1,6 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { FieldValue } from 'firebase-admin/firestore';
+import { getMessaging } from 'firebase-admin/messaging';
 import { db } from '../../config/firebase';
 import { APP_CONSTANTS } from '../../config/constants';
 import { AI_CONFIG, getGeminiClient, logger } from '../../config/ai';
@@ -12,6 +13,7 @@ import {
   isExpiredDate,
   normalizeDocType,
   normalizePakistaniCnic,
+  normalizePakistaniLicense,
   normalizePakistaniPlate,
   toFirestoreDocId,
 } from './documentSchemas';
@@ -59,7 +61,8 @@ export interface DocumentVerificationResult {
     isTamperedOrEdited: boolean;
     glareOrObstruction: boolean;
   };
-  status: 'VERIFIED' | 'NEEDS_REVIEW' | 'REJECTED';
+  status: 'VERIFIED' | 'REJECTED';
+  rejectionReason: string | null;
   issues: string[];
   summary: string;
 }
@@ -250,11 +253,11 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
   const issues: string[] = [];
   let isNumberMatch: boolean | null = null;
   let isNameMatch: boolean | null = null;
-  let status: 'VERIFIED' | 'NEEDS_REVIEW' | 'REJECTED' = 'VERIFIED';
+  let status: 'VERIFIED' | 'REJECTED' = 'VERIFIED';
 
   if (extraction.aiFailed) {
-    status = 'NEEDS_REVIEW';
-    issues.push('Automated visual inspection temporarily unavailable. Queued for manual review.');
+    status = 'REJECTED';
+    issues.push('Automated AI scan could not process this image. Please retake a clear photo and re-scan.');
   } else {
     if (!extraction.isPhysicalCard) {
       status = 'REJECTED';
@@ -262,7 +265,7 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
     }
     if (extraction.glareOrBlurDetected) {
       status = 'REJECTED';
-      issues.push('Glare or blur obscured critical fields on the document.');
+      issues.push('Glare or blur obscured critical fields on the document. Retake in even lighting.');
     }
     if (extraction.isExpired) {
       status = 'REJECTED';
@@ -270,9 +273,11 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
     }
 
     // CNIC Front/Back matching & cross-side check
+    let extractedCnicForUniqueness: string | null = null;
     if (docType === 'cnic_front' || docType === 'cnic_back') {
       const extractedCnic = normalizePakistaniCnic(ef.cnicNumber as string | undefined);
       const expectedCnic = normalizePakistaniCnic(submitted.cnicNumber);
+      extractedCnicForUniqueness = extractedCnic;
 
       if (docType === 'cnic_front' && !extractedCnic) {
         status = 'REJECTED';
@@ -304,11 +309,38 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       }
     }
 
+    // Driving license format & match check (blocks gibberish like UFJFJFJ)
+    if (docType === 'driving_license') {
+      const extractedLicense = normalizePakistaniLicense(ef.licenseNumber as string | undefined);
+      const submittedLicense = normalizePakistaniLicense(submitted.licenseNumber);
+      if (submitted.licenseNumber && !submittedLicense) {
+        status = 'REJECTED';
+        issues.push('Invalid Driving License format. Please enter and scan a valid Pakistani driving license.');
+      } else if (!extractedLicense) {
+        status = 'REJECTED';
+        issues.push('Could not read a valid Driving License number. Please retake a clear photo of the license.');
+      } else if (submittedLicense && extractedLicense !== submittedLicense) {
+        isNumberMatch = false;
+        status = 'REJECTED';
+        issues.push(`License number mismatch: card shows ${extractedLicense}, submitted ${submittedLicense}.`);
+      } else if (submittedLicense) {
+        isNumberMatch = true;
+      }
+    }
+
     // Vehicle registration / front plate check
+    let extractedPlateForUniqueness: string | null = null;
     if (docType === 'vehicle_registration' || docType === 'vehicle_front') {
       const submittedPlate = normalizePakistaniPlate(submitted.plateNumber || submitted.vehiclePlate);
       const extractedPlate = normalizePakistaniPlate(ef.plateNumber as string | undefined);
-      if (submittedPlate && extractedPlate) {
+      extractedPlateForUniqueness = extractedPlate || submittedPlate;
+      if ((submitted.plateNumber || submitted.vehiclePlate) && !submittedPlate) {
+        status = 'REJECTED';
+        issues.push('Invalid vehicle registration plate format. Use standard Pakistani format (e.g. LEA-2021).');
+      } else if (docType === 'vehicle_registration' && !extractedPlate) {
+        status = 'REJECTED';
+        issues.push('Could not read a valid Pakistani registration plate from the vehicle document.');
+      } else if (submittedPlate && extractedPlate) {
         isNumberMatch = submittedPlate === extractedPlate;
         if (!isNumberMatch) {
           status = 'REJECTED';
@@ -323,15 +355,53 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       isNameMatch = a.includes(b) || b.includes(a);
     }
 
-    if (status === 'VERIFIED' && extraction.confidence < 0.6) {
+    if (status === 'VERIFIED' && extraction.confidence < 0.80) {
       status = 'REJECTED';
-      issues.push('Document image confidence too low. Please retake in bright lighting.');
-    } else if (status === 'VERIFIED' && extraction.confidence < 0.8) {
-      status = 'NEEDS_REVIEW';
-      issues.push('Borderline image clarity. Queued for quick verification.');
+      issues.push('Document clarity below 80% AI confidence threshold. Please retake in bright, even lighting.');
+    }
+
+    // Cross-driver uniqueness check for CNIC and vehicle registration plate
+    if (status === 'VERIFIED' && docType === 'cnic_front' && extractedCnicForUniqueness) {
+      const dupCnicSnap = await db
+        .collection(APP_CONSTANTS.COLLECTIONS.DRIVERS)
+        .where('cnicNumber', '==', extractedCnicForUniqueness)
+        .limit(5)
+        .get();
+      const hasOtherOwner = dupCnicSnap.docs.some((d) => d.id !== driverId);
+      if (hasOtherOwner) {
+        status = 'REJECTED';
+        issues.push('This CNIC or vehicle registration plate is already linked to another captain account.');
+      }
+    }
+
+    if (
+      status === 'VERIFIED' &&
+      (docType === 'vehicle_registration' || docType === 'vehicle_front') &&
+      extractedPlateForUniqueness
+    ) {
+      const [dupNestedSnap, dupFlatSnap] = await Promise.all([
+        db
+          .collection(APP_CONSTANTS.COLLECTIONS.DRIVERS)
+          .where('vehicleInfo.plateNumber', '==', extractedPlateForUniqueness)
+          .limit(5)
+          .get(),
+        db
+          .collection(APP_CONSTANTS.COLLECTIONS.DRIVERS)
+          .where('vehiclePlate', '==', extractedPlateForUniqueness)
+          .limit(5)
+          .get(),
+      ]);
+      const hasOtherPlateOwner = [...dupNestedSnap.docs, ...dupFlatSnap.docs].some(
+        (d) => d.id !== driverId
+      );
+      if (hasOtherPlateOwner) {
+        status = 'REJECTED';
+        issues.push('This CNIC or vehicle registration plate is already linked to another captain account.');
+      }
     }
   }
 
+  const rejectionReason = status === 'REJECTED' ? (issues[0] || 'Document rejected by AI scan.') : null;
   const summary =
     issues.length > 0
       ? issues[0]
@@ -353,16 +423,19 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
     isNameMatch,
     isNumberMatch,
     qualityCheck: {
-      isClear: !extraction.glareOrBlurDetected && extraction.confidence >= 0.7,
+      isClear: !extraction.glareOrBlurDetected && extraction.confidence >= 0.80,
       isTamperedOrEdited: !extraction.isPhysicalCard,
       glareOrObstruction: extraction.glareOrBlurDetected,
     },
     status,
+    rejectionReason,
     issues,
     summary,
   };
 
   const driverRef = db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).doc(driverId);
+  const prevDriverSnap = await driverRef.get();
+  const wasAlreadyVerified = prevDriverSnap.data()?.isVerified === true;
   const docRef = driverRef.collection('documents').doc(firestoreDocId);
 
   await docRef.set(
@@ -374,10 +447,12 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       extractedFields: result.extractedFields,
       fieldConfidence: extraction.fieldConfidence,
       issues,
+      rejectionReason,
       summary,
       storagePath: storagePath || null,
       downloadUrl: downloadUrl || null,
       isVerified: status === 'VERIFIED',
+      verificationMode: 'AUTONOMOUS_AI',
       verifiedAt: status === 'VERIFIED' ? FieldValue.serverTimestamp() : null,
       updatedAt: FieldValue.serverTimestamp(),
       aiModel: AI_CONFIG.MODEL_NAME,
@@ -415,7 +490,11 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
 
   const cnicFront = docMap.get('CNIC_FRONT');
   const cnicBack = docMap.get('CNIC_BACK');
+  const drivingLicense = docMap.get('DRIVING_LICENSE');
+  const vehicleReg = docMap.get('VEHICLE_REGISTRATION');
+
   const cnicFrontVerified = cnicFront?.status === 'VERIFIED';
+  const cnicBackVerified = cnicBack?.status === 'VERIFIED';
   const cnicBackRejected = cnicBack?.status === 'REJECTED';
   const cnicFrontRejected = cnicFront?.status === 'REJECTED';
 
@@ -427,14 +506,26 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
     cnicRejectionReason =
       (cnicFrontRejected ? cnicFront?.summary : cnicBack?.summary) ||
       'CNIC verification failed. Please upload clear photos of your original CNIC.';
-  } else if (cnicFrontVerified && (!cnicBack || cnicBack?.status === 'VERIFIED')) {
+  } else if (cnicFrontVerified && cnicBackVerified) {
     cnicStatus = 'verified';
     cnicRejectionReason = null;
   } else if (cnicFront || cnicBack) {
     cnicStatus = 'pending';
   }
 
-  const isVerified = cnicStatus === 'verified';
+  const hasLicense = drivingLicense?.status === 'VERIFIED';
+  const hasReg = vehicleReg?.status === 'VERIFIED';
+  const allDocumentsVerified = cnicStatus === 'verified' && hasLicense && hasReg;
+  const isVerified = allDocumentsVerified;
+
+  const rejectedDoc = [cnicFront, cnicBack, drivingLicense, vehicleReg].find(
+    (d) => d?.status === 'REJECTED'
+  );
+  const overallRejectionReason =
+    (rejectedDoc?.rejectionReason as string | undefined) ||
+    (rejectedDoc?.summary as string | undefined) ||
+    cnicRejectionReason;
+
   const verifiedCnicNumber =
     normalizePakistaniCnic(cnicFront?.extractedFields?.cnicNumber as string | undefined) ||
     normalizePakistaniCnic(submitted.cnicNumber);
@@ -451,7 +542,10 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
     cnicStatus,
     isVerified,
     cnicRejectionReason,
-    verificationStatus: isVerified ? 'VERIFIED' : cnicStatus === 'rejected' ? 'REJECTED' : 'NEEDS_REVIEW',
+    rejectionReason: isVerified ? null : overallRejectionReason,
+    verificationMode: 'AUTONOMOUS_AI',
+    aiConfidence: extraction.confidence,
+    verificationStatus: isVerified ? 'VERIFIED' : rejectedDoc ? 'REJECTED' : 'PENDING',
     updatedAt: FieldValue.serverTimestamp(),
   };
 
@@ -462,9 +556,31 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
 
   await driverRef.set(driverPatch, { merge: true });
 
-  const hasLicense = docMap.get('DRIVING_LICENSE')?.status === 'VERIFIED';
-  const hasReg = docMap.get('VEHICLE_REGISTRATION')?.status === 'VERIFIED';
-  const allDocumentsVerified = isVerified && hasLicense && hasReg;
+  // Send high-priority FCM push notification when captain transitions to Verified
+  if (isVerified && !wasAlreadyVerified) {
+    try {
+      const userSnap = await db.collection(APP_CONSTANTS.COLLECTIONS.USERS).doc(driverId).get();
+      const fcmToken = userSnap.data()?.fcmToken as string | undefined;
+      if (fcmToken && fcmToken.trim().length > 0) {
+        await getMessaging().send({
+          token: fcmToken,
+          notification: {
+            title: 'Verification Complete',
+            body: 'Verification Complete — You are now a Verified Swift Ride Captain!',
+          },
+          data: {
+            type: 'DRIVER_VERIFIED',
+            driverId,
+          },
+          android: { priority: 'high' },
+          apns: { payload: { aps: { sound: 'default' } } },
+        });
+      }
+    } catch (fcmErr: unknown) {
+      const msg = fcmErr instanceof Error ? fcmErr.message : String(fcmErr);
+      logger.warn({ driverId, err: msg }, 'Non-fatal FCM notification failure on auto-verify');
+    }
+  }
 
   return { result, allDocumentsVerified, cnicStatus };
 }

@@ -441,6 +441,23 @@ class FirestoreDriverService {
             .toList());
   }
 
+  /// Streams real-time driver verification records (AI Verified + AI Auto-Rejected)
+  /// for the Admin AI Autonomous Verification Log.
+  Stream<List<DriverProfile>> streamVerificationAuditDrivers() {
+    final fs = _firestore;
+    if (fs == null) {
+      return Stream.value(const <DriverProfile>[]);
+    }
+
+    return fs
+        .collection(AppConstants.driversCollection)
+        .limit(50)
+        .snapshots()
+        .map((snap) => snap.docs
+            .map((doc) => _parseDriverProfile(doc.data(), doc.id))
+            .toList());
+  }
+
   /// Streams online and verified drivers.
   /// If [centerLat] and [centerLng] are provided, sorts drivers by proximity
   /// and optionally filters out drivers beyond [radiusKm].

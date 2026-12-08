@@ -36,6 +36,10 @@ class DriverProfile {
   final String? cnicRejectionReason;
   final String? activeVehicleId;
   final int vehicleCount;
+  final String? verificationStatus;
+  final String? verificationMode;
+  final double? aiConfidence;
+  final String? rejectionReason;
 
   const DriverProfile({
     required this.userId,
@@ -74,6 +78,10 @@ class DriverProfile {
     this.cnicRejectionReason,
     this.activeVehicleId,
     this.vehicleCount = 0,
+    this.verificationStatus,
+    this.verificationMode,
+    this.aiConfidence,
+    this.rejectionReason,
   });
 
   /// True if driver has an active 0% fee waiver granted via promo or referrals.
@@ -309,6 +317,11 @@ class DriverProfile {
       cnicRejectionReason: map['cnicRejectionReason'] as String?,
       activeVehicleId: map['activeVehicleId'] as String?,
       vehicleCount: (map['vehicleCount'] as num?)?.toInt() ?? 0,
+      verificationStatus: map['verificationStatus'] as String?,
+      verificationMode: map['verificationMode'] as String?,
+      aiConfidence: (map['aiConfidence'] as num?)?.toDouble(),
+      rejectionReason: (map['rejectionReason'] as String?) ??
+          (map['cnicRejectionReason'] as String?),
     );
   }
 }

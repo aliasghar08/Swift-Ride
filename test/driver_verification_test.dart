@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:swiftride/core/provider/custom_provider.dart';
+import 'package:swiftride/core/utils/vehicle_validator.dart';
 import 'package:swiftride/domain/models/driver_document_model.dart';
 import 'package:swiftride/domain/models/driver_profile_model.dart';
 import 'package:swiftride/domain/models/user_model.dart';
@@ -272,6 +273,29 @@ void main() {
       // Check action buttons exist
       expect(find.text('Camera'), findsWidgets);
       expect(find.text('Gallery'), findsWidgets);
+    });
+
+    test('VehicleValidator.validateLicenseNumber blocks gibberish like UFJFJFJ', () {
+      expect(VehicleValidator.validateLicenseNumber('UFJFJFJ'), isNotNull);
+      expect(VehicleValidator.validateLicenseNumber('AAAAAA'), isNotNull);
+      expect(VehicleValidator.validateLicenseNumber('PK-DL-12345'), isNull);
+    });
+
+    test('DriverProfile.fromMap parses autonomous AI verification audit fields', () {
+      final profile = DriverProfile.fromMap({
+        'userId': 'cap_1',
+        'licenseNumber': 'PK-DL-12345',
+        'isVerified': true,
+        'verificationStatus': 'VERIFIED',
+        'verificationMode': 'AUTONOMOUS_AI',
+        'aiConfidence': 0.96,
+        'rejectionReason': null,
+      });
+      expect(profile.isVerified, isTrue);
+      expect(profile.verificationStatus, 'VERIFIED');
+      expect(profile.verificationMode, 'AUTONOMOUS_AI');
+      expect(profile.aiConfidence, 0.96);
+      expect(profile.rejectionReason, isNull);
     });
   });
 }

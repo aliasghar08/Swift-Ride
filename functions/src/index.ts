@@ -50,7 +50,13 @@ export { getRoute, getAutocomplete, getPlaceDetails, reverseGeocode } from './mo
 export { triggerSos, resolveSos, shareTrip, getSharedTrip } from './modules/safety';
 
 // 7. Admin Module
-export { getDashboardStats, verifyDriver, getAdminRides, getDriverDocuments } from './modules/admin';
+export {
+  getDashboardStats,
+  verifyDriver,
+  getAdminRides,
+  getDriverDocuments,
+  runAutonomousVerificationSweep,
+} from './modules/admin';
 
 // 8. Firestore Reactive Triggers
 export {

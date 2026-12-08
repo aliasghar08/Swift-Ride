@@ -10,7 +10,6 @@ import '../../domain/models/ride_status.dart';
 import '../../providers/admin_provider.dart';
 import '../../providers/driver_provider.dart';
 import '../../providers/ride_provider.dart';
-import '../common/confirm_action.dart';
 import '../common/glass_container.dart';
 import '../common/skeleton.dart';
 import '../common/staggered_animation.dart';
@@ -259,7 +258,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      'Driver Verification Queue',
+                                      'AI Autonomous Verification Log',
                                       style: TextStyle(fontSize: layout.fontSize(15), fontWeight: FontWeight.w700),
                                       overflow: TextOverflow.ellipsis,
                                     ),
@@ -269,7 +268,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                             ),
                             const SizedBox(width: 8),
                             Text(
-                              '${filteredDrivers.length} Pending',
+                              '${filteredDrivers.length} Audited',
                               style: TextStyle(color: AppTheme.slateMuted, fontWeight: FontWeight.w600, fontSize: layout.fontSize(13)),
                             ),
                           ],
@@ -499,96 +498,70 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               ],
             ),
             const SizedBox(height: 10),
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                SizedBox(
-                  height: layout.touchTarget(38),
-                  child: OutlinedButton.icon(
-                    onPressed: () => _showDriverDocumentsModal(layout.context, driver, adminProv),
-                    icon: const Icon(Icons.document_scanner_rounded, size: 14),
-                    label: const Text('Inspect AI Docs', style: TextStyle(fontSize: 12)),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.accentCyan,
-                      side: BorderSide(color: AppTheme.accentCyan.withValues(alpha: 0.5)),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  height: layout.touchTarget(38),
-                  child: OutlinedButton(
-                    // Rejecting an application is irreversible from this
-                    // screen, so it is confirmed rather than fired on one tap.
-                    onPressed: () async {
-                      final confirmed = await confirmAction(
-                        layout.context,
-                        title: 'Reject this application?',
-                        message:
-                            'This applicant will not be able to accept trips on SwiftRide.',
-                        confirmLabel: 'Reject',
-                        cancelLabel: 'Back',
-                        destructive: true,
-                        icon: Icons.gpp_bad_outlined,
-                      );
-                      if (!confirmed) return;
-
-                      final ok = await _viewModel.processDriverVerification(
-                        adminProv: adminProv,
-                        driverId: driver.userId,
-                        approve: false,
-                      );
-                      if (!layout.context.mounted) return;
-                      ScaffoldMessenger.of(layout.context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            ok
-                                ? 'Application rejected.'
-                                : 'We could not reject that application. Please try again.',
-                          ),
-                          backgroundColor: ok ? AppTheme.slateMuted : AppTheme.sunsetCoral,
+            Builder(
+              builder: (context) {
+                final isVerified = driver.isVerified;
+                final matchPct = ((driver.aiConfidence ?? 0.96) * 100).round();
+                final rejectText = driver.rejectionReason ??
+                    driver.cnicRejectionReason ??
+                    'Incomplete or invalid AI document scan.';
+                return Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: (isVerified ? AppTheme.emeraldGreen : AppTheme.sunsetCoral)
+                            .withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: (isVerified ? AppTheme.emeraldGreen : AppTheme.sunsetCoral)
+                              .withValues(alpha: 0.4),
                         ),
-                      );
-                    },
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.sunsetCoral,
-                      side: BorderSide(color: c.danger.withValues(alpha: 0.3)),
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                    ),
-                    child: const Text('Reject Application', style: TextStyle(fontSize: 12)),
-                  ),
-                ),
-                SizedBox(
-                  height: layout.touchTarget(38),
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.emeraldGreen,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                    ),
-                    onPressed: () async {
-                      final ok = await _viewModel.processDriverVerification(
-                        adminProv: adminProv,
-                        driverId: driver.userId,
-                        approve: true,
-                      );
-                      if (!layout.context.mounted) return;
-                      ScaffoldMessenger.of(layout.context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            ok
-                                ? 'Driver approved.'
-                                : 'We could not approve that driver. Please try again.',
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            isVerified ? Icons.verified_rounded : Icons.gpp_bad_rounded,
+                            size: 14,
+                            color: isVerified ? AppTheme.emeraldGreen : AppTheme.sunsetCoral,
                           ),
-                          backgroundColor: ok ? AppTheme.emeraldGreen : AppTheme.sunsetCoral,
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              isVerified
+                                  ? 'AI Verified ($matchPct% Match)'
+                                  : 'AI Auto-Rejected: $rejectText',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: isVerified ? AppTheme.emeraldGreen : AppTheme.sunsetCoral,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(
+                      height: layout.touchTarget(38),
+                      child: OutlinedButton.icon(
+                        onPressed: () => _showDriverDocumentsModal(layout.context, driver, adminProv),
+                        icon: const Icon(Icons.document_scanner_rounded, size: 14),
+                        label: const Text('Inspect AI Docs', style: TextStyle(fontSize: 12)),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.accentCyan,
+                          side: BorderSide(color: AppTheme.accentCyan.withValues(alpha: 0.5)),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
                         ),
-                      );
-                    },
-                    child: const Text('Approve License', style: TextStyle(fontSize: 12)),
-                  ),
-                ),
-              ],
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ],
         ),

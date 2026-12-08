@@ -75,6 +75,8 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
   bool _isFallbackPromptOpen = false;
   double _topHeaderHeight = 0.0;
   double _bottomSheetHeight = 0.0;
+  double _poiCardHeight = 0.0;
+  double _pinningBarHeight = 0.0;
   final double _bottomAdHeight = 0.0;
 
   // Choose on Map & Camera Pinning State
@@ -93,6 +95,11 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
       DraggableScrollableController();
 
   bool _userMovedMap = false;
+
+  // Interactive Google Maps POI Selection State
+  MapPoi? _selectedPoi;
+  String? _selectedPoiSubtitle;
+  int _poiGeocodeSeq = 0;
   String? _lastRouteId;
   bool _is3DNavigationMode = false;
   bool _showTraffic = true;
@@ -386,6 +393,60 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
     }
   }
 
+  Future<void> _openStopSearch({int? editIndex}) async {
+    final existing = (editIndex != null &&
+            editIndex >= 0 &&
+            editIndex < _viewModel.transitStops.length)
+        ? _viewModel.transitStops[editIndex]
+        : null;
+    final result = await Navigator.of(context).push<dynamic>(
+      MaterialPageRoute(
+        builder: (_) => AddressSearchScreen(
+          title: existing != null
+              ? 'Edit Stop ${editIndex! + 1}'
+              : 'Add Transit Stop (${_viewModel.transitStops.length + 1}/3)',
+          initialQuery: existing?.address ?? '',
+          isPickup: false,
+          autoFocusSearch: true,
+        ),
+      ),
+    );
+    if (!mounted || result == null) return;
+    if ((result is Map && result['chooseOnMap'] == true) ||
+        (result is LocationPoint && result.address == '__CHOOSE_ON_MAP__')) {
+      return;
+    }
+    if (result is! LocationPoint) return;
+    if (_viewModel.pickupLocation == null) {
+      final loc = CustomChangeNotifierProvider.of<LocationProvider>(context);
+      if (loc.hasRealFix) {
+        _viewModel.initializeFromCoordinates(loc.latitude, loc.longitude);
+      }
+    }
+    _userMovedMap = false;
+    _lastRouteId = null;
+    if (editIndex != null) {
+      await _viewModel.updateTransitStop(editIndex, result);
+      await MapMarkers.ensureTransitStopIcon(editIndex + 1);
+    } else {
+      await _viewModel.addTransitStop(result);
+      await MapMarkers.ensureTransitStopIcon(_viewModel.transitStops.length);
+      if (mounted && _viewModel.autoPrivateNotice != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_viewModel.autoPrivateNotice!)),
+        );
+        _viewModel.clearAutoPrivateNotice();
+      }
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _viewModel.selectedRoute != null &&
+          _viewModel.selectedRoute!.polylinePoints.isNotEmpty) {
+        _fitSelectedRoute();
+      }
+    });
+  }
+
   void _startPinPicking({required bool isPickup}) {
     setState(() {
       _isPinningOnMap = true;
@@ -498,6 +559,289 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
         );
       }
     });
+  }
+
+  Future<void> _handlePoiTap(
+    MapPoi poi,
+    RideProvider rideProv,
+  ) async {
+    if (rideProv.currentRide != null || _isPinningOnMap || _viewModel.isPinMode) {
+      return;
+    }
+    HapticFeedback.selectionClick();
+    _mapController?.animateCamera(CameraUpdate.newLatLng(poi.location));
+    final seq = ++_poiGeocodeSeq;
+    setState(() {
+      _selectedPoi = poi;
+      _selectedPoiSubtitle = 'Resolving neighborhood...';
+    });
+
+    try {
+      final resolved = await MapService.instance.reverseGeocode(
+        poi.location.latitude,
+        poi.location.longitude,
+      );
+      if (!mounted || seq != _poiGeocodeSeq) return;
+      setState(() {
+        _selectedPoiSubtitle = resolved.isNotEmpty
+            ? resolved
+            : CoordinateParser.formatOfflineGeotag(
+                poi.location.latitude,
+                poi.location.longitude,
+              );
+      });
+    } catch (_) {
+      if (!mounted || seq != _poiGeocodeSeq) return;
+      setState(() {
+        _selectedPoiSubtitle = CoordinateParser.formatOfflineGeotag(
+          poi.location.latitude,
+          poi.location.longitude,
+        );
+      });
+    }
+  }
+
+  Future<void> _applyPoiSelection(
+    MapPoi poi, {
+    required bool asPickup,
+    required LocationProvider locProv,
+    bool asStop = false,
+  }) async {
+    final subtitle = _selectedPoiSubtitle;
+    final hasResolved = subtitle != null &&
+        subtitle.isNotEmpty &&
+        subtitle != 'Resolving neighborhood...' &&
+        !subtitle.startsWith('Location (');
+    final address = hasResolved ? '${poi.name}, $subtitle' : poi.name;
+    final point = LocationPoint(
+      latitude: poi.location.latitude,
+      longitude: poi.location.longitude,
+      address: address,
+    );
+
+    setState(() {
+      _selectedPoi = null;
+      _selectedPoiSubtitle = null;
+      _poiCardHeight = 0.0;
+    });
+
+    if (!asPickup && _viewModel.pickupLocation == null && locProv.hasRealFix) {
+      _viewModel.initializeFromCoordinates(locProv.latitude, locProv.longitude);
+    }
+
+    _userMovedMap = false;
+    _lastRouteId = null;
+    if (asStop) {
+      await _viewModel.addTransitStop(point);
+      await MapMarkers.ensureTransitStopIcon(_viewModel.transitStops.length);
+      if (mounted && _viewModel.autoPrivateNotice != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_viewModel.autoPrivateNotice!)),
+        );
+        _viewModel.clearAutoPrivateNotice();
+      }
+    } else if (asPickup) {
+      _userCustomPickup = true;
+      await _viewModel.setPickup(point);
+    } else {
+      await _viewModel.setDestination(point);
+      if (_fareSheetController.isAttached) {
+        _fareSheetController.animateTo(
+          0.45,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_viewModel.selectedRoute != null &&
+          _viewModel.selectedRoute!.polylinePoints.isNotEmpty) {
+        _fitSelectedRoute();
+      }
+    });
+  }
+
+  Widget _buildPoiSelectionCard(
+    ResponsiveLayoutHelper layout,
+    LocationProvider locProv,
+  ) {
+    final poi = _selectedPoi;
+    if (poi == null) return const SizedBox.shrink();
+    final c = AppColors.of(context);
+    return Positioned(
+      left: layout.horizontalPadding,
+      right: layout.horizontalPadding,
+      bottom: layout.scale(16),
+      child: SafeArea(
+        top: false,
+        child: MeasureSize(
+          onChange: (size) {
+            if ((_poiCardHeight - size.height).abs() > 2.0 && mounted) {
+              setState(() => _poiCardHeight = size.height);
+            }
+          },
+          child: Container(
+            key: const Key('poi_selection_card'),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: c.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: AppTheme.emeraldGreen.withValues(alpha: 0.45),
+              width: 1.2,
+            ),
+            boxShadow: AppTheme.subtleElevation,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppTheme.emeraldGreen.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      Icons.place_rounded,
+                      color: AppTheme.emeraldGreen,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          poi.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: layout.fontSize(15),
+                            fontWeight: FontWeight.w800,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _selectedPoiSubtitle ?? '',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: layout.fontSize(12),
+                            color: c.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'Google Maps',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: c.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('poi_dismiss_button'),
+                    tooltip: 'Dismiss place',
+                    onPressed: () => setState(() {
+                      _selectedPoi = null;
+                      _selectedPoiSubtitle = null;
+                      _poiCardHeight = 0.0;
+                    }),
+                    icon: Icon(Icons.close_rounded, color: c.textMuted, size: 20),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('poi_set_pickup_button'),
+                      onPressed: () => _applyPoiSelection(
+                        poi,
+                        asPickup: true,
+                        locProv: locProv,
+                      ),
+                      icon: const Icon(Icons.my_location_rounded, size: 16),
+                      label: const Text('Set as Pickup'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.primaryBlue,
+                        side: BorderSide(
+                          color: AppTheme.primaryBlue.withValues(alpha: 0.5),
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      key: const Key('poi_set_destination_button'),
+                      onPressed: () => _applyPoiSelection(
+                        poi,
+                        asPickup: false,
+                        locProv: locProv,
+                      ),
+                      icon: const Icon(Icons.flag_rounded, size: 16),
+                      label: const Text('Set as Destination'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.emeraldGreen,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (_viewModel.canAddTransitStop) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const Key('poi_add_transit_stop_button'),
+                  onPressed: () => _applyPoiSelection(
+                    poi,
+                    asPickup: false,
+                    asStop: true,
+                    locProv: locProv,
+                  ),
+                  icon: const Icon(Icons.add_location_alt_rounded, size: 16),
+                  label: Text(
+                    'Add as Transit Stop (${_viewModel.transitStops.length}/3)',
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.amberWarning,
+                    side: BorderSide(
+                      color: AppTheme.amberWarning.withValues(alpha: 0.65),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -781,26 +1125,24 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
         }
 
         final screenHeight = MediaQuery.sizeOf(context).height;
+        final mediaPadding = MediaQuery.paddingOf(context);
         final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
         final isPinning = _isPinningOnMap || _viewModel.isPinMode;
         final isNavigating = currentRide != null;
-        final effectiveBottomHeight =
-            (!isPinning && (currentRide != null || _viewModel.dropoffLocation != null))
-                ? (_bottomSheetHeight > 0 ? _bottomSheetHeight : 84.0)
-                : 0.0;
-        final askAiMode = AdaptiveAskAiButton.resolveDisplayMode(
-          availableMapGap: AdaptiveAskAiButton.computeAvailableMapGap(
-            screenHeight: screenHeight,
-            topHeaderHeight: _topHeaderHeight,
-            bottomCardHeight: effectiveBottomHeight,
-            bottomAdInset: _bottomAdHeight,
-            keyboardInset: keyboardInset,
-          ),
-          isPinningOnMap: isPinning,
-          isNavigating: isNavigating,
-          keyboardInset: keyboardInset,
-        );
-        final isAskAiDocked = askAiMode == AskAiDisplayMode.dockedInHeader;
+        final double effectiveBottomHeight;
+        if (isPinning) {
+          effectiveBottomHeight =
+              _pinningBarHeight > 0 ? _pinningBarHeight : 140.0;
+        } else if (currentRide != null || _viewModel.dropoffLocation != null) {
+          effectiveBottomHeight =
+              _bottomSheetHeight > 0 ? _bottomSheetHeight : 84.0;
+        } else if (_selectedPoi != null) {
+          effectiveBottomHeight =
+              _poiCardHeight > 0 ? _poiCardHeight + 16.0 : 185.0;
+        } else {
+          effectiveBottomHeight = 0.0;
+        }
+        final rightFabStackHeight = _userMovedMap ? 128.0 : 74.0;
 
         return Scaffold(
           body: Stack(
@@ -827,6 +1169,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                             : MapMode.viewOnly),
                   darkMode: true,
                   showTraffic: _showTraffic,
+                  onPoiTap: (poi) => _handlePoiTap(poi, rideProv),
                   onControllerCreated: (controller) {
                     _mapController = controller;
                     if (locProv.hasRealFix && !_userMovedMap && _viewModel.pickupLocation == null) {
@@ -961,6 +1304,18 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                             zIndexInt: 80,
                           ),
                       ],
+                      if (currentRide == null)
+                        for (var i = 0; i < _viewModel.transitStops.length; i++)
+                          MapMarkers.transitStop(
+                            LatLng(
+                              _viewModel.transitStops[i].latitude,
+                              _viewModel.transitStops[i].longitude,
+                            ),
+                            stopNumber: i + 1,
+                            id: 'transit_stop_$i',
+                            address: _viewModel.transitStops[i].address,
+                            zIndexInt: 75,
+                          ),
                       if (currentRide != null) ...[
                         MapMarkers.pickup(
                           LatLng(
@@ -970,6 +1325,19 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                           id: 'ride_pickup',
                           zIndexInt: 80,
                         ),
+                        for (var i = 0; i < currentRide.stops.length; i++)
+                          MapMarkers.transitStop(
+                            LatLng(
+                              currentRide.stops[i].location.latitude,
+                              currentRide.stops[i].location.longitude,
+                            ),
+                            stopNumber: i + 1,
+                            id: 'ride_stop_$i',
+                            address: currentRide.stops[i].location.address,
+                            completed: currentRide.stops[i].isCompleted ||
+                                currentRide.stops[i].isSkipped,
+                            zIndexInt: 75,
+                          ),
                         MapMarkers.dropoff(
                           LatLng(
                             currentRide.dropoff.latitude,
@@ -1210,7 +1578,15 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   left: 0,
                   right: 0,
                   child: SafeArea(
-                    child: _buildPinPickerBottomBar(layout, locProv),
+                    child: MeasureSize(
+                      onChange: (size) {
+                        if ((_pinningBarHeight - size.height).abs() > 2.0 &&
+                            mounted) {
+                          setState(() => _pinningBarHeight = size.height);
+                        }
+                      },
+                      child: _buildPinPickerBottomBar(layout, locProv),
+                    ),
                   ),
                 ),
               ],
@@ -1246,12 +1622,21 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                         ),
                 ),
 
+              if (!_isPinningOnMap &&
+                  !_viewModel.isPinMode &&
+                  currentRide == null &&
+                  _selectedPoi != null)
+                _buildPoiSelectionCard(layout, locProv),
+
               AdaptiveAskAiButton(
                 screenHeight: screenHeight,
                 topHeaderHeight: _topHeaderHeight,
                 bottomCardHeight: effectiveBottomHeight,
                 bottomAdInset: _bottomAdHeight,
                 keyboardInset: keyboardInset,
+                safeTop: mediaPadding.top,
+                safeBottom: mediaPadding.bottom,
+                rightStackReservedHeight: rightFabStackHeight,
                 isPinningOnMap: isPinning,
                 isNavigating: isNavigating,
                 onPressed: () async {
@@ -1330,11 +1715,9 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
           ),
           floatingActionButton: Builder(
             builder: (context) {
-              final hasActiveBottomSheet = !_viewModel.isPinMode &&
-                  (currentRide != null || _viewModel.dropoffLocation != null);
-              final sheetOffset = hasActiveBottomSheet
-                  ? (_bottomSheetHeight > 0 ? _bottomSheetHeight + 12 : 96.0)
-                  : 0.0;
+              final hasActiveBottomSheet = effectiveBottomHeight > 0;
+              final sheetOffset =
+                  hasActiveBottomSheet ? effectiveBottomHeight + 12.0 : 0.0;
               return Padding(
                 padding: EdgeInsets.only(bottom: sheetOffset),
                 child: Column(
@@ -1412,8 +1795,6 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   child: const Icon(Icons.history_rounded, size: 20),
                   onPressed: () => Navigator.of(context).pushNamed('/history'),
                 ),
-              if (!isAskAiDocked && !hasActiveBottomSheet)
-                const SizedBox(height: 60),
             ],
           ),
               );
@@ -1785,6 +2166,72 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                 ],
               ),
               const Divider(height: 12),
+              if (_viewModel.transitStops.isNotEmpty) ...[
+                for (var i = 0; i < _viewModel.transitStops.length; i++) ...[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 20,
+                          height: 20,
+                          alignment: Alignment.center,
+                          decoration: const BoxDecoration(
+                            color: AppTheme.amberWarning,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Text(
+                            '${i + 1}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: InkWell(
+                            onTap: () => _openStopSearch(editIndex: i),
+                            child: Text(
+                              _viewModel.transitStops[i].address,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: AppColors.of(context).textPrimary,
+                                fontSize: layout.fontSize(13),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (i > 0)
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                            tooltip: 'Move stop up',
+                            icon: const Icon(Icons.arrow_upward_rounded, size: 16),
+                            onPressed: () => _viewModel.reorderTransitStops(i, i - 1),
+                          ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                          tooltip: 'Remove stop',
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 16,
+                            color: AppColors.of(context).textMuted,
+                          ),
+                          onPressed: () => _viewModel.removeTransitStop(i),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 8),
+                ],
+              ],
               Row(
                 children: [
                   const Icon(
@@ -1835,6 +2282,26 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   ),
                 ],
               ),
+              if (_viewModel.canAddTransitStop) ...[
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const Key('add_transit_stop_button'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      visualDensity: VisualDensity.compact,
+                      foregroundColor: AppTheme.amberWarning,
+                    ),
+                    icon: const Icon(Icons.add_circle_outline_rounded, size: 16),
+                    label: Text(
+                      'Add Stop (${_viewModel.transitStops.length}/3)',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                    onPressed: () => _openStopSearch(),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -2914,6 +3381,72 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                 const SizedBox(height: 10),
                 _buildSharedFareTrackerCard(layout, ride),
               ],
+              if (ride.hasStops) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.amberWarning.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: AppTheme.amberWarning.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.route_rounded, size: 16, color: AppTheme.amberWarning),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Transit Stops (${ride.currentStopIndex.clamp(0, ride.stops.length)}/${ride.stops.length} done)',
+                            style: TextStyle(
+                              fontSize: layout.fontSize(12),
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.of(context).textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      for (final stop in ride.stops)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Row(
+                            children: [
+                              Icon(
+                                stop.isCompleted
+                                    ? Icons.check_circle_rounded
+                                    : (stop.isArrived
+                                        ? Icons.pause_circle_filled_rounded
+                                        : Icons.radio_button_unchecked_rounded),
+                                size: 15,
+                                color: stop.isCompleted
+                                    ? AppTheme.emeraldGreen
+                                    : (stop.isArrived
+                                        ? AppTheme.amberWarning
+                                        : AppColors.of(context).textMuted),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'Stop ${stop.stopIndex + 1}: ${stop.location.address}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: layout.fontSize(12),
+                                    color: AppColors.of(context).textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
               // Live Trip Economics & Fuel Calculation Card for Rider
               Builder(
                 builder: (ctx) {
@@ -2935,6 +3468,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                       economics: econ,
                       isDriverView: false,
                       acEnabled: isCar,
+                      stopCount: ride.stops.length,
                     ),
                     child: Container(
                       margin: EdgeInsets.only(top: layout.scale(8)),
@@ -4036,6 +4570,8 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
               context,
               economics: _viewModel.currentTripEconomics,
               acEnabled: isCarOrVan,
+              stopCount: _viewModel.transitStops.length,
+              legs: _viewModel.selectedRoute?.legs ?? const [],
               onSeatCountChanged: (seats) {
                 setState(() {
                   _viewModel.setBookedSeats(seats);

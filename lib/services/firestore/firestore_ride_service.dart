@@ -709,6 +709,110 @@ class FirestoreRideService {
     }
   }
 
+  /// Marks an intermediate transit stop as `arrived` via `updateRideStatus`.
+  Future<bool> arriveAtStop(String rideId, int stopIndex) async {
+    return _transitionStop(rideId: rideId, stopIndex: stopIndex, action: 'ARRIVED_AT_STOP');
+  }
+
+  /// Marks an intermediate transit stop as `completed` (or `skipped`) and advances `currentStopIndex`.
+  Future<bool> completeStop(String rideId, int stopIndex, {bool skipped = false}) async {
+    return _transitionStop(
+      rideId: rideId,
+      stopIndex: stopIndex,
+      action: 'COMPLETE_STOP',
+      skipped: skipped,
+    );
+  }
+
+  Future<bool> _transitionStop({
+    required String rideId,
+    required int stopIndex,
+    required String action,
+    bool skipped = false,
+  }) async {
+    final cur = _memoryRides[rideId];
+    final fs = _firestore;
+    if (fs == null) {
+      if (cur == null || stopIndex < 0 || stopIndex >= cur.stops.length) return false;
+      final now = DateTime.now();
+      final updatedStops = List<RideStop>.from(cur.stops);
+      final target = updatedStops[stopIndex];
+      if (action == 'ARRIVED_AT_STOP') {
+        updatedStops[stopIndex] = target.copyWith(status: 'arrived', arrivedAt: now);
+        _memoryRides[rideId] = cur.copyWith(stops: updatedStops);
+      } else {
+        final waitSec = target.arrivedAt != null
+            ? now.difference(target.arrivedAt!).inSeconds.clamp(0, 86400)
+            : 0;
+        updatedStops[stopIndex] = target.copyWith(
+          status: skipped ? 'skipped' : 'completed',
+          completedAt: now,
+          waitDurationSec: waitSec,
+        );
+        _memoryRides[rideId] = cur.copyWith(
+          stops: updatedStops,
+          currentStopIndex: stopIndex + 1,
+        );
+      }
+      return true;
+    }
+
+    try {
+      if (Firebase.apps.isNotEmpty) {
+        try {
+          final res = await FirebaseFunctions.instance
+              .httpsCallable('updateRideStatus')
+              .call(<String, dynamic>{
+            'rideId': rideId,
+            'status': action,
+            'stopIndex': stopIndex,
+            if (skipped) 'skipped': true,
+          });
+          if (res.data != null && res.data['success'] == true) {
+            return true;
+          }
+        } on FirebaseFunctionsException catch (fnErr) {
+          debugPrint('[FirestoreRideService] $action CF error: ${fnErr.code} - ${fnErr.message}');
+          if (fnErr.code == 'permission-denied' || fnErr.code == 'failed-precondition') {
+            return false;
+          }
+        } catch (e) {
+          debugPrint('[FirestoreRideService] $action error: $e');
+        }
+      }
+
+      final docRef = fs.collection(AppConstants.ridesCollection).doc(rideId);
+      final doc = await docRef.get();
+      if (!doc.exists || doc.data() == null) return false;
+      final ride = RideModel.fromMap(doc.data()!, docId: doc.id);
+      if (stopIndex < 0 || stopIndex >= ride.stops.length) return false;
+      final now = DateTime.now();
+      final updatedStops = List<RideStop>.from(ride.stops);
+      final target = updatedStops[stopIndex];
+      if (action == 'ARRIVED_AT_STOP') {
+        updatedStops[stopIndex] = target.copyWith(status: 'arrived', arrivedAt: now);
+        await docRef.update({'stops': updatedStops.map((s) => s.toMap()).toList()});
+      } else {
+        final waitSec = target.arrivedAt != null
+            ? now.difference(target.arrivedAt!).inSeconds.clamp(0, 86400)
+            : 0;
+        updatedStops[stopIndex] = target.copyWith(
+          status: skipped ? 'skipped' : 'completed',
+          completedAt: now,
+          waitDurationSec: waitSec,
+        );
+        await docRef.update({
+          'stops': updatedStops.map((s) => s.toMap()).toList(),
+          'currentStopIndex': stopIndex + 1,
+        });
+      }
+      return true;
+    } catch (e) {
+      debugPrint('[FirestoreRideService] _transitionStop error: $e');
+      return false;
+    }
+  }
+
   /// Completes trip, settling fare in PKR with 2% commission.
   ///
   /// Deliberately does NOT mark the ride as paid. Settlement is owned by the

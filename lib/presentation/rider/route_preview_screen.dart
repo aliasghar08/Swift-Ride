@@ -340,11 +340,20 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
     final hasRoute = routes.isNotEmpty && _selectedRouteIndex < routes.length;
     final selected = hasRoute ? routes[_selectedRouteIndex] : null;
 
+    final stops = widget.viewModel?.transitStops ?? const [];
     final markers = <Marker>{
       if (pickup != null)
         MapMarkers.originDot(
           LatLng(pickup.latitude, pickup.longitude),
           id: 'preview_origin_dot',
+        ),
+      for (var i = 0; i < stops.length; i++)
+        MapMarkers.transitStop(
+          LatLng(stops[i].latitude, stops[i].longitude),
+          stopNumber: i + 1,
+          id: 'preview_transit_stop_$i',
+          address: stops[i].address,
+          zIndexInt: 75,
         ),
       if (dropoff != null)
         MapMarkers.dropoff(

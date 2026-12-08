@@ -445,9 +445,12 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
         (WidgetsBinding.instance.runtimeType.toString().contains('Test') ||
             WidgetsBinding.instance.runtimeType.toString().contains('Automated'));
     final isSandboxNumber = fullPhone == '+923001234567' ||
+        fullPhone == '+923001234568' ||
         fullPhone == '+923000000000' ||
         rawDigits == '923001234567' ||
         rawDigits == '3001234567' ||
+        rawDigits == '923001234568' ||
+        rawDigits == '3001234568' ||
         rawDigits == '923000000000' ||
         rawDigits == '3000000000';
     if ((isSandboxNumber || isTestEnvironment) && !_captchaController.isVerified) {

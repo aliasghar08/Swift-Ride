@@ -38,12 +38,13 @@ export const onDriverDocumentUploaded = onObjectFinalized(
       docTypeInput = 'cnic_back';
     } else if (baseName.includes('license')) {
       docTypeInput = 'driving_license';
-    } else if (baseName.includes('registration') || baseName.includes('reg')) {
-      docTypeInput = 'vehicle_registration';
-    } else if (baseName.includes('vehicle_front')) {
-      docTypeInput = 'vehicle_front';
-    } else if (baseName.includes('vehicle_interior') || baseName.includes('interior')) {
-      docTypeInput = 'vehicle_interior';
+    } else if (
+      baseName.includes('registration') ||
+      baseName.includes('reg') ||
+      baseName.includes('vehicle_')
+    ) {
+      logger.info({ objectPath }, 'Skipping non-required vehicle document upload');
+      return;
     } else if (baseName.includes('cnic')) {
       docTypeInput = 'cnic_front';
     }

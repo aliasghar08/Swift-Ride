@@ -148,6 +148,7 @@ class RideProvider extends ChangeNotifier {
     String? riderId,
     bool femaleDriverOnly = false,
     String? riderGender,
+    List<RideStop> stops = const [],
   }) async {
     if (Firebase.apps.isEmpty) {
       _setError('Ride requests need an internet connection.');
@@ -192,6 +193,7 @@ class RideProvider extends ChangeNotifier {
         'maxAutoAcceptFare': maxAutoAcceptFare,
         'femaleDriverOnly': femaleDriverOnly,
         'riderGender': ?riderGender,
+        if (stops.isNotEmpty) 'stops': stops.map((s) => s.toMap()).toList(),
       });
 
       final rideId = res.data['rideId'] as String?;
@@ -222,6 +224,7 @@ class RideProvider extends ChangeNotifier {
         riderId: effectiveRiderId,
         femaleDriverOnly: femaleDriverOnly,
         riderGender: riderGender,
+        stops: stops,
       );
       if (directRideId != null) return directRideId;
 
@@ -247,6 +250,7 @@ class RideProvider extends ChangeNotifier {
         riderId: effectiveRiderId,
         femaleDriverOnly: femaleDriverOnly,
         riderGender: riderGender,
+        stops: stops,
       );
       if (directRideId != null) return directRideId;
       _setError('We could not reach SwiftRide. Check your connection and try again.');
@@ -271,6 +275,7 @@ class RideProvider extends ChangeNotifier {
     required String riderId,
     bool femaleDriverOnly = false,
     String? riderGender,
+    List<RideStop> stops = const [],
   }) async {
     final rideId = 'ride_${DateTime.now().millisecondsSinceEpoch}';
     final pin = (1000 + (DateTime.now().microsecondsSinceEpoch % 9000)).toString();
@@ -296,6 +301,7 @@ class RideProvider extends ChangeNotifier {
       createdAt: DateTime.now(),
       femaleDriverOnly: femaleDriverOnly,
       riderGender: riderGender,
+      stops: stops,
     );
 
     try {
@@ -370,6 +376,45 @@ class RideProvider extends ChangeNotifier {
       notifyListeners();
     }
     return error;
+  }
+
+  /// Marks the driver as arrived at intermediate transit stop [stopIndex].
+  Future<bool> arriveAtStop(String rideId, int stopIndex) async {
+    final ok = await _firestore.arriveAtStop(rideId, stopIndex);
+    if (ok && _currentRide?.id == rideId && stopIndex < _currentRide!.stops.length) {
+      final updated = List<RideStop>.from(_currentRide!.stops);
+      updated[stopIndex] = updated[stopIndex].copyWith(
+        status: 'arrived',
+        arrivedAt: DateTime.now(),
+      );
+      _currentRide = _currentRide!.copyWith(stops: updated);
+      notifyListeners();
+    }
+    return ok;
+  }
+
+  /// Marks intermediate transit stop [stopIndex] as completed/skipped and advances [currentStopIndex].
+  Future<bool> completeStop(String rideId, int stopIndex, {bool skipped = false}) async {
+    final ok = await _firestore.completeStop(rideId, stopIndex, skipped: skipped);
+    if (ok && _currentRide?.id == rideId && stopIndex < _currentRide!.stops.length) {
+      final updated = List<RideStop>.from(_currentRide!.stops);
+      final target = updated[stopIndex];
+      final now = DateTime.now();
+      final waitSec = target.arrivedAt != null
+          ? now.difference(target.arrivedAt!).inSeconds.clamp(0, 86400)
+          : 0;
+      updated[stopIndex] = target.copyWith(
+        status: skipped ? 'skipped' : 'completed',
+        completedAt: now,
+        waitDurationSec: waitSec,
+      );
+      _currentRide = _currentRide!.copyWith(
+        stops: updated,
+        currentStopIndex: stopIndex + 1,
+      );
+      notifyListeners();
+    }
+    return ok;
   }
 
   /// Restores an in-flight ride after a relaunch.

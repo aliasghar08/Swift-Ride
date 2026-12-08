@@ -194,7 +194,12 @@ class _HumanVerificationWidgetState extends State<HumanVerificationWidget> {
 
     // Check if phone number is known reviewer/test sandbox number
     final phone = widget.currentPhoneNumber?.replaceAll(RegExp(r'\D'), '') ?? '';
-    if (phone == '923001234567' || phone == '3001234567' || phone == '923000000000' || phone == '3000000000') {
+    if (phone == '923001234567' ||
+        phone == '3001234567' ||
+        phone == '923001234568' ||
+        phone == '3001234568' ||
+        phone == '923000000000' ||
+        phone == '3000000000') {
       _controller.simulateVerification();
       return;
     }

@@ -87,8 +87,8 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
         builder: (context, constraints) {
           final maxW = constraints.maxWidth;
           final isWide = maxW >= 500;
-          final isCompact = maxW < 370;
-          final barGap = maxW >= 420 ? 8.0 : (isCompact ? 3.0 : 6.0);
+          final isCompact = maxW < 390;
+          final barGap = maxW >= 420 ? 8.0 : (isCompact ? 4.0 : 6.0);
 
           final brandPill = Container(
             padding: EdgeInsets.symmetric(
@@ -165,29 +165,32 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
                 // Adaptive Brand + 2% Fee Header Block (never clipped)
                 Flexible(
                   fit: FlexFit.tight,
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 82),
+                    child: Align(
                       alignment: Alignment.centerLeft,
-                      child: isWide
-                          ? Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                brandPill,
-                                const SizedBox(width: 8),
-                                feeBadge,
-                              ],
-                            )
-                          : Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                brandPill,
-                                const SizedBox(height: 2.5),
-                                feeBadge,
-                              ],
-                            ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: isWide
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  brandPill,
+                                  const SizedBox(width: 8),
+                                  feeBadge,
+                                ],
+                              )
+                            : Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  brandPill,
+                                  const SizedBox(height: 2.5),
+                                  feeBadge,
+                                ],
+                              ),
+                      ),
                     ),
                   ),
                 ),
@@ -258,41 +261,60 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
                               Navigator.of(context).pushNamed('/ai-chat');
                             },
                         borderRadius: BorderRadius.circular(18),
-                        child: Container(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: isCompact ? 7 : 9,
-                            vertical: isCompact ? 5 : 5.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppTheme.primaryNavy,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                              color: AppTheme.accentCyan.withValues(alpha: 0.5),
-                              width: 1.2,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.auto_awesome,
-                                size: isCompact ? 13 : 14,
-                                color: AppTheme.accentCyan,
-                              ),
-                              if (!isCompact) ...[
-                                const SizedBox(width: 4),
-                                const Text(
-                                  'Ask AI',
-                                  style: TextStyle(
-                                    color: AppTheme.accentCyan,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
+                        child: isCompact
+                            ? Container(
+                                width: 34,
+                                height: 34,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: AppTheme.primaryNavy,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: AppTheme.accentCyan
+                                        .withValues(alpha: 0.5),
+                                    width: 1.2,
                                   ),
                                 ),
-                              ],
-                            ],
-                          ),
-                        ),
+                                child: const Icon(
+                                  Icons.auto_awesome,
+                                  size: 16,
+                                  color: AppTheme.accentCyan,
+                                ),
+                              )
+                            : Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 5.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.primaryNavy,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                    color: AppTheme.accentCyan
+                                        .withValues(alpha: 0.5),
+                                    width: 1.2,
+                                  ),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.auto_awesome,
+                                      size: 14,
+                                      color: AppTheme.accentCyan,
+                                    ),
+                                    SizedBox(width: 4),
+                                    Text(
+                                      'Ask AI',
+                                      style: TextStyle(
+                                        color: AppTheme.accentCyan,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                       ),
                     );
                   },

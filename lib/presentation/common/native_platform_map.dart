@@ -19,6 +19,7 @@ class NativePlatformMap extends StatefulWidget {
   final Set<Marker> markers;
   final Set<Polyline> polylines;
   final ValueChanged<LatLng>? onMapTap;
+  final ValueChanged<MapPoi>? onPoiTap;
   final ValueChanged<LatLng>? onCameraIdle;
   final ValueChanged<LatLng>? onCameraMove;
   final ValueChanged<NativeMapController>? onMapCreated;
@@ -34,6 +35,7 @@ class NativePlatformMap extends StatefulWidget {
     this.markers = const {},
     this.polylines = const {},
     this.onMapTap,
+    this.onPoiTap,
     this.onCameraIdle,
     this.onCameraMove,
     this.onMapCreated,
@@ -93,7 +95,7 @@ class _NativePlatformMapState extends State<NativePlatformMap> with WidgetsBindi
       };
 
   void _onPlatformViewCreated(int viewId) {
-    final ctrl = NativeMapController(viewId);
+    final ctrl = NativeMapController(viewId, onPoiTap: widget.onPoiTap);
     _controller = ctrl;
 
     MethodChannel('com.swiftride.app/native_map_view_$viewId')
@@ -114,6 +116,9 @@ class _NativePlatformMapState extends State<NativePlatformMap> with WidgetsBindi
           if (lat != null && lng != null) {
             widget.onMapTap?.call(LatLng(lat, lng));
           }
+          break;
+        case 'onPoiTap':
+          ctrl.handleMethodCall(call);
           break;
         case 'onCameraIdle':
           final lat = ((call.arguments as Map)['latitude'] as num?)?.toDouble();

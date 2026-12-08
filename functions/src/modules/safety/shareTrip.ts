@@ -129,6 +129,8 @@ export const getSharedTrip = onCall(
       status: rideData.status,
       pickup: rideData.pickup,
       dropoff: rideData.dropoff,
+      stops: rideData.stops ?? [],
+      currentStopIndex: rideData.currentStopIndex ?? 0,
       driverInfo,
       liveTracking,
       updatedAt: Date.now(),

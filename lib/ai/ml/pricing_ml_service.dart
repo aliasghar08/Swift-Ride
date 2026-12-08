@@ -243,6 +243,8 @@ class PricingMLService {
     bool? acEnabled,
     double? fuelAverageKmPerL,
     double? platformFeeRate,
+    int stopCount = 0,
+    int extraWaitMin = 0,
   }) {
     final double validDist =
         (distanceKm.isNaN || distanceKm.isInfinite || distanceKm <= 0)
@@ -275,7 +277,11 @@ class PricingMLService {
             vehicleType == VehicleType.sevenSeater);
     final double validRoad = roadCondition.clamp(0, 2).toDouble();
 
-    final congestionFuelPenalty = 1.0 + (congestionRatio - 1.0) * 0.23;
+    final int clampedStops = stopCount.clamp(0, 3);
+    final int clampedWaitMin = extraWaitMin.clamp(0, 120);
+
+    final congestionFuelPenalty =
+        1.0 + (congestionRatio - 1.0) * 0.23 + (clampedStops * 0.03);
     final roadFuelPenalty =
         validRoad == 0.0 ? 1.0 : (validRoad == 1.0 ? 1.075 : 1.19);
     final acFuelPenalty = effectiveAc
@@ -293,7 +299,8 @@ class PricingMLService {
 
     final roadWearMult =
         validRoad == 0.0 ? 1.0 : (validRoad == 1.0 ? 1.20 : 1.45);
-    final congestionWearMult = 1.0 + (congestionRatio - 1.0) * 0.35;
+    final congestionWearMult =
+        1.0 + (congestionRatio - 1.0) * 0.35 + (clampedStops * 0.04);
     final predictedMaintPkr =
         (validDist * physics.wearPerKm * roadWearMult * congestionWearMult)
             .clamp(2.0, 5000.0);
@@ -328,10 +335,16 @@ class PricingMLService {
     final acSurcharge = effectiveAc ? 1.065 : 1.0;
     final seatBoost =
         clampedSeats > 1 ? (1.0 + (clampedSeats - 1) * 0.04) : 1.0;
+    final stopHandlingFee =
+        clampedStops * (physics.tier == 0.0 ? 15.0 : 25.0);
+    final waitAllowanceFee =
+        clampedWaitMin * (physics.tier == 0.0 ? 4.0 : 8.0);
     final rawFare =
-        ((baseFare + (validDist * kmRate) + (validDur * minRate)) *
-                acSurcharge) *
-            seatBoost;
+        (((baseFare + (validDist * kmRate) + (validDur * minRate)) *
+                    acSurcharge) *
+                seatBoost) +
+            stopHandlingFee +
+            waitAllowanceFee;
 
     final fuelCost =
         ((predictedFuelLiters * validFuelPrice) * 10).round() / 10.0;
@@ -414,6 +427,8 @@ class PricingMLService {
     double? platformFeeRate,
     double? pickupLat,
     double? pickupLng,
+    int stopCount = 0,
+    int extraWaitMin = 0,
   }) async {
     final baseline = calculateDeterministicEconomics(
       distanceKm: distanceKm,
@@ -429,6 +444,8 @@ class PricingMLService {
       acEnabled: acEnabled,
       fuelAverageKmPerL: fuelAverageKmPerL,
       platformFeeRate: platformFeeRate,
+      stopCount: stopCount,
+      extraWaitMin: extraWaitMin,
     );
 
     final congestionRatio = _resolveCongestionRatio(

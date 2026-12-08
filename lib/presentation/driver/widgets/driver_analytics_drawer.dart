@@ -158,17 +158,25 @@ class DriverAnalyticsDrawer extends StatelessWidget {
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Icon(
-                                          driver.isVerified ? Icons.verified : Icons.pending,
+                                          (driver.isVerified || driverProv.hasPassedAiVerification)
+                                              ? Icons.verified
+                                              : Icons.pending,
                                           size: 12,
-                                          color: driver.isVerified ? AppTheme.accentCyan : Colors.orange,
+                                          color: (driver.isVerified || driverProv.hasPassedAiVerification)
+                                              ? AppTheme.accentCyan
+                                              : Colors.orange,
                                         ),
                                         const SizedBox(width: 3),
                                         Text(
-                                          driver.isVerified ? 'Verified' : 'Verify Docs',
+                                          (driver.isVerified || driverProv.hasPassedAiVerification)
+                                              ? 'Verified'
+                                              : (driverProv.isCnicVerified ? 'Add License' : 'Verify Docs'),
                                           style: TextStyle(
                                             fontSize: 11,
                                             fontWeight: FontWeight.w700,
-                                            color: driver.isVerified ? AppTheme.accentCyan : Colors.orange,
+                                            color: (driver.isVerified || driverProv.hasPassedAiVerification)
+                                                ? AppTheme.accentCyan
+                                                : Colors.orange,
                                           ),
                                         ),
                                       ],
@@ -617,11 +625,11 @@ class DriverAnalyticsDrawer extends StatelessWidget {
                   ),
                   _buildDrawerActionTile(
                     title: 'Documents & AI Verification',
-                    subtitle: driver.isVerified
-                        ? 'CNIC & license verified by AI'
-                        : 'Upload CNIC & license for AI check',
+                    subtitle: driverProv.smartVerificationSummary,
                     icon: Icons.document_scanner_rounded,
-                    iconColor: driver.isVerified ? AppTheme.accentCyan : Colors.orange,
+                    iconColor: (driver.isVerified || driverProv.hasPassedAiVerification)
+                        ? AppTheme.accentCyan
+                        : Colors.orange,
                     isDark: isDark,
                     onTap: () {
                       Navigator.of(context).pop();

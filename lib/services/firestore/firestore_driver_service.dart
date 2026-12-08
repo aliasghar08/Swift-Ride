@@ -697,6 +697,14 @@ class FirestoreDriverService {
             ? doc.copyWith(downloadUrl: downloadUrl)
             : doc;
         _memoryDriverDocuments.putIfAbsent(driverId, () => {})[type.code] = effectiveDoc;
+        try {
+          await fs
+              .collection(AppConstants.driversCollection)
+              .doc(driverId)
+              .collection('documents')
+              .doc(type.code)
+              .set(effectiveDoc.toMap(), SetOptions(merge: true));
+        } catch (_) {}
         return effectiveDoc;
       }
     } catch (e) {

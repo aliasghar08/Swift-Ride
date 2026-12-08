@@ -6,6 +6,7 @@ import '../../domain/models/trip_economics_model.dart';
 import '../../domain/models/vehicle_type.dart';
 import '../../services/ad_service.dart';
 import '../../services/fuel_price_service.dart';
+import '../../services/map_service.dart';
 import '../../services/pricing_ml_service.dart';
 import '../common/native_ad_card_widget.dart';
 import '../view_models/responsive_layout_helper.dart';
@@ -24,6 +25,8 @@ class TripEconomicsSheet extends StatefulWidget {
   final ValueChanged<int>? onSeatCountChanged;
   final CarEngineTier? carEngineTier;
   final bool? acEnabled;
+  final List<RouteLegSummary> legs;
+  final int stopCount;
 
   const TripEconomicsSheet({
     super.key,
@@ -32,6 +35,8 @@ class TripEconomicsSheet extends StatefulWidget {
     this.onSeatCountChanged,
     this.carEngineTier,
     this.acEnabled,
+    this.legs = const [],
+    this.stopCount = 0,
   });
 
   static TripEconomics _sanitizeEconomics(
@@ -71,6 +76,8 @@ class TripEconomicsSheet extends StatefulWidget {
     ValueChanged<int>? onSeatCountChanged,
     CarEngineTier? carEngineTier,
     bool? acEnabled,
+    List<RouteLegSummary> legs = const [],
+    int stopCount = 0,
   }) {
     final safeEconomics = _sanitizeEconomics(
       economics,
@@ -89,6 +96,8 @@ class TripEconomicsSheet extends StatefulWidget {
         onSeatCountChanged: onSeatCountChanged,
         carEngineTier: carEngineTier,
         acEnabled: acEnabled,
+        legs: legs,
+        stopCount: stopCount,
       ),
     );
   }
@@ -358,6 +367,25 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
                           ],
                         ),
                       ),
+                      if (widget.stopCount > 0 || widget.legs.length > 1)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: AppTheme.amberWarning.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: AppTheme.amberWarning.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: Text(
+                            '${widget.stopCount > 0 ? widget.stopCount : (widget.legs.length - 1)} Transit Stop(s) • 3 min free/stop',
+                            style: TextStyle(
+                              fontSize: layout.fontSize(11),
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.amberWarning,
+                            ),
+                          ),
+                        ),
                       if (_econ.isAiPredicted)
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),

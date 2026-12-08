@@ -10,8 +10,18 @@ import { z } from 'zod';
 
 const UpdateRideStatusSchema = z.object({
   rideId: z.string().min(1),
-  status: z.enum(['DRIVER_ARRIVED', 'IN_PROGRESS', 'COMPLETED']),
+  status: z.enum([
+    'DRIVER_ARRIVED',
+    'IN_PROGRESS',
+    'COMPLETED',
+    'ARRIVED_AT_STOP',
+    'COMPLETE_STOP',
+    'UPDATE_STOPS',
+  ]),
   pin: z.string().length(4).optional(),
+  stopIndex: z.number().int().min(0).max(2).optional(),
+  skipped: z.boolean().optional(),
+  stops: z.array(z.record(z.string(), z.unknown())).max(3).optional(),
 });
 
 export const updateRideStatus = onCall(
@@ -29,12 +39,71 @@ export const updateRideStatus = onCall(
 
     const rideData = rideDoc.data()!;
 
+    const isParticipantUpdate =
+      data.status === 'UPDATE_STOPS' && rideData.riderId === caller.uid;
+
     // Driver verification check
-    if (rideData.driverId !== caller.uid && caller.role !== 'admin') {
+    if (!isParticipantUpdate && rideData.driverId !== caller.uid && caller.role !== 'admin') {
       throw new HttpsError('permission-denied', 'Only the assigned driver can update this ride status.');
     }
 
     const currentStatus = rideData.status;
+
+    if (data.status === 'ARRIVED_AT_STOP' || data.status === 'COMPLETE_STOP') {
+      if (currentStatus !== 'IN_PROGRESS') {
+        throw new HttpsError('failed-precondition', `Stop transitions require IN_PROGRESS status (currently ${currentStatus}).`);
+      }
+      const stops = Array.isArray(rideData.stops) ? [...rideData.stops] : [];
+      const idx = data.stopIndex ?? (rideData.currentStopIndex ?? 0);
+      if (idx < 0 || idx >= stops.length) {
+        throw new HttpsError('invalid-argument', `Invalid stopIndex ${idx} for ${stops.length} stops.`);
+      }
+      const nowIso = new Date().toISOString();
+      const target = { ...(stops[idx] as Record<string, unknown>) };
+      if (data.status === 'ARRIVED_AT_STOP') {
+        target.status = 'arrived';
+        target.arrivedAt = nowIso;
+        stops[idx] = target;
+        await rideRef.update({ stops, updatedAt: FieldValue.serverTimestamp() });
+      } else {
+        const arrivedMs = typeof target.arrivedAt === 'string' ? Date.parse(target.arrivedAt) : NaN;
+        const waitDurationSec = Number.isFinite(arrivedMs)
+          ? Math.max(0, Math.min(86400, Math.round((Date.now() - arrivedMs) / 1000)))
+          : 0;
+        target.status = data.skipped ? 'skipped' : 'completed';
+        target.completedAt = nowIso;
+        target.waitDurationSec = waitDurationSec;
+        stops[idx] = target;
+        const nextStopIndex = Math.max(rideData.currentStopIndex ?? 0, idx + 1);
+        await rideRef.update({
+          stops,
+          currentStopIndex: nextStopIndex,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+      return { success: true, rideId: data.rideId, status: currentStatus };
+    }
+
+    if (data.status === 'UPDATE_STOPS') {
+      if (!['REQUESTED', 'ACCEPTED', 'DRIVER_ARRIVED', 'IN_PROGRESS'].includes(currentStatus)) {
+        throw new HttpsError('failed-precondition', `Cannot update stops in ${currentStatus} state.`);
+      }
+      const curIdx = (rideData.currentStopIndex as number | undefined) ?? 0;
+      const existingStops = Array.isArray(rideData.stops) ? rideData.stops : [];
+      const preserved = existingStops.slice(0, curIdx);
+      const incoming = (data.stops ?? []).slice(0, Math.max(0, 3 - preserved.length));
+      const merged = [...preserved, ...incoming].map((s, i) => ({
+        ...(s as Record<string, unknown>),
+        stopIndex: i,
+        status: i < curIdx ? ((s as Record<string, unknown>).status ?? 'completed') : 'pending',
+      }));
+      await rideRef.update({
+        stops: merged,
+        currentStopIndex: curIdx,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return { success: true, rideId: data.rideId, status: currentStatus };
+    }
 
     // Validate state transitions
     if (data.status === 'DRIVER_ARRIVED') {
@@ -52,6 +121,14 @@ export const updateRideStatus = onCall(
     } else if (data.status === 'COMPLETED') {
       if (currentStatus !== 'IN_PROGRESS') {
         throw new HttpsError('failed-precondition', `Cannot transition from ${currentStatus} to COMPLETED.`);
+      }
+      const stopsCount = Array.isArray(rideData.stops) ? rideData.stops.length : 0;
+      const curStopIdx = (rideData.currentStopIndex as number | undefined) ?? 0;
+      if (stopsCount > 0 && curStopIdx < stopsCount) {
+        throw new HttpsError(
+          'failed-precondition',
+          `Cannot complete ride while ${stopsCount - curStopIdx} intermediate stop(s) remain pending.`
+        );
       }
     }
 

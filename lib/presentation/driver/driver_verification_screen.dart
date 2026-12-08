@@ -59,6 +59,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
   bool _hasAc = true;
   int _seats = 4;
   bool _isSavingVehicle = false;
+  final Set<DriverDocumentType> _unlockedDocs = {};
   String? _vehicleSaveSuccess;
   String? _vehicleSaveError;
 
@@ -120,11 +121,18 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
       if (v.color.isNotEmpty && v.color != 'Silver') {
         _colorController.text = v.color;
       }
-      if (driver.licenseNumber.isNotEmpty && driver.licenseNumber != 'PK-DL-VERIFIED') {
-        _licenseController.text = driver.licenseNumber;
+      if ((driver.licenseNumber.isNotEmpty && driver.licenseNumber != 'PK-DL-VERIFIED') ||
+          (driverProv.verifiedLicenseNumber ?? '').isNotEmpty) {
+        _licenseController.text = driver.licenseNumber.isNotEmpty &&
+                driver.licenseNumber != 'PK-DL-VERIFIED'
+            ? driver.licenseNumber
+            : driverProv.verifiedLicenseNumber!;
       }
-      if ((driver.cnicNumber ?? '').isNotEmpty) {
-        _cnicNumberController.text = CnicValidator.format(driver.cnicNumber);
+      final hydratedCnic = (driver.cnicNumber ?? '').isNotEmpty
+          ? driver.cnicNumber
+          : driverProv.verifiedCnicNumber;
+      if ((hydratedCnic ?? '').isNotEmpty) {
+        _cnicNumberController.text = CnicValidator.format(hydratedCnic);
       }
       if ((driver.cnicFullName ?? '').isNotEmpty) {
         _cnicFullNameController.text = driver.cnicFullName!;
@@ -732,6 +740,41 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
     );
   }
 
+  Widget _buildStatusPill({
+    required String label,
+    required bool verified,
+    required Color mutedColor,
+  }) {
+    final color = verified ? AppTheme.emeraldGreen : mutedColor;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            verified ? Icons.check_circle_rounded : Icons.schedule_rounded,
+            size: 13,
+            color: color,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final layout = ResponsiveLayoutHelper(context);
@@ -809,25 +852,62 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                       children: [
                         Text(
                           isAllVerified
-                              ? 'Verified Captain Account'
-                              : (driver.vehicle.isConfigured
-                                  ? 'Vehicle Configured • Ready to Go Online'
-                                  : 'Step 1: Configure Vehicle to Go Online'),
+                              ? 'Verified Captain — CNIC & Driving License Verified'
+                              : driverProv.smartVerificationSummary,
                           style: TextStyle(
-                            fontSize: layout.fontSize(15),
+                            fontSize: layout.fontSize(14.5),
                             fontWeight: FontWeight.w800,
                             color: c.textPrimary,
                           ),
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            _buildStatusPill(
+                              label: 'CNIC Front',
+                              verified: driverProv.cnicFrontVerified || driver.cnicStatus == 'verified',
+                              mutedColor: c.textMuted,
+                            ),
+                            _buildStatusPill(
+                              label: 'CNIC Back',
+                              verified: driverProv.cnicBackVerified || driver.cnicStatus == 'verified',
+                              mutedColor: c.textMuted,
+                            ),
+                            _buildStatusPill(
+                              label: 'Driving License',
+                              verified: driverProv.isLicenseVerified || driver.isVerified,
+                              mutedColor: c.textMuted,
+                            ),
+                          ],
+                        ),
+                        if ((driverProv.verifiedCnicNumber ?? '').isNotEmpty ||
+                            (driverProv.verifiedLicenseNumber ?? '').isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            [
+                              if ((driverProv.verifiedCnicNumber ?? '').isNotEmpty)
+                                'CNIC: ${driverProv.verifiedCnicNumber}',
+                              if ((driverProv.verifiedLicenseNumber ?? '').isNotEmpty)
+                                'License: ${driverProv.verifiedLicenseNumber}',
+                            ].join(' • '),
+                            style: TextStyle(
+                              fontSize: layout.fontSize(12),
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.emeraldGreen,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 4),
                         Text(
                           isAllVerified
-                              ? 'All required documents verified. You have the official Verified trust badge on passenger offer cards.'
+                              ? 'All required documents verified. You have the official Verified Captain badge on passenger offer cards.'
                               : (driver.vehicle.isConfigured
-                                  ? 'Vehicle details saved! You can go online anytime, or verify documents below to earn your Verified badge.'
-                                  : 'Enter your vehicle details below to immediately unlock the Online toggle.'),
+                                  ? 'Vehicle details saved! Upload your CNIC (Front & Back) and Driving License below to earn your Verified badge.'
+                                  : 'Save your vehicle details and verify CNIC + Driving License below.'),
                           style: TextStyle(
-                            fontSize: layout.fontSize(12.5),
+                            fontSize: layout.fontSize(12),
                             color: c.textSecondary,
                             height: 1.35,
                           ),
@@ -973,7 +1053,16 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
             _buildCnicStep1Card(driverProv, c),
             const SizedBox(height: 14),
 
-            // Document Cards
+            // Section 1: Pakistani CNIC (Front & Back)
+            Text(
+              '1. Pakistani CNIC (Front & Back)',
+              style: TextStyle(
+                fontSize: layout.fontSize(15),
+                fontWeight: FontWeight.w800,
+                color: c.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 10),
             _buildDocCard(
               type: DriverDocumentType.cnicFront,
               layout: layout,
@@ -992,40 +1081,20 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
               driverProv: driverProv,
               auth: auth,
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 20),
 
+            // Section 2: Driving License
+            Text(
+              '2. Driving License',
+              style: TextStyle(
+                fontSize: layout.fontSize(15),
+                fontWeight: FontWeight.w800,
+                color: c.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 10),
             _buildDocCard(
               type: DriverDocumentType.drivingLicense,
-              layout: layout,
-              c: c,
-              isDark: isDark,
-              driverProv: driverProv,
-              auth: auth,
-            ),
-            const SizedBox(height: 14),
-
-            _buildDocCard(
-              type: DriverDocumentType.vehicleRegistration,
-              layout: layout,
-              c: c,
-              isDark: isDark,
-              driverProv: driverProv,
-              auth: auth,
-            ),
-            const SizedBox(height: 14),
-
-            _buildDocCard(
-              type: DriverDocumentType.vehicleFront,
-              layout: layout,
-              c: c,
-              isDark: isDark,
-              driverProv: driverProv,
-              auth: auth,
-            ),
-            const SizedBox(height: 14),
-
-            _buildDocCard(
-              type: DriverDocumentType.vehicleInterior,
               layout: layout,
               c: c,
               isDark: isDark,
@@ -2104,7 +2173,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  statusLabel,
+                  savedDoc.isVerified ? 'Verified & Saved' : statusLabel,
                   style: TextStyle(
                     color: statusColor,
                     fontSize: 12,
@@ -2288,7 +2357,29 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
             ),
           ],
           const SizedBox(height: 14),
-          Row(
+          if (savedDoc.isVerified && !_unlockedDocs.contains(type))
+            Row(
+              children: [
+                const Icon(Icons.lock_outline_rounded, size: 16, color: AppTheme.emeraldGreen),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Saved & locked on your profile',
+                    style: TextStyle(
+                      fontSize: layout.fontSize(12),
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.emeraldGreen,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _unlockedDocs.add(type)),
+                  child: const Text('Replace'),
+                ),
+              ],
+            )
+          else
+            Row(
             children: [
               Expanded(
                 child: OutlinedButton.icon(

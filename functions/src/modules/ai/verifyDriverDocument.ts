@@ -506,7 +506,6 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
   const cnicFront = docMap.get('CNIC_FRONT');
   const cnicBack = docMap.get('CNIC_BACK');
   const drivingLicense = docMap.get('DRIVING_LICENSE');
-  const vehicleReg = docMap.get('VEHICLE_REGISTRATION');
 
   const cnicFrontVerified = cnicFront?.status === 'VERIFIED';
   const cnicBackVerified = cnicBack?.status === 'VERIFIED';
@@ -529,11 +528,18 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
   }
 
   const hasLicense = drivingLicense?.status === 'VERIFIED';
-  const hasReg = vehicleReg?.status === 'VERIFIED';
-  const allDocumentsVerified = cnicStatus === 'verified' && hasLicense && hasReg;
+  const licenseRejected = drivingLicense?.status === 'REJECTED';
+  const licenseStatus: 'unverified' | 'pending' | 'verified' | 'rejected' = hasLicense
+    ? 'verified'
+    : licenseRejected
+      ? 'rejected'
+      : drivingLicense
+        ? 'pending'
+        : 'unverified';
+  const allDocumentsVerified = cnicStatus === 'verified' && hasLicense;
   const isVerified = allDocumentsVerified;
 
-  const rejectedDoc = [cnicFront, cnicBack, drivingLicense, vehicleReg].find(
+  const rejectedDoc = [cnicFront, cnicBack, drivingLicense].find(
     (d) => d?.status === 'REJECTED'
   );
   const overallRejectionReason =
@@ -552,9 +558,15 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
     (typeof cnicFront?.extractedFields?.expiryDate === 'string' && cnicFront.extractedFields.expiryDate.trim()) ||
     null;
 
+  const verifiedLicenseNumber =
+    (typeof drivingLicense?.extractedFields?.licenseNumber === 'string' &&
+      drivingLicense.extractedFields.licenseNumber.trim()) ||
+    null;
+
   const driverPatch: Record<string, unknown> = {
     hasSubmittedDocuments: true,
     cnicStatus,
+    licenseStatus,
     isVerified,
     cnicRejectionReason,
     rejectionReason: isVerified ? null : overallRejectionReason,
@@ -567,6 +579,13 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
   if (verifiedCnicNumber) driverPatch.cnicNumber = verifiedCnicNumber;
   if (verifiedFullName) driverPatch.cnicFullName = verifiedFullName;
   if (verifiedExpiry) driverPatch.cnicExpiryDate = verifiedExpiry;
+  if (verifiedLicenseNumber) driverPatch.licenseNumber = verifiedLicenseNumber;
+  if (cnicStatus === 'verified' && prevDriverSnap.data()?.cnicStatus !== 'verified') {
+    driverPatch.cnicVerifiedAt = FieldValue.serverTimestamp();
+  }
+  if (licenseStatus === 'verified' && prevDriverSnap.data()?.licenseStatus !== 'verified') {
+    driverPatch.licenseVerifiedAt = FieldValue.serverTimestamp();
+  }
   if (isVerified) driverPatch.verifiedAt = FieldValue.serverTimestamp();
 
   await driverRef.set(driverPatch, { merge: true });
@@ -581,7 +600,7 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
           token: fcmToken,
           notification: {
             title: 'Verification Complete',
-            body: 'Verification Complete — Your Verified Captain badge is now active!',
+            body: 'Verification Complete — Your CNIC & Driving License are verified!',
           },
           data: {
             type: 'DRIVER_VERIFIED',

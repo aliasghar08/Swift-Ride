@@ -42,6 +42,7 @@ class NativeMapView(
     private var isDisposed = false
     private val channel: MethodChannel =
         MethodChannel(messenger, "com.swiftride.app/native_map_view_$viewId")
+    private val poiService = AndroidMapPoiService(context, channel)
 
     private var googleMap: GoogleMap? = null
     private val markers = mutableMapOf<String, Marker>()
@@ -128,6 +129,8 @@ class NativeMapView(
                 mapOf("latitude" to latLng.latitude, "longitude" to latLng.longitude)
             )
         }
+
+        poiService.attachToMap(map)
 
         map.setOnCameraIdleListener {
             val center = map.cameraPosition.target
@@ -352,6 +355,17 @@ class NativeMapView(
                 val enabled = call.argument<Boolean>("enabled") ?: true
                 map?.isBuildingsEnabled = enabled
                 map?.isIndoorEnabled = enabled
+                result.success(true)
+            }
+
+            "setPadding" -> {
+                val left = (call.argument<Number>("left"))?.toDouble() ?: 0.0
+                val top = (call.argument<Number>("top"))?.toDouble() ?: 0.0
+                val right = (call.argument<Number>("right"))?.toDouble() ?: 0.0
+                val bottom = (call.argument<Number>("bottom"))?.toDouble() ?: 0.0
+                if (map != null) {
+                    poiService.applyBottomAndViewportPadding(map, left, top, right, bottom)
+                }
                 result.success(true)
             }
 

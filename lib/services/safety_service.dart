@@ -1,4 +1,6 @@
+import '../core/utils/geohash_util.dart';
 import '../core/utils/id_generator.dart';
+import '../domain/models/ride_model.dart';
 import '../domain/models/safety_event_model.dart';
 import '../domain/models/safety_event_type.dart';
 
@@ -51,5 +53,27 @@ class SafetyService {
       metadata: {'details': details},
       createdAt: DateTime.now(),
     );
+  }
+
+  /// Returns true when the vehicle is within [thresholdMeters] (default 150m) of
+  /// any planned intermediate transit stop, exempting prolonged-stop alerts.
+  bool isAtPlannedStop({
+    required double latitude,
+    required double longitude,
+    required List<RideStop> stops,
+    double thresholdMeters = 150.0,
+  }) {
+    for (final stop in stops) {
+      if (stop.isCompleted || stop.isSkipped) continue;
+      final distMeters = GeohashUtil.distanceKm(
+            latitude,
+            longitude,
+            stop.location.latitude,
+            stop.location.longitude,
+          ) *
+          1000.0;
+      if (distMeters <= thresholdMeters) return true;
+    }
+    return false;
   }
 }

@@ -32,6 +32,7 @@ class NativeMapViewFactory: NSObject, FlutterPlatformViewFactory {
 class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
   private var mapView: GMSMapView
   private var channel: FlutterMethodChannel
+  private var poiService: IosMapPoiService
   private var markers = [String: GMSMarker]()
   private var markerHues = [String: Double]()
   private var polylines = [String: GMSPolyline]()
@@ -61,6 +62,7 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
       name: "com.swiftride.app/native_map_view_\(viewId)",
       binaryMessenger: messenger
     )
+    poiService = IosMapPoiService(channel: channel)
 
     super.init()
 
@@ -102,6 +104,15 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
       "latitude": coordinate.latitude,
       "longitude": coordinate.longitude
     ])
+  }
+
+  func mapView(
+    _ mapView: GMSMapView,
+    didTapPOIWithPlaceID placeID: String,
+    name: String,
+    location: CLLocationCoordinate2D
+  ) {
+    poiService.handlePoiTap(placeID: placeID, name: name, location: location)
   }
 
   func mapView(_ mapView: GMSMapView, idleAt position: GMSCameraPosition) {
@@ -288,6 +299,21 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
       let enabled = (call.arguments as? [String: Any])?["enabled"] as? Bool ?? true
       mapView.isBuildingsEnabled = enabled
       mapView.isIndoorEnabled = enabled
+      result(true)
+
+    case "setPadding":
+      let args = call.arguments as? [String: Any]
+      let top = (args?["top"] as? NSNumber)?.doubleValue ?? 0.0
+      let left = (args?["left"] as? NSNumber)?.doubleValue ?? 0.0
+      let bottom = (args?["bottom"] as? NSNumber)?.doubleValue ?? 0.0
+      let right = (args?["right"] as? NSNumber)?.doubleValue ?? 0.0
+      poiService.applyViewportPadding(
+        mapView: mapView,
+        top: top,
+        left: left,
+        bottom: bottom,
+        right: right
+      )
       result(true)
 
     case "setMapStyle":

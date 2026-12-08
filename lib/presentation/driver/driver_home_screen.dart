@@ -990,19 +990,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
         final screenHeight = MediaQuery.sizeOf(context).height;
         final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
         final isNavigating = currentRide != null;
-        final askAiMode = AdaptiveAskAiButton.resolveDisplayMode(
-          availableMapGap: AdaptiveAskAiButton.computeAvailableMapGap(
-            screenHeight: screenHeight,
-            topHeaderHeight: kToolbarHeight,
-            bottomCardHeight: _bottomCardHeight,
-            bottomAdInset: _bottomAdHeight,
-            keyboardInset: keyboardInset,
-          ),
-          isPinningOnMap: false,
-          isNavigating: isNavigating,
-          keyboardInset: keyboardInset,
-        );
-        final isAskAiDocked = askAiMode == AskAiDisplayMode.dockedInHeader;
 
         return Scaffold(
           key: _scaffoldKey,
@@ -1046,6 +1033,19 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                         id: 'driver_ride_pickup',
                         zIndexInt: 80,
                       ),
+                      for (var i = 0; i < currentRide.stops.length; i++)
+                        MapMarkers.transitStop(
+                          LatLng(
+                            currentRide.stops[i].location.latitude,
+                            currentRide.stops[i].location.longitude,
+                          ),
+                          stopNumber: i + 1,
+                          id: 'driver_ride_stop_$i',
+                          address: currentRide.stops[i].location.address,
+                          completed: currentRide.stops[i].isCompleted ||
+                              currentRide.stops[i].isSkipped,
+                          zIndexInt: 75,
+                        ),
                       MapMarkers.dropoff(
                         LatLng(
                           currentRide.dropoff.latitude,
@@ -1191,8 +1191,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                   final isEnRouteToDropoff =
                       currentRide.status == RideStatus.inProgress ||
                           currentRide.status == RideStatus.driverArrived;
+                  final activeStop = currentRide.activeStop;
                   final targetName = isEnRouteToDropoff
-                      ? currentRide.dropoff.address
+                      ? (activeStop != null
+                          ? 'Stop ${activeStop.stopIndex + 1}: ${activeStop.location.address}'
+                          : currentRide.dropoff.address)
                       : currentRide.pickup.address;
 
                   return LiveNavigationHud(
@@ -1978,13 +1981,18 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                     if (currentRide != null) {
                       final statusLabel =
                           currentRide.status == RideStatus.requested
-                              ? 'Incoming Request'
+                              ? (currentRide.hasStops
+                                  ? 'Incoming • ${currentRide.stops.length} Stop(s)'
+                                  : 'Incoming Request')
                               : currentRide.status.displayName;
                       final displayFare =
                           currentRide.acceptedFare ?? currentRide.offeredFare;
+                      final activeStop = currentRide.activeStop;
                       final targetAddr =
                           currentRide.status == RideStatus.inProgress
-                              ? currentRide.dropoff.address
+                              ? (activeStop != null
+                                  ? 'Stop ${activeStop.stopIndex + 1}: ${activeStop.location.address}'
+                                  : currentRide.dropoff.address)
                               : currentRide.pickup.address;
 
                       Widget? compactAction;
@@ -2164,6 +2172,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                 bottomCardHeight: _bottomCardHeight,
                 bottomAdInset: _bottomAdHeight,
                 keyboardInset: keyboardInset,
+                safeTop: MediaQuery.paddingOf(context).top,
+                safeBottom: MediaQuery.paddingOf(context).bottom,
+                rightStackReservedHeight: currentRide == null ? 132.0 : 0.0,
                 isPinningOnMap: false,
                 isNavigating: isNavigating,
                 onPressed: () async {
@@ -2201,7 +2212,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                         child: const Icon(Icons.history_rounded, size: 20),
                         onPressed: () => Navigator.of(context).pushNamed('/history'),
                       ),
-                      if (!isAskAiDocked) const SizedBox(height: 60),
                     ],
                   ),
                 ),
@@ -4069,6 +4079,92 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
               ],
             ),
           ),
+        ] else if (ride.status == RideStatus.inProgress &&
+            ride.activeStop != null) ...[
+          () {
+            final stop = ride.activeStop!;
+            final isLastStop = stop.stopIndex + 1 >= ride.stops.length;
+            final nextTargetLabel = isLastStop
+                ? 'Continue to Final Drop-off'
+                : 'Continue to Stop ${stop.stopIndex + 2}';
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: EdgeInsets.all(layout.scale(10)),
+                  margin: const EdgeInsets.only(bottom: 10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.amberWarning.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: AppTheme.amberWarning.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Stop ${stop.stopIndex + 1} of ${ride.stops.length} • ${stop.isArrived ? 'Waiting at Stop' : 'En Route'}',
+                        style: TextStyle(
+                          fontSize: layout.fontSize(12),
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.amberWarning,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        stop.location.address,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: layout.fontSize(13),
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.of(context).textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(
+                  height: layout.touchTarget(48),
+                  child: ElevatedButton.icon(
+                    key: Key(stop.isArrived ? 'complete_stop_btn' : 'arrived_stop_btn'),
+                    icon: Icon(
+                      stop.isArrived
+                          ? Icons.arrow_forward_rounded
+                          : Icons.pin_drop_rounded,
+                      color: AppTheme.primaryNavy,
+                    ),
+                    label: Text(
+                      stop.isArrived
+                          ? nextTargetLabel
+                          : 'Arrived at Stop ${stop.stopIndex + 1}',
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.amberWarning,
+                      foregroundColor: AppTheme.primaryNavy,
+                    ),
+                    onPressed: () async {
+                      if (!stop.isArrived) {
+                        await rideProv.arriveAtStop(ride.id, stop.stopIndex);
+                      } else {
+                        await rideProv.completeStop(ride.id, stop.stopIndex);
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextButton(
+                  onPressed: () => rideProv.completeStop(
+                    ride.id,
+                    stop.stopIndex,
+                    skipped: true,
+                  ),
+                  child: const Text('Skip Stop'),
+                ),
+              ],
+            );
+          }(),
         ] else if (ride.status == RideStatus.inProgress) ...[
           SizedBox(
             height: layout.touchTarget(48),
@@ -4319,7 +4415,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Verify your CNIC & license to earn a Verified Badge and win more rides (Optional)',
+                    CustomChangeNotifierProvider.of<DriverProvider>(context).smartVerificationSummary,
                     style: TextStyle(
                       fontSize: layout.fontSize(11.5),
                       color: c.textSecondary,

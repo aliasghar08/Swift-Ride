@@ -178,7 +178,7 @@ void main() {
       ]);
       expect(driverProv.hasPassedAiVerification, isFalse);
 
-      // CNIC Front, Driving License, and Vehicle Registration all verified -> true
+      // CNIC Front, CNIC Back, and Driving License all verified -> true (Vehicle Registration not required)
       driverProv.setDocumentsForTesting([
         const DriverDocumentModel(
           id: 'CNIC_FRONT',
@@ -187,16 +187,16 @@ void main() {
           confidence: 0.92,
         ),
         const DriverDocumentModel(
+          id: 'CNIC_BACK',
+          type: DriverDocumentType.cnicBack,
+          status: DocVerificationStatus.verified,
+          confidence: 0.91,
+        ),
+        const DriverDocumentModel(
           id: 'DRIVING_LICENSE',
           type: DriverDocumentType.drivingLicense,
           status: DocVerificationStatus.verified,
           confidence: 0.88,
-        ),
-        const DriverDocumentModel(
-          id: 'VEHICLE_REGISTRATION',
-          type: DriverDocumentType.vehicleRegistration,
-          status: DocVerificationStatus.verified,
-          confidence: 0.90,
         ),
       ]);
       expect(driverProv.hasPassedAiVerification, isTrue);
@@ -253,7 +253,10 @@ void main() {
 
       // Check header and titles
       expect(find.text('Driver Verification'), findsOneWidget);
-      expect(find.text('Step 1: Configure Vehicle to Go Online'), findsOneWidget);
+      expect(
+        find.text('Action Needed — Upload CNIC & Driving License to Get Verified'),
+        findsOneWidget,
+      );
       expect(find.text('Step 1: Vehicle Details — Required to Go Online'), findsOneWidget);
       expect(find.text('Optional: Verify Documents to Boost Credibility'), findsOneWidget);
 
@@ -263,13 +266,15 @@ void main() {
       expect(find.text('Vehicle Model'), findsOneWidget);
       expect(find.text('Registration Plate #'), findsOneWidget);
 
-      // Check all document & visual inspection card titles
+      // Check simplified CNIC + Driving License sections (no Vehicle Registration)
+      expect(find.text('1. Pakistani CNIC (Front & Back)'), findsOneWidget);
+      expect(find.text('2. Driving License'), findsOneWidget);
       expect(find.text('CNIC (Front)'), findsOneWidget);
       expect(find.text('CNIC (Back)'), findsOneWidget);
-      expect(find.text('Driving License'), findsOneWidget);
-      expect(find.text('Vehicle Registration'), findsOneWidget);
-      expect(find.text('Vehicle Front (Plate Visible)'), findsOneWidget);
-      expect(find.text('Vehicle Interior (Cabin & Seats)'), findsOneWidget);
+      expect(find.text('Driving License'), findsNWidgets(2));
+      expect(find.text('Vehicle Registration'), findsNothing);
+      expect(find.text('Vehicle Front (Plate Visible)'), findsNothing);
+      expect(find.text('Vehicle Interior (Cabin & Seats)'), findsNothing);
 
       // Check action buttons exist
       expect(find.text('Camera'), findsWidgets);
@@ -377,6 +382,135 @@ void main() {
       await FeedbackService.instance.markResolved(report.id);
       final updated = FeedbackService.instance.memoryReports.firstWhere((r) => r.id == report.id);
       expect(updated.isResolved, isTrue);
+    });
+
+    test('DriverProvider requires only CNIC Front & Back + Driving License and builds smartVerificationSummary', () {
+      final driverProv = DriverProvider();
+      expect(driverProv.hasPassedAiVerification, isFalse);
+      expect(
+        driverProv.smartVerificationSummary,
+        'Action Needed — Upload CNIC & Driving License to Get Verified',
+      );
+
+      driverProv.setDocumentsForTesting([
+        const DriverDocumentModel(
+          id: 'CNIC_FRONT',
+          type: DriverDocumentType.cnicFront,
+          status: DocVerificationStatus.verified,
+          confidence: 0.95,
+          extractedFields: AiExtractedFields(idNumber: '33202-1234567-1'),
+        ),
+      ]);
+      expect(driverProv.cnicFrontVerified, isTrue);
+      expect(driverProv.isCnicVerified, isFalse);
+      expect(
+        driverProv.smartVerificationSummary,
+        'CNIC Front Verified • Upload CNIC Back & Driving License',
+      );
+
+      driverProv.setDocumentsForTesting([
+        const DriverDocumentModel(
+          id: 'CNIC_FRONT',
+          type: DriverDocumentType.cnicFront,
+          status: DocVerificationStatus.verified,
+          confidence: 0.95,
+          extractedFields: AiExtractedFields(idNumber: '33202-1234567-1'),
+        ),
+        const DriverDocumentModel(
+          id: 'CNIC_BACK',
+          type: DriverDocumentType.cnicBack,
+          status: DocVerificationStatus.verified,
+          confidence: 0.94,
+          extractedFields: AiExtractedFields(idNumber: '33202-1234567-1'),
+        ),
+      ]);
+      expect(driverProv.isCnicVerified, isTrue);
+      expect(driverProv.hasPassedAiVerification, isFalse);
+      expect(
+        driverProv.smartVerificationSummary,
+        'CNIC Verified (33202-1234567-1) • Driving License Remaining',
+      );
+
+      driverProv.setDocumentsForTesting([
+        const DriverDocumentModel(
+          id: 'CNIC_FRONT',
+          type: DriverDocumentType.cnicFront,
+          status: DocVerificationStatus.verified,
+          confidence: 0.95,
+          extractedFields: AiExtractedFields(idNumber: '33202-1234567-1'),
+        ),
+        const DriverDocumentModel(
+          id: 'CNIC_BACK',
+          type: DriverDocumentType.cnicBack,
+          status: DocVerificationStatus.verified,
+          confidence: 0.94,
+          extractedFields: AiExtractedFields(idNumber: '33202-1234567-1'),
+        ),
+        const DriverDocumentModel(
+          id: 'DRIVING_LICENSE',
+          type: DriverDocumentType.drivingLicense,
+          status: DocVerificationStatus.verified,
+          confidence: 0.96,
+          extractedFields: AiExtractedFields(idNumber: 'PK-DL-99887'),
+        ),
+      ]);
+      expect(driverProv.hasPassedAiVerification, isTrue);
+      expect(
+        driverProv.smartVerificationSummary,
+        'Verified Captain — CNIC & Driving License Verified',
+      );
+    });
+
+    testWidgets('DriverVerificationScreen hides Vehicle Registration and locks verified CNIC cards', (tester) async {
+      final authProv = AuthProvider(
+        initialUser: AppUser(
+          id: 'cap_persist_1',
+          phone: '+923001234567',
+          fullName: 'Ali Captain',
+          role: UserRole.driver,
+          createdAt: DateTime.now(),
+        ),
+        initialRole: UserRole.driver,
+      );
+      final driverProv = DriverProvider();
+      driverProv.setDocumentsForTesting([
+        const DriverDocumentModel(
+          id: 'CNIC_FRONT',
+          type: DriverDocumentType.cnicFront,
+          status: DocVerificationStatus.verified,
+          confidence: 0.95,
+          extractedFields: AiExtractedFields(idNumber: '33202-1234567-1'),
+        ),
+        const DriverDocumentModel(
+          id: 'CNIC_BACK',
+          type: DriverDocumentType.cnicBack,
+          status: DocVerificationStatus.verified,
+          confidence: 0.94,
+          extractedFields: AiExtractedFields(idNumber: '33202-1234567-1'),
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CustomChangeNotifierProvider<AuthProvider>(
+            notifier: authProv,
+            child: CustomChangeNotifierProvider<DriverProvider>(
+              notifier: driverProv,
+              child: const DriverVerificationScreen(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('1. Pakistani CNIC (Front & Back)'), findsOneWidget);
+      expect(find.text('2. Driving License'), findsOneWidget);
+      expect(find.text('Vehicle Registration'), findsNothing);
+      expect(find.text('Verified & Saved'), findsNWidgets(2));
+      expect(
+        find.text('CNIC Verified (33202-1234567-1) • Driving License Remaining'),
+        findsOneWidget,
+      );
     });
   });
 }

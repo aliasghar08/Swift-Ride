@@ -166,5 +166,110 @@ void main() {
 
       expect(measured, const Size(200, 135));
     });
+
+    test('Hysteresis thresholds and SafeArea gap math prevent boundary jitter', () {
+      expect(
+        AdaptiveAskAiButton.computeAvailableMapGap(
+          screenHeight: 840,
+          topHeaderHeight: 120,
+          bottomCardHeight: 200,
+          safeTop: 44,
+          safeBottom: 34,
+        ),
+        442.0,
+      );
+
+      // Pill stays pill until gap drops below 212
+      expect(
+        AdaptiveAskAiButton.resolveDisplayMode(
+          availableMapGap: 220,
+          isPinningOnMap: false,
+          isNavigating: false,
+          keyboardInset: 0,
+          previousMode: AskAiDisplayMode.fullPill,
+        ),
+        AskAiDisplayMode.fullPill,
+      );
+      expect(
+        AdaptiveAskAiButton.resolveDisplayMode(
+          availableMapGap: 210,
+          isPinningOnMap: false,
+          isNavigating: false,
+          keyboardInset: 0,
+          previousMode: AskAiDisplayMode.fullPill,
+        ),
+        AskAiDisplayMode.compactIcon,
+      );
+
+      // Docked stays docked until gap reaches 140
+      expect(
+        AdaptiveAskAiButton.resolveDisplayMode(
+          availableMapGap: 132,
+          isPinningOnMap: false,
+          isNavigating: false,
+          keyboardInset: 0,
+          previousMode: AskAiDisplayMode.dockedInHeader,
+        ),
+        AskAiDisplayMode.dockedInHeader,
+      );
+      expect(
+        AdaptiveAskAiButton.resolveDisplayMode(
+          availableMapGap: 145,
+          isPinningOnMap: false,
+          isNavigating: false,
+          keyboardInset: 0,
+          previousMode: AskAiDisplayMode.dockedInHeader,
+        ),
+        AskAiDisplayMode.compactIcon,
+      );
+    });
+
+    testWidgets('Applies rightStackReservedHeight + 10dp clearance and 34x34 compact badge on 360dp',
+        (tester) async {
+      final authProv = AuthProvider();
+      await tester.binding.setSurfaceSize(const Size(360, 780));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        CustomChangeNotifierProvider<AuthProvider>(
+          notifier: authProv,
+          child: MaterialApp(
+            home: Scaffold(
+              appBar: const ModeAppBar(
+                title: 'SwiftRide',
+                showDockedAskAi: true,
+              ),
+              body: Stack(
+                children: [
+                  AdaptiveAskAiButton(
+                    screenHeight: 780,
+                    topHeaderHeight: 110,
+                    bottomCardHeight: 180,
+                    rightStackReservedHeight: 100,
+                    onPressed: () {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Verify rightStackReservedHeight + 10dp bottom clearance
+      final positioned = tester.widget<AnimatedPositioned>(
+        find.byType(AnimatedPositioned),
+      );
+      expect(positioned.bottom, 290.0);
+
+      // Verify 34x34 circular sparkle badge on 360dp narrow header
+      final dockedFinder = find.byKey(const Key('mode_app_bar_docked_ask_ai'));
+      expect(dockedFinder, findsOneWidget);
+      final dockedSize = tester.getSize(dockedFinder);
+      expect(dockedSize.width, 34.0);
+      expect(dockedSize.height, 34.0);
+
+      authProv.dispose();
+    });
   });
 }

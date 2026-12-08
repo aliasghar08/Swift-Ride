@@ -136,7 +136,9 @@ class ThemeProvider extends ChangeNotifier {
   {"elementType": "labels.text.fill", "stylers": [{"color": "#94a3b8"}]},
   {"elementType": "labels.text.stroke", "stylers": [{"color": "#0b1120"}]},
   {"featureType": "administrative.locality", "elementType": "labels.text.fill", "stylers": [{"color": "#cbd5e1"}]},
-  {"featureType": "poi", "elementType": "labels.text.fill", "stylers": [{"color": "#64748b"}]},
+  {"featureType": "poi", "stylers": [{"visibility": "on"}]},
+  {"featureType": "poi", "elementType": "labels.text.fill", "stylers": [{"color": "#94a3b8"}]},
+  {"featureType": "poi.business", "stylers": [{"visibility": "on"}]},
   {"featureType": "poi.park", "elementType": "geometry", "stylers": [{"color": "#0c2328"}]},
   {"featureType": "road", "elementType": "geometry", "stylers": [{"color": "#1e293b"}]},
   {"featureType": "road", "elementType": "geometry.stroke", "stylers": [{"color": "#0f172a"}]},
@@ -149,10 +151,11 @@ class ThemeProvider extends ChangeNotifier {
   static const String _silverDaylightMapStyle = '''
 [
   {"elementType": "geometry", "stylers": [{"color": "#f8fafc"}]},
-  {"elementType": "labels.icon", "stylers": [{"visibility": "off"}]},
   {"elementType": "labels.text.fill", "stylers": [{"color": "#334155"}]},
   {"elementType": "labels.text.stroke", "stylers": [{"color": "#f8fafc"}]},
+  {"featureType": "poi", "stylers": [{"visibility": "on"}]},
   {"featureType": "poi", "elementType": "geometry", "stylers": [{"color": "#f1f5f9"}]},
+  {"featureType": "poi.business", "stylers": [{"visibility": "on"}]},
   {"featureType": "road", "elementType": "geometry", "stylers": [{"color": "#ffffff"}]},
   {"featureType": "road.highway", "elementType": "geometry", "stylers": [{"color": "#cbd5e1"}]},
   {"featureType": "water", "elementType": "geometry", "stylers": [{"color": "#bfdbfe"}]}
@@ -164,7 +167,8 @@ class ThemeProvider extends ChangeNotifier {
   {"elementType": "geometry", "stylers": [{"color": "#000000"}]},
   {"elementType": "labels.text.fill", "stylers": [{"color": "#71717a"}]},
   {"elementType": "labels.text.stroke", "stylers": [{"color": "#000000"}]},
-  {"featureType": "poi", "stylers": [{"visibility": "off"}]},
+  {"featureType": "poi", "stylers": [{"visibility": "on"}]},
+  {"featureType": "poi.business", "stylers": [{"visibility": "on"}]},
   {"featureType": "road", "elementType": "geometry", "stylers": [{"color": "#18181b"}]},
   {"featureType": "road.highway", "elementType": "geometry", "stylers": [{"color": "#27272a"}]},
   {"featureType": "water", "elementType": "geometry", "stylers": [{"color": "#050505"}]}
@@ -176,6 +180,8 @@ class ThemeProvider extends ChangeNotifier {
   {"elementType": "geometry", "stylers": [{"color": "#071a15"}]},
   {"elementType": "labels.text.fill", "stylers": [{"color": "#6ee7b7"}]},
   {"elementType": "labels.text.stroke", "stylers": [{"color": "#071a15"}]},
+  {"featureType": "poi", "stylers": [{"visibility": "on"}]},
+  {"featureType": "poi.business", "stylers": [{"visibility": "on"}]},
   {"featureType": "poi.park", "elementType": "geometry", "stylers": [{"color": "#0d3127"}]},
   {"featureType": "road", "elementType": "geometry", "stylers": [{"color": "#143b30"}]},
   {"featureType": "road.highway", "elementType": "geometry", "stylers": [{"color": "#f59e0b"}]},

@@ -19,6 +19,7 @@ class GoogleMapView extends StatelessWidget {
   final ValueChanged<LatLng>? onCameraIdle;
   final ValueChanged<LatLng>? onCameraMove;
   final ValueChanged<LatLng>? onMapTap;
+  final ValueChanged<MapPoi>? onPoiTap;
   final bool showCenterPin;
   final bool showMyLocationButton;
   final bool showTraffic;
@@ -41,6 +42,7 @@ class GoogleMapView extends StatelessWidget {
     this.onCameraIdle,
     this.onCameraMove,
     this.onMapTap,
+    this.onPoiTap,
     this.showCenterPin = true,
     this.showMyLocationButton = true,
     this.showTraffic = false,
@@ -63,6 +65,7 @@ class GoogleMapView extends StatelessWidget {
       onCameraIdle: onCameraIdle,
       onCameraMove: onCameraMove,
       onMapTap: onMapTap,
+      onPoiTap: onPoiTap,
       showCenterPin: showCenterPin,
       showMyLocationButton: showMyLocationButton,
       showTraffic: showTraffic,
@@ -81,6 +84,7 @@ class GoogleMap extends StatelessWidget {
   final Set<Polyline> polylines;
   final Set<Circle> circles;
   final ValueChanged<LatLng>? onTap;
+  final ValueChanged<MapPoi>? onPoiTap;
   final ValueChanged<LatLng>? onCameraMove;
   final VoidCallback? onCameraIdle;
   final ValueChanged<GoogleMapController>? onMapCreated;
@@ -101,6 +105,7 @@ class GoogleMap extends StatelessWidget {
     this.polylines = const {},
     this.circles = const {},
     this.onTap,
+    this.onPoiTap,
     this.onCameraMove,
     this.onCameraIdle,
     this.onMapCreated,
@@ -126,6 +131,7 @@ class GoogleMap extends StatelessWidget {
       markers: markers,
       polylines: polylines,
       onMapTap: onTap,
+      onPoiTap: onPoiTap,
       onCameraIdle: onCameraIdle != null ? (_) => onCameraIdle!() : null,
       onCameraMove: onCameraMove,
       onMapCreated: onMapCreated,

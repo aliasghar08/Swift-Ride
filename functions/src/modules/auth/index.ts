@@ -584,6 +584,38 @@ export const signInDemoUser = onCall(
       }
     }
 
+    if (normalizedPhone === '+923001234567') {
+      await db
+        .collection(APP_CONSTANTS.COLLECTIONS.DRIVERS)
+        .doc(uid)
+        .set(
+          {
+            id: uid,
+            userId: uid,
+            fullName: 'TestDriver',
+            phoneNumber: normalizedPhone,
+            isVerified: true,
+            cnicStatus: 'verified',
+            cnicNumber: '33202-1234567-1',
+            vehicleType: 'car',
+            vehicleModel: 'Suzuki Cultus',
+            vehiclePlate: 'JHG-2026',
+            maxSeats: 4,
+            vehicle: {
+              type: 'car',
+              make: 'Suzuki',
+              model: 'Suzuki Cultus',
+              year: 2022,
+              color: 'White',
+              plateNumber: 'JHG-2026',
+              maxSeats: 4,
+            },
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+    }
+
     const customToken = await auth.createCustomToken(uid, {
       phone_number: normalizedPhone,
       demo: true,

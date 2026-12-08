@@ -55,6 +55,8 @@ class RiderViewModel extends ChangeNotifier {
 
   LocationPoint? _pickupLocation;
   LocationPoint? _dropoffLocation;
+  final List<LocationPoint> _transitStops = [];
+  String? _autoPrivateNotice;
   List<LatLng> _routePolyline = [];
   List<TrafficInterval> _routeTraffic = [];
 
@@ -321,6 +323,7 @@ class RiderViewModel extends ChangeNotifier {
       carEngineTier: carEngineTier,
       roadCondition: roadCondition,
       acEnabled: effectiveAc,
+      stopCount: _transitStops.length,
     );
     _latestCloudEconomics = immediate;
     if (!_fareTouchedByUser) {
@@ -380,6 +383,7 @@ class RiderViewModel extends ChangeNotifier {
       acEnabled: effectiveAc,
       pickupLat: _pickupLocation?.latitude,
       pickupLng: _pickupLocation?.longitude,
+      stopCount: _transitStops.length,
     );
   }
 
@@ -642,6 +646,87 @@ class RiderViewModel extends ChangeNotifier {
   /// Automatically fetches the route polyline and calculates AI sweet-spot pricing.
   Future<void> fetchRoute() => autoFetchRoute();
 
+  /// Ordered intermediate transit stops (max 3).
+  List<LocationPoint> get transitStops => List.unmodifiable(_transitStops);
+  bool get hasTransitStops => _transitStops.isNotEmpty;
+  bool get canAddTransitStop => _transitStops.length < 3;
+  String? get autoPrivateNotice => _autoPrivateNotice;
+
+  void clearAutoPrivateNotice() {
+    if (_autoPrivateNotice != null) {
+      _autoPrivateNotice = null;
+      notifyListeners();
+    }
+  }
+
+  /// Adds an intermediate transit stop (max 3). Automatically switches Shared
+  /// Seat Pooling to Private/Full-Vehicle on multi-seat vehicles.
+  Future<bool> addTransitStop(LocationPoint point) async {
+    if (_transitStops.length >= 3) return false;
+    _transitStops.add(point);
+    final isMultiSeat = _selectedVehicleType == VehicleType.car ||
+        _selectedVehicleType == VehicleType.sevenSeater;
+    if (isMultiSeat && _bookedSeats < _selectedVehicleType.seats) {
+      _bookedSeats = _selectedVehicleType.seats;
+      _seatPreference = _selectedVehicleType == VehicleType.sevenSeater
+          ? 'Entire Van (All 6 Seats)'
+          : 'Entire Car (All 4 Seats)';
+      _selectedSeatPositions = [_seatPreference];
+      _autoPrivateNotice =
+          'Switched to Private ${_selectedVehicleType.title} for multi-stop trip';
+    }
+    _deviceService.triggerHaptic('selection');
+    notifyListeners();
+    await autoFetchRoute();
+    return true;
+  }
+
+  Future<void> updateTransitStop(int index, LocationPoint point) async {
+    if (index < 0 || index >= _transitStops.length) return;
+    _transitStops[index] = point;
+    _deviceService.triggerHaptic('selection');
+    notifyListeners();
+    await autoFetchRoute();
+  }
+
+  Future<void> removeTransitStop(int index) async {
+    if (index < 0 || index >= _transitStops.length) return;
+    _transitStops.removeAt(index);
+    if (_transitStops.isEmpty) {
+      _autoPrivateNotice = null;
+    }
+    _deviceService.triggerHaptic('selection');
+    notifyListeners();
+    await autoFetchRoute();
+  }
+
+  Future<void> reorderTransitStops(int oldIndex, int newIndex) async {
+    if (oldIndex < 0 ||
+        oldIndex >= _transitStops.length ||
+        newIndex < 0 ||
+        newIndex > _transitStops.length) {
+      return;
+    }
+    var targetIndex = newIndex;
+    if (oldIndex < targetIndex) {
+      targetIndex -= 1;
+    }
+    if (oldIndex == targetIndex) return;
+    final item = _transitStops.removeAt(oldIndex);
+    _transitStops.insert(targetIndex, item);
+    _deviceService.triggerHaptic('selection');
+    notifyListeners();
+    await autoFetchRoute();
+  }
+
+  Future<void> clearTransitStops() async {
+    if (_transitStops.isEmpty) return;
+    _transitStops.clear();
+    _autoPrivateNotice = null;
+    notifyListeners();
+    await autoFetchRoute();
+  }
+
   /// Alias for route calculation and AI sweet-spot fare prediction.
   Future<void> getDirections() => autoFetchRoute();
 
@@ -755,7 +840,14 @@ class RiderViewModel extends ChangeNotifier {
 
     RoutePlan? plan;
     try {
-      plan = await _mapService.fetchRoute(origin, dest);
+      final waypointCoords = _transitStops
+          .map((s) => LatLng(s.latitude, s.longitude))
+          .toList();
+      plan = await _mapService.fetchRoute(
+        origin,
+        dest,
+        waypoints: waypointCoords,
+      );
     } catch (e) {
       debugPrint('[RiderViewModel] route fetch failed: $e');
     }
@@ -880,6 +972,11 @@ class RiderViewModel extends ChangeNotifier {
       riderId: riderId,
       femaleDriverOnly: effectiveFemaleDriverOnly,
       riderGender: riderGender,
+      stops: _transitStops
+          .asMap()
+          .entries
+          .map((e) => RideStop(stopIndex: e.key, location: e.value))
+          .toList(),
     );
 
     if (rideId == null) {

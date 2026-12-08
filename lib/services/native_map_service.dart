@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/services/runtime_device_profiler.dart';
+import 'android_map_poi_service.dart';
 import 'coordinate_parser.dart';
+import 'ios_map_poi_service.dart';
+import 'platform_map_poi_service.dart';
 import 'polyline_service.dart';
 
 /// Structured address returned from native platform geocoding engines.
@@ -104,6 +108,54 @@ class LatLng {
 
   @override
   String toString() => 'LatLng($latitude, $longitude)';
+}
+
+/// Lightweight Google Maps Point-of-Interest payload emitted on native POI tap.
+class MapPoi {
+  final String placeId;
+  final String name;
+  final LatLng location;
+
+  const MapPoi({
+    required this.placeId,
+    required this.name,
+    required this.location,
+  });
+
+  static MapPoi? fromMap(dynamic raw) {
+    if (raw is! Map) return null;
+    final placeId = (raw['placeId'] as String?)?.trim() ?? '';
+    final name = (raw['name'] as String?)?.trim() ?? '';
+    final lat = (raw['latitude'] as num?)?.toDouble();
+    final lng = (raw['longitude'] as num?)?.toDouble();
+    if (placeId.isEmpty || name.isEmpty || lat == null || lng == null) {
+      return null;
+    }
+    return MapPoi(
+      placeId: placeId,
+      name: name,
+      location: LatLng(lat, lng),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'placeId': placeId,
+        'name': name,
+        'latitude': location.latitude,
+        'longitude': location.longitude,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MapPoi &&
+          runtimeType == other.runtimeType &&
+          placeId == other.placeId &&
+          name == other.name &&
+          location == other.location;
+
+  @override
+  int get hashCode => Object.hash(placeId, name, location);
 }
 
 /// Bounding box defined by southwest and northeast [LatLng] coordinates.
@@ -462,9 +514,39 @@ enum MapType { none, normal, satellite, terrain, hybrid }
 class NativeMapController {
   final int viewId;
   final MethodChannel _channel;
+  final PlatformMapPoiService _poiService;
+  ValueChanged<MapPoi>? onPoiTap;
 
-  NativeMapController(this.viewId)
-      : _channel = MethodChannel('com.swiftride.app/native_map_view_$viewId');
+  NativeMapController(
+    this.viewId, {
+    this.onPoiTap,
+    PlatformMapPoiService? poiService,
+  })  : _channel = MethodChannel('com.swiftride.app/native_map_view_$viewId'),
+        _poiService = poiService ?? _resolvePlatformPoiService();
+
+  static PlatformMapPoiService _resolvePlatformPoiService() {
+    if (!kIsWeb) {
+      try {
+        if (Platform.isIOS) return const IosMapPoiService();
+      } catch (_) {}
+    }
+    return const AndroidMapPoiService();
+  }
+
+  /// Parses an incoming `"onPoiTap"` MethodChannel payload into a [MapPoi].
+  static MapPoi? parsePoiEvent(dynamic arguments) => MapPoi.fromMap(arguments);
+
+  /// Dispatches incoming native MethodChannel events (including `"onPoiTap"`).
+  bool handleMethodCall(MethodCall call) {
+    if (call.method == 'onPoiTap') {
+      final poi = _poiService.parsePoiEvent(call.arguments);
+      if (poi != null) {
+        onPoiTap?.call(poi);
+        return true;
+      }
+    }
+    return false;
+  }
 
   Future<bool> animateCamera(dynamic update, {double? zoom}) async {
     try {
@@ -640,6 +722,11 @@ class NativeMapController {
       debugPrint('[NativeMapController] setMapStyle failed: $e');
     }
   }
+
+  /// Sets native map padding so the Google attribution logo remains visible above
+  /// bottom sheets and [ReservedBottomAdBar].
+  Future<void> setPadding(EdgeInsets padding) =>
+      _poiService.applyViewportPadding(_channel, padding);
 
   Future<void> onPause() async {
     try {

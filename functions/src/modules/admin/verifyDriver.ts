@@ -161,7 +161,7 @@ export const runAutonomousVerificationSweep = onCall(
         const verifiedIds = new Set(
           docsSnap.docs.filter((d) => d.data().status === 'VERIFIED').map((d) => d.id)
         );
-        const required = ['CNIC_FRONT', 'CNIC_BACK', 'DRIVING_LICENSE', 'VEHICLE_REGISTRATION'];
+        const required = ['CNIC_FRONT', 'CNIC_BACK', 'DRIVING_LICENSE'];
         const missing = required.filter((id) => !verifiedIds.has(id));
         if (missing.length > 0) {
           reason = `AI scan incomplete (${missing.join(', ')}). Please re-scan your documents with AI.`;

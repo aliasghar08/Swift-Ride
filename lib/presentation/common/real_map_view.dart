@@ -34,6 +34,9 @@ class RealMapView extends StatefulWidget {
   /// Fires on map tap.
   final ValueChanged<LatLng>? onMapTap;
 
+  /// Fires when user taps a Google Maps Place / POI on the native map.
+  final ValueChanged<MapPoi>? onPoiTap;
+
   final bool showCenterPin;
   final bool showMyLocationButton;
   final bool showTraffic;
@@ -60,6 +63,7 @@ class RealMapView extends StatefulWidget {
     this.onCameraIdle,
     this.onCameraMove,
     this.onMapTap,
+    this.onPoiTap,
     this.showCenterPin = true,
     this.showMyLocationButton = true,
     this.showTraffic = false,
@@ -76,29 +80,29 @@ class RealMapView extends StatefulWidget {
 }
 
 class _RealMapViewState extends State<RealMapView> {
-  /// Clean map style: muted land, white roads, no POI clutter.
+  /// Clean map style: muted land, white roads, visible interactive POIs.
   static const String _cleanLightStyle = '''[
   {"elementType":"geometry","stylers":[{"color":"#f5f5f5"}]},
-  {"elementType":"labels.icon","stylers":[{"visibility":"off"}]},
   {"elementType":"labels.text.fill","stylers":[{"color":"#616161"}]},
   {"elementType":"labels.text.stroke","stylers":[{"color":"#f5f5f5"}]},
-  {"featureType":"poi","stylers":[{"visibility":"off"}]},
+  {"featureType":"poi","stylers":[{"visibility":"on"}]},
+  {"featureType":"poi.business","stylers":[{"visibility":"on"}]},
   {"featureType":"poi.park","elementType":"geometry","stylers":[{"visibility":"on"},{"color":"#e5efe0"}]},
   {"featureType":"road","elementType":"geometry","stylers":[{"color":"#ffffff"}]},
   {"featureType":"road.arterial","elementType":"labels.text.fill","stylers":[{"color":"#757575"}]},
-  {"featureType":"road.highway","elementType":"geometry","stylers":[{"color":"#dadada"}]},
+  {"featureType":"road.highway","stylers":[{"color":"#dadada"}]},
   {"featureType":"road.local","elementType":"labels.text.fill","stylers":[{"color":"#9e9e9e"}]},
   {"featureType":"transit","stylers":[{"visibility":"off"}]},
   {"featureType":"water","elementType":"geometry","stylers":[{"color":"#c9d6e3"}]}
 ]''';
 
-  /// Night map style.
+  /// Night map style with visible interactive POIs.
   static const String _cleanDarkStyle = '''[
   {"elementType":"geometry","stylers":[{"color":"#1d2330"}]},
-  {"elementType":"labels.icon","stylers":[{"visibility":"off"}]},
   {"elementType":"labels.text.fill","stylers":[{"color":"#8a93a6"}]},
   {"elementType":"labels.text.stroke","stylers":[{"color":"#1d2330"}]},
-  {"featureType":"poi","stylers":[{"visibility":"off"}]},
+  {"featureType":"poi","stylers":[{"visibility":"on"}]},
+  {"featureType":"poi.business","stylers":[{"visibility":"on"}]},
   {"featureType":"road","elementType":"geometry","stylers":[{"color":"#2c3445"}]},
   {"featureType":"road.highway","elementType":"geometry","stylers":[{"color":"#3b4559"}]},
   {"featureType":"transit","stylers":[{"visibility":"off"}]},
@@ -302,10 +306,12 @@ class _RealMapViewState extends State<RealMapView> {
               markers: widget.markers,
               polylines: widget.polylines,
               onMapTap: widget.onMapTap,
+              onPoiTap: widget.onPoiTap,
               onCameraIdle: _onCameraIdle,
               onCameraMove: (pos) => _onPositionChanged(pos, true),
               onMapCreated: (ctrl) {
                 _controller = ctrl;
+                ctrl.setPadding(widget.mapPadding);
                 widget.onMapCreated?.call(ctrl);
                 widget.onControllerCreated?.call(ctrl);
                 if (widget.mode != MapMode.pinPicker &&
@@ -314,7 +320,10 @@ class _RealMapViewState extends State<RealMapView> {
                       const Duration(milliseconds: 400), _fitBounds);
                 }
               },
-              onMapReady: widget.onMapReady,
+              onMapReady: () {
+                _controller?.setPadding(widget.mapPadding);
+                widget.onMapReady?.call();
+              },
             ),
           ),
         ),

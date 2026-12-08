@@ -224,6 +224,74 @@ class SharedPassengerLeg {
   }
 }
 
+/// A single intermediate transit stop in a multi-stop ride (`Pickup -> Stop 1 -> ... -> Drop-off`).
+class RideStop {
+  final int stopIndex;
+  final LocationPoint location;
+  final String status; // 'pending' | 'arrived' | 'completed' | 'skipped'
+  final DateTime? arrivedAt;
+  final DateTime? completedAt;
+  final int waitDurationSec;
+
+  const RideStop({
+    required this.stopIndex,
+    required this.location,
+    this.status = 'pending',
+    this.arrivedAt,
+    this.completedAt,
+    this.waitDurationSec = 0,
+  });
+
+  bool get isPending => status == 'pending';
+  bool get isArrived => status == 'arrived';
+  bool get isCompleted => status == 'completed';
+  bool get isSkipped => status == 'skipped';
+
+  RideStop copyWith({
+    int? stopIndex,
+    LocationPoint? location,
+    String? status,
+    DateTime? arrivedAt,
+    DateTime? completedAt,
+    int? waitDurationSec,
+  }) {
+    return RideStop(
+      stopIndex: stopIndex ?? this.stopIndex,
+      location: location ?? this.location,
+      status: status ?? this.status,
+      arrivedAt: arrivedAt ?? this.arrivedAt,
+      completedAt: completedAt ?? this.completedAt,
+      waitDurationSec: waitDurationSec ?? this.waitDurationSec,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'stopIndex': stopIndex,
+        'location': location.toMap(),
+        'status': status,
+        if (arrivedAt != null) 'arrivedAt': arrivedAt!.toIso8601String(),
+        if (completedAt != null) 'completedAt': completedAt!.toIso8601String(),
+        'waitDurationSec': waitDurationSec,
+      };
+
+  factory RideStop.fromMap(Map<String, dynamic> map, {int? fallbackIndex}) {
+    final rawLoc = map['location'];
+    final location = rawLoc is Map
+        ? LocationPoint.fromMap(Map<String, dynamic>.from(rawLoc))
+        : const LocationPoint(latitude: 0.0, longitude: 0.0, address: '');
+    final rawStatus = map['status']?.toString() ?? 'pending';
+    const validStatuses = {'pending', 'arrived', 'completed', 'skipped'};
+    return RideStop(
+      stopIndex: RideModel._parseInt(map['stopIndex'], fallbackIndex ?? 0),
+      location: location,
+      status: validStatuses.contains(rawStatus) ? rawStatus : 'pending',
+      arrivedAt: RideModel._parseNullableDateTime(map['arrivedAt']),
+      completedAt: RideModel._parseNullableDateTime(map['completedAt']),
+      waitDurationSec: RideModel._parseInt(map['waitDurationSec'], 0),
+    );
+  }
+}
+
 class RideModel {
   final String id;
   final String riderId;
@@ -267,12 +335,20 @@ class RideModel {
   final bool isShared;
   final double? lastFareDropPkr;
   final int coPassengersCount;
+  final List<RideStop> stops;
+  final int currentStopIndex;
 
   int get totalSeats => VehicleTypeX.fromString(vehicleType).seats;
   int get emptySeats => (remainingSeats > 0 ? remainingSeats : (totalSeats - bookedSeats)).clamp(0, totalSeats);
   bool get hasEmptySeats => emptySeats > 0 || bookedSeats < totalSeats;
   bool get isPooled => parentPoolRideId != null || waypoints.isNotEmpty || activeLegs.length > 1;
   double get totalSavedPkr => (soloMaxFare - currentEffectiveFare).clamp(0.0, soloMaxFare);
+  bool get hasStops => stops.isNotEmpty;
+  bool get hasPendingStops => currentStopIndex < stops.length;
+  RideStop? get activeStop =>
+      (currentStopIndex >= 0 && currentStopIndex < stops.length) ? stops[currentStopIndex] : null;
+  List<RideStop> get upcomingStops =>
+      currentStopIndex < stops.length ? stops.sublist(currentStopIndex) : const [];
 
   const RideModel({
     required this.id,
@@ -314,6 +390,8 @@ class RideModel {
     this.isShared = false,
     this.lastFareDropPkr,
     this.coPassengersCount = 0,
+    this.stops = const [],
+    this.currentStopIndex = 0,
   })  : remainingSeats = remainingSeats ?? (4 - bookedSeats),
         soloMaxFare = soloMaxFare ?? (acceptedFare ?? offeredFare),
         currentEffectiveFare = currentEffectiveFare ?? (soloMaxFare ?? (acceptedFare ?? offeredFare));
@@ -361,6 +439,8 @@ class RideModel {
     bool? isShared,
     double? lastFareDropPkr,
     int? coPassengersCount,
+    List<RideStop>? stops,
+    int? currentStopIndex,
   }) {
     return RideModel(
       id: id ?? this.id,
@@ -402,6 +482,8 @@ class RideModel {
       isShared: isShared ?? this.isShared,
       lastFareDropPkr: lastFareDropPkr ?? this.lastFareDropPkr,
       coPassengersCount: coPassengersCount ?? this.coPassengersCount,
+      stops: stops ?? this.stops,
+      currentStopIndex: currentStopIndex ?? this.currentStopIndex,
     );
   }
 
@@ -445,6 +527,8 @@ class RideModel {
         'isShared': isShared,
         if (lastFareDropPkr != null) 'lastFareDropPkr': lastFareDropPkr,
         'coPassengersCount': coPassengersCount,
+        if (stops.isNotEmpty) 'stops': stops.map((s) => s.toMap()).toList(),
+        if (stops.isNotEmpty || currentStopIndex > 0) 'currentStopIndex': currentStopIndex,
       };
 
   static double _parseDouble(dynamic val, [double fallback = 0.0]) {
@@ -556,6 +640,19 @@ class RideModel {
       isShared: map['isShared'] == true,
       lastFareDropPkr: _parseNullableDouble(map['lastFareDropPkr']),
       coPassengersCount: _parseInt(map['coPassengersCount'], 0),
+      stops: () {
+        final rawStops = map['stops'];
+        if (rawStops is! List) return const <RideStop>[];
+        final parsed = <RideStop>[];
+        for (int i = 0; i < rawStops.length; i++) {
+          final item = rawStops[i];
+          if (item is Map) {
+            parsed.add(RideStop.fromMap(Map<String, dynamic>.from(item), fallbackIndex: i));
+          }
+        }
+        return parsed;
+      }(),
+      currentStopIndex: _parseInt(map['currentStopIndex'], 0),
     );
   }
 }

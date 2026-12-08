@@ -55,11 +55,12 @@ class MeasureSizeRenderObject extends RenderProxyBox {
 }
 
 /// Self-adjusting "Ask AI" floating action button that automatically tracks
-/// bottom sheet/card height and top header height, morphing between:
-/// 1. Full Floating Pill (`availableMapGap >= 220`)
-/// 2. Compact 38dp Circular Icon (`120 <= availableMapGap < 220`)
-/// 3. Docked in Top Header (`availableMapGap < 120`, pinning, navigating, or keyboard open)
-class AdaptiveAskAiButton extends StatelessWidget {
+/// bottom sheet/card height, SafeArea insets, right-edge map FABs, and top
+/// header height, morphing with hysteresis between:
+/// 1. Full Floating Pill (`availableMapGap >= 232`, exit `< 212`)
+/// 2. Compact 38dp Circular Icon (`124 <= availableMapGap < 232`)
+/// 3. Docked in Top Header (`availableMapGap < 124`, exit `>= 140`, pinning, navigating, or keyboard open)
+class AdaptiveAskAiButton extends StatefulWidget {
   /// Global reactive signal read by [ModeAppBar] to dock "Ask AI" beside the
   /// profile avatar whenever the active screen enters docked mode.
   static final ValueNotifier<bool> dockedInHeaderNotifier =
@@ -70,6 +71,9 @@ class AdaptiveAskAiButton extends StatelessWidget {
   final double bottomCardHeight;
   final double bottomAdInset;
   final double keyboardInset;
+  final double safeTop;
+  final double safeBottom;
+  final double rightStackReservedHeight;
   final bool isPinningOnMap;
   final bool isNavigating;
   final VoidCallback onPressed;
@@ -83,11 +87,14 @@ class AdaptiveAskAiButton extends StatelessWidget {
     required this.bottomCardHeight,
     this.bottomAdInset = 0.0,
     this.keyboardInset = 0.0,
+    this.safeTop = 0.0,
+    this.safeBottom = 0.0,
+    this.rightStackReservedHeight = 0.0,
     this.isPinningOnMap = false,
     this.isNavigating = false,
     required this.onPressed,
     this.rightMargin = 16.0,
-    this.clearanceGap = 12.0,
+    this.clearanceGap = 10.0,
   });
 
   static double computeAvailableMapGap({
@@ -96,8 +103,12 @@ class AdaptiveAskAiButton extends StatelessWidget {
     required double bottomCardHeight,
     double bottomAdInset = 0.0,
     double keyboardInset = 0.0,
+    double safeTop = 0.0,
+    double safeBottom = 0.0,
   }) {
-    return (screenHeight -
+    final usableViewportHeight =
+        (screenHeight - safeTop - safeBottom).clamp(0.0, double.infinity);
+    return (usableViewportHeight -
             topHeaderHeight -
             bottomCardHeight -
             bottomAdInset -
@@ -110,17 +121,27 @@ class AdaptiveAskAiButton extends StatelessWidget {
     required bool isPinningOnMap,
     required bool isNavigating,
     required double keyboardInset,
+    AskAiDisplayMode? previousMode,
   }) {
-    if (isPinningOnMap ||
-        isNavigating ||
-        keyboardInset > 0 ||
-        availableMapGap < 120.0) {
+    if (isPinningOnMap || isNavigating || keyboardInset > 0) {
       return AskAiDisplayMode.dockedInHeader;
     }
-    if (availableMapGap < 220.0) {
-      return AskAiDisplayMode.compactIcon;
+    if (previousMode == AskAiDisplayMode.dockedInHeader) {
+      if (availableMapGap < 140.0) {
+        return AskAiDisplayMode.dockedInHeader;
+      }
+    } else if (availableMapGap < 124.0) {
+      return AskAiDisplayMode.dockedInHeader;
     }
-    return AskAiDisplayMode.fullPill;
+
+    if (previousMode == AskAiDisplayMode.fullPill) {
+      return availableMapGap < 212.0
+          ? AskAiDisplayMode.compactIcon
+          : AskAiDisplayMode.fullPill;
+    }
+    return availableMapGap >= 232.0
+        ? AskAiDisplayMode.fullPill
+        : AskAiDisplayMode.compactIcon;
   }
 
   AskAiDisplayMode get effectiveMode => resolveDisplayMode(
@@ -130,6 +151,8 @@ class AdaptiveAskAiButton extends StatelessWidget {
           bottomCardHeight: bottomCardHeight,
           bottomAdInset: bottomAdInset,
           keyboardInset: keyboardInset,
+          safeTop: safeTop,
+          safeBottom: safeBottom,
         ),
         isPinningOnMap: isPinningOnMap,
         isNavigating: isNavigating,
@@ -137,21 +160,63 @@ class AdaptiveAskAiButton extends StatelessWidget {
       );
 
   @override
+  State<AdaptiveAskAiButton> createState() => _AdaptiveAskAiButtonState();
+}
+
+class _AdaptiveAskAiButtonState extends State<AdaptiveAskAiButton> {
+  AskAiDisplayMode? _previousMode;
+  int _switchSeq = 0;
+
+  @override
   Widget build(BuildContext context) {
-    final mode = effectiveMode;
+    final mediaPadding = MediaQuery.paddingOf(context);
+    final effectiveSafeTop =
+        widget.safeTop > 0 ? widget.safeTop : mediaPadding.top;
+    final effectiveSafeBottom =
+        widget.safeBottom > 0 ? widget.safeBottom : mediaPadding.bottom;
+
+    final availableGap = AdaptiveAskAiButton.computeAvailableMapGap(
+      screenHeight: widget.screenHeight,
+      topHeaderHeight: widget.topHeaderHeight,
+      bottomCardHeight: widget.bottomCardHeight,
+      bottomAdInset: widget.bottomAdInset,
+      keyboardInset: widget.keyboardInset,
+      safeTop: effectiveSafeTop,
+      safeBottom: effectiveSafeBottom,
+    );
+
+    final mode = AdaptiveAskAiButton.resolveDisplayMode(
+      availableMapGap: availableGap,
+      isPinningOnMap: widget.isPinningOnMap,
+      isNavigating: widget.isNavigating,
+      keyboardInset: widget.keyboardInset,
+      previousMode: _previousMode,
+    );
+    if (_previousMode != mode) {
+      _switchSeq++;
+      _previousMode = mode;
+    }
+
     final isDocked = mode == AskAiDisplayMode.dockedInHeader;
-    if (dockedInHeaderNotifier.value != isDocked) {
+    if (AdaptiveAskAiButton.dockedInHeaderNotifier.value != isDocked) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        dockedInHeaderNotifier.value = isDocked;
+        AdaptiveAskAiButton.dockedInHeaderNotifier.value = isDocked;
       });
     }
-    final bottomOffset =
-        (bottomCardHeight + clearanceGap).clamp(12.0, screenHeight * 0.75);
+
+    final fabClearance = widget.rightStackReservedHeight > 0
+        ? widget.rightStackReservedHeight + 10.0
+        : widget.clearanceGap;
+    final bottomOffset = (widget.bottomCardHeight + fabClearance)
+        .clamp(12.0, widget.screenHeight * 0.75);
+    final horizontalRight = widget.rightMargin > mediaPadding.right + 12.0
+        ? widget.rightMargin
+        : mediaPadding.right + 12.0;
 
     return AnimatedPositioned(
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
-      right: rightMargin,
+      right: horizontalRight,
       bottom: bottomOffset,
       child: IgnorePointer(
         ignoring: isDocked,
@@ -163,15 +228,18 @@ class AdaptiveAskAiButton extends StatelessWidget {
             duration: const Duration(milliseconds: 220),
             switchInCurve: Curves.easeOutCubic,
             switchOutCurve: Curves.easeOutCubic,
-            child: mode == AskAiDisplayMode.compactIcon
-                ? _CompactSparkleButton(
-                    key: const Key('adaptive_ask_ai_compact_icon'),
-                    onPressed: onPressed,
-                  )
-                : _FullPillButton(
-                    key: const Key('adaptive_ask_ai_full_pill'),
-                    onPressed: onPressed,
-                  ),
+            child: KeyedSubtree(
+              key: ValueKey('${mode.name}_$_switchSeq'),
+              child: mode == AskAiDisplayMode.compactIcon
+                  ? _CompactSparkleButton(
+                      key: const Key('adaptive_ask_ai_compact_icon'),
+                      onPressed: widget.onPressed,
+                    )
+                  : _FullPillButton(
+                      key: const Key('adaptive_ask_ai_full_pill'),
+                      onPressed: widget.onPressed,
+                    ),
+            ),
           ),
         ),
       ),

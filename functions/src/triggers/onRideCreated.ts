@@ -146,10 +146,15 @@ export const onRideCreated = onDocumentCreated(
     const totalSeats = getVehiclePoolingProfile(rideData.vehicleType || 'car').maxPassengerSeats;
     const bookedSeats = rideData.bookedSeats ?? 1;
 
+    const stopsCount = Array.isArray(rideData.stops) ? rideData.stops.length : 0;
+    const pickupSummary = stopsCount > 0
+      ? `${rideData.pickup.address} (${stopsCount} stop${stopsCount > 1 ? 's' : ''})`
+      : rideData.pickup.address;
+
     await notifyDriversOfRide(
       topDriverIds,
       rideId,
-      rideData.pickup.address,
+      pickupSummary,
       rideData.offeredFare,
       bookedSeats,
       totalSeats
@@ -160,8 +165,8 @@ export const onRideCreated = onDocumentCreated(
     );
 
     // 5. En-Route Corridor Matching (Dynamic Seat Pooling)
-    // If vehicle allows pooling (seats >= 2 and bookedSeats < totalSeats) and dropoff is present
-    if (totalSeats >= 2 && dropoffGeo) {
+    // Skip dynamic seat pooling when the ride has intermediate transit stops.
+    if (stopsCount === 0 && totalSeats >= 2 && dropoffGeo) {
       try {
         const activeRidesSnap = await db
           .collection(APP_CONSTANTS.COLLECTIONS.RIDES)

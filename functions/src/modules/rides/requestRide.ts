@@ -7,6 +7,13 @@ import { validateInput, GeoLocationSchema } from '../../middleware/validation';
 import { getVehiclePoolingProfile } from './recalculateSharedFares';
 import { z } from 'zod';
 
+const RideStopSchema = z.object({
+  stopIndex: z.number().int().min(0).max(2).optional(),
+  location: GeoLocationSchema,
+  status: z.enum(['pending', 'arrived', 'completed', 'skipped']).optional().default('pending'),
+  waitDurationSec: z.number().int().min(0).optional().default(0),
+});
+
 const RequestRideSchema = z.object({
   pickup: GeoLocationSchema,
   dropoff: GeoLocationSchema,
@@ -19,6 +26,7 @@ const RequestRideSchema = z.object({
   maxAutoAcceptFare: z.number().finite().min(50).nullable().optional(),
   femaleDriverOnly: z.boolean().optional().default(false),
   riderGender: z.string().optional(),
+  stops: z.array(RideStopSchema).max(3).optional().default([]),
 });
 
 export const requestRide = onCall(
@@ -67,6 +75,15 @@ export const requestRide = onCall(
     const pin = Math.floor(1000 + Math.random() * 9000).toString();
     const suggestedFare = calculateSuggestedFare(data.distanceKm, data.durationMin);
 
+    const normalizedStops = (data.stops ?? []).map((s, idx) => ({
+      stopIndex: idx,
+      location: s.location,
+      status: 'pending' as const,
+      waitDurationSec: 0,
+    }));
+    const effectiveBookedSeats =
+      normalizedStops.length > 0 && maxCapacity >= 2 ? maxCapacity : bookedSeats;
+
     const rideRef = db.collection(APP_CONSTANTS.COLLECTIONS.RIDES).doc();
     const ridePayload = {
       riderId: caller.uid,
@@ -80,7 +97,7 @@ export const requestRide = onCall(
       distanceKm: data.distanceKm,
       durationMin: data.durationMin,
       vehicleType: data.vehicleType,
-      bookedSeats: data.bookedSeats,
+      bookedSeats: effectiveBookedSeats,
       isAutoNegotiateEnabled: data.isAutoNegotiateEnabled,
       maxAutoAcceptFare: data.maxAutoAcceptFare ?? null,
       femaleDriverOnly: data.femaleDriverOnly,
@@ -91,6 +108,9 @@ export const requestRide = onCall(
       safetyFlags: [],
       shareToken: null,
       pin,
+      ...(normalizedStops.length > 0
+        ? { stops: normalizedStops, currentStopIndex: 0, isShared: false }
+        : {}),
       createdAt: FieldValue.serverTimestamp(),
       completedAt: null,
     };

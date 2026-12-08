@@ -63,6 +63,7 @@ class DriverProvider extends ChangeNotifier {
       }
 
       _earnings = await _firestoreService.fetchEarnings();
+      watchDocuments(userId);
       return true;
     } catch (e) {
       debugPrint('[DriverProvider] loadForUser failed: $e');
@@ -191,24 +192,77 @@ class DriverProvider extends ChangeNotifier {
   List<DriverDocumentModel> _documents = [];
   StreamSubscription<List<DriverDocumentModel>>? _documentsSub;
   bool _isUploadingDoc = false;
+  bool _isTestDocumentsOverride = false;
   String? _docError;
 
   List<DriverDocumentModel> get documents => _documents;
   bool get isUploadingDoc => _isUploadingDoc;
   String? get docError => _docError;
 
-  /// Whether the driver's CNIC, Driving License, and Vehicle Registration are verified.
+  bool get cnicFrontVerified => _documents.any(
+        (d) => d.type == DriverDocumentType.cnicFront && d.isVerified,
+      );
+
+  bool get cnicBackVerified => _documents.any(
+        (d) => d.type == DriverDocumentType.cnicBack && d.isVerified,
+      );
+
+  bool get isCnicVerified =>
+      (cnicFrontVerified && cnicBackVerified) ||
+      _driverProfile.cnicStatus == 'verified';
+
+  bool get isLicenseVerified => _documents.any(
+        (d) => d.type == DriverDocumentType.drivingLicense && d.isVerified,
+      );
+
+  String? get verifiedCnicNumber {
+    for (final d in _documents) {
+      if ((d.type == DriverDocumentType.cnicFront ||
+              d.type == DriverDocumentType.cnicBack) &&
+          d.isVerified) {
+        final raw = d.extractedFields.idNumber?.trim();
+        if (raw != null && raw.isNotEmpty) return raw;
+      }
+    }
+    final prof = _driverProfile.cnicNumber?.trim();
+    return (prof != null && prof.isNotEmpty) ? prof : null;
+  }
+
+  String? get verifiedLicenseNumber {
+    for (final d in _documents) {
+      if (d.type == DriverDocumentType.drivingLicense && d.isVerified) {
+        final raw = d.extractedFields.idNumber?.trim();
+        if (raw != null && raw.isNotEmpty) return raw;
+      }
+    }
+    final prof = _driverProfile.licenseNumber.trim();
+    return prof.isNotEmpty ? prof : null;
+  }
+
+  /// Human-readable breakdown of what is verified and what remains.
+  String get smartVerificationSummary {
+    if (_driverProfile.isVerified || (isCnicVerified && isLicenseVerified)) {
+      return 'Verified Captain — CNIC & Driving License Verified';
+    }
+    if (isCnicVerified && !isLicenseVerified) {
+      final cnicLabel = verifiedCnicNumber != null ? ' ($verifiedCnicNumber)' : '';
+      return 'CNIC Verified$cnicLabel • Driving License Remaining';
+    }
+    if (!isCnicVerified && isLicenseVerified) {
+      return 'Driving License Verified • CNIC (Front & Back) Remaining';
+    }
+    if (cnicFrontVerified && !cnicBackVerified) {
+      return 'CNIC Front Verified • Upload CNIC Back & Driving License';
+    }
+    if (!cnicFrontVerified && cnicBackVerified) {
+      return 'CNIC Back Verified • Upload CNIC Front & Driving License';
+    }
+    return 'Action Needed — Upload CNIC & Driving License to Get Verified';
+  }
+
+  /// Whether the driver's CNIC (Front & Back) and Driving License are verified.
   bool get hasPassedAiVerification {
-    final hasCnic = _documents.any(
-      (d) => (d.type == DriverDocumentType.cnicFront || d.type == DriverDocumentType.cnicBack) && d.isVerified,
-    );
-    final hasLicense = _documents.any(
-      (d) => d.type == DriverDocumentType.drivingLicense && d.isVerified,
-    );
-    final hasReg = _documents.any(
-      (d) => d.type == DriverDocumentType.vehicleRegistration && d.isVerified,
-    );
-    return (hasCnic && hasLicense && hasReg) || _driverProfile.isVerified;
+    return (isCnicVerified && isLicenseVerified) || _driverProfile.isVerified;
   }
 
   /// Whether the driver has entered complete legal & visual vehicle information
@@ -246,7 +300,7 @@ class DriverProvider extends ChangeNotifier {
   }
 
   void watchDocuments(String driverId) {
-    if (driverId.isEmpty) return;
+    if (driverId.isEmpty || _isTestDocumentsOverride) return;
     _documentsSub?.cancel();
     _documentsSub = _firestoreService.streamDriverDocuments(driverId).listen((docs) {
       _documents = docs;
@@ -324,8 +378,24 @@ class DriverProvider extends ChangeNotifier {
         _documents.add(doc);
       }
 
-      if (hasPassedAiVerification) {
-        _driverProfile = _driverProfile.copyWith(isVerified: true);
+      if (doc.isVerified) {
+        final extractedId = doc.extractedFields.idNumber?.trim();
+        final extractedCnic = (doc.type == DriverDocumentType.cnicFront ||
+                doc.type == DriverDocumentType.cnicBack)
+            ? extractedId
+            : null;
+        final extractedLic =
+            doc.type == DriverDocumentType.drivingLicense ? extractedId : null;
+        _driverProfile = _driverProfile.copyWith(
+          cnicStatus: isCnicVerified ? 'verified' : _driverProfile.cnicStatus,
+          cnicNumber: (extractedCnic != null && extractedCnic.isNotEmpty)
+              ? extractedCnic
+              : _driverProfile.cnicNumber,
+          licenseNumber: (extractedLic != null && extractedLic.isNotEmpty)
+              ? extractedLic
+              : _driverProfile.licenseNumber,
+          isVerified: hasPassedAiVerification || _driverProfile.isVerified,
+        );
       }
 
       // If this was a vehicle photo, also update local vehicle state
@@ -359,6 +429,8 @@ class DriverProvider extends ChangeNotifier {
 
   @visibleForTesting
   void setDocumentsForTesting(List<DriverDocumentModel> docs) {
+    _isTestDocumentsOverride = true;
+    _documentsSub?.cancel();
     _documents = docs;
     notifyListeners();
   }

@@ -406,16 +406,21 @@ class DriverViewModel extends ChangeNotifier {
   /// Returns cached RoutePlan for a ride if already loaded.
   RoutePlan? getCachedRoutePlan(String rideId) => _cachedRoutePlans[rideId];
 
-  /// Asynchronously loads or returns cached RoutePlan for a ride.
+  /// Asynchronously loads or returns cached RoutePlan for a ride (keyed by rideId + currentStopIndex).
   Future<RoutePlan?> getOrFetchRoute(RideModel ride) async {
-    if (_cachedRoutePlans.containsKey(ride.id)) {
-      return _cachedRoutePlans[ride.id];
+    final cacheKey = '${ride.id}_stop_${ride.currentStopIndex}';
+    if (_cachedRoutePlans.containsKey(cacheKey)) {
+      return _cachedRoutePlans[cacheKey];
     }
     try {
       final origin = LatLng(ride.pickup.latitude, ride.pickup.longitude);
       final dest = LatLng(ride.dropoff.latitude, ride.dropoff.longitude);
-      final plan = await MapService().fetchRoute(origin, dest);
+      final waypoints = ride.upcomingStops
+          .map((s) => LatLng(s.location.latitude, s.location.longitude))
+          .toList();
+      final plan = await MapService().fetchRoute(origin, dest, waypoints: waypoints);
       if (plan != null) {
+        _cachedRoutePlans[cacheKey] = plan;
         _cachedRoutePlans[ride.id] = plan;
         if (!_isDisposed) notifyListeners();
       }

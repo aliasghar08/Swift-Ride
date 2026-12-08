@@ -418,6 +418,55 @@ class RouteStep {
   };
 }
 
+class RouteLegSummary {
+  final int legIndex;
+  final double distanceKm;
+  final double durationMin;
+  final double staticDurationMin;
+  final String trafficLevel;
+  final String? startAddress;
+  final String? endAddress;
+  final List<RouteStep> steps;
+
+  const RouteLegSummary({
+    required this.legIndex,
+    required this.distanceKm,
+    required this.durationMin,
+    this.staticDurationMin = 0.0,
+    this.trafficLevel = 'NORMAL',
+    this.startAddress,
+    this.endAddress,
+    this.steps = const [],
+  });
+
+  factory RouteLegSummary.fromJson(Map<dynamic, dynamic> json, {int fallbackIndex = 0}) {
+    return RouteLegSummary(
+      legIndex: (json['legIndex'] as num?)?.toInt() ?? fallbackIndex,
+      distanceKm: (json['distanceKm'] as num?)?.toDouble() ?? 0.0,
+      durationMin: (json['durationMin'] as num?)?.toDouble() ?? 0.0,
+      staticDurationMin: (json['staticDurationMin'] as num?)?.toDouble() ?? 0.0,
+      trafficLevel: (json['trafficLevel'] as String?) ?? 'NORMAL',
+      startAddress: json['startAddress'] as String?,
+      endAddress: json['endAddress'] as String?,
+      steps: (json['steps'] as List?)
+              ?.whereType<Map>()
+              .map((s) => RouteStep.fromJson(s))
+              .toList() ??
+          const [],
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'legIndex': legIndex,
+        'distanceKm': distanceKm,
+        'durationMin': durationMin,
+        'staticDurationMin': staticDurationMin,
+        'trafficLevel': trafficLevel,
+        if (startAddress != null) 'startAddress': startAddress,
+        if (endAddress != null) 'endAddress': endAddress,
+      };
+}
+
 class RouteOption {
   final String id;
   final List<LatLng> polylinePoints;
@@ -429,6 +478,7 @@ class RouteOption {
   final String trafficLevel;
   final List<TrafficInterval> trafficIntervals;
   final List<RouteStep> steps;
+  final List<RouteLegSummary> legs;
   final RouteEconomics economics;
   final bool isEstimated;
 
@@ -443,6 +493,7 @@ class RouteOption {
     required this.trafficLevel,
     required this.trafficIntervals,
     this.steps = const [],
+    this.legs = const [],
     required this.economics,
     this.isEstimated = false,
   });
@@ -474,6 +525,14 @@ class RouteOption {
       steps: (json['steps'] as List?)
               ?.whereType<Map>()
               .map((s) => RouteStep.fromJson(s))
+              .toList() ??
+          const [],
+      legs: (json['legs'] as List?)
+              ?.whereType<Map>()
+              .toList()
+              .asMap()
+              .entries
+              .map((e) => RouteLegSummary.fromJson(e.value, fallbackIndex: e.key))
               .toList() ??
           const [],
       economics: json['economics'] is Map
@@ -2634,11 +2693,21 @@ class MapService {
     return null;
   }
 
-  Future<RoutePlan?> fetchRoute(LatLng origin, LatLng destination) async {
+  Future<RoutePlan?> fetchRoute(
+    LatLng origin,
+    LatLng destination, {
+    List<LatLng> waypoints = const [],
+  }) async {
+    final boundedWaypoints =
+        waypoints.length > 3 ? waypoints.sublist(0, 3) : waypoints;
+
     // 1. First try Cloud Function with responsive 3.5s timeout
     try {
-      final plan = await _fetchRouteFromCloudFunction(origin, destination)
-          .timeout(const Duration(milliseconds: 3500));
+      final plan = await _fetchRouteFromCloudFunction(
+        origin,
+        destination,
+        waypoints: boundedWaypoints,
+      ).timeout(const Duration(milliseconds: 3500));
       if (plan != null &&
           plan.routes.isNotEmpty &&
           plan.routes.first.steps.isNotEmpty) {
@@ -2655,8 +2724,11 @@ class MapService {
     // Strictly adheres to drivable road networks, gives full road geometry without straight-line shortcuts
     try {
       debugPrint('[MapService] Querying open road network (OSRM) for road-following directions');
-      final osrmPlan = await _fetchRouteFromOsrm(origin, destination)
-          .timeout(const Duration(seconds: 4));
+      final osrmPlan = await _fetchRouteFromOsrm(
+        origin,
+        destination,
+        waypoints: boundedWaypoints,
+      ).timeout(const Duration(seconds: 4));
       if (osrmPlan != null && osrmPlan.routes.isNotEmpty) {
         return RoutePlan(
           routes: _enrichRoutes(osrmPlan.routes),
@@ -2670,8 +2742,11 @@ class MapService {
     // 3. Direct Google Routes API v2 fallback with responsive 3.5s timeout
     try {
       debugPrint('[MapService] Querying direct Google Routes API v2 for detailed directions');
-      final directPlan = await _fetchRouteDirect(origin, destination)
-          .timeout(const Duration(milliseconds: 3500));
+      final directPlan = await _fetchRouteDirect(
+        origin,
+        destination,
+        waypoints: boundedWaypoints,
+      ).timeout(const Duration(milliseconds: 3500));
       if (directPlan != null && directPlan.routes.isNotEmpty) {
         return RoutePlan(
           routes: _enrichRoutes(directPlan.routes),
@@ -2684,18 +2759,27 @@ class MapService {
 
     // 4. OFFLINE / POOR NETWORK FALLBACK: Return cardinal street-grid estimated route
     // so the app NEVER hangs, freezes, or draws diagonal cuts across buildings.
-    return _generateOfflineFallbackRoute(origin, destination);
+    return _generateOfflineFallbackRoute(
+      origin,
+      destination,
+      waypoints: boundedWaypoints,
+    );
   }
 
   /// High-precision, zero-key road routing powered by OpenStreetMap / OSRM.
   /// Guarantees that every coordinate along the path follows actual drivable streets.
   Future<RoutePlan?> _fetchRouteFromOsrm(
     LatLng origin,
-    LatLng destination,
-  ) async {
+    LatLng destination, {
+    List<LatLng> waypoints = const [],
+  }) async {
+    final coordChain = [origin, ...waypoints, destination]
+        .map((p) => '${p.longitude},${p.latitude}')
+        .join(';');
+    final allowAlternatives = waypoints.isEmpty ? 'true' : 'false';
     final endpoints = [
-      'https://router.project-osrm.org/route/v1/driving/${origin.longitude},${origin.latitude};${destination.longitude},${destination.latitude}?overview=full&geometries=polyline&steps=true&alternatives=true',
-      'https://routing.openstreetmap.de/routed-car/route/v1/driving/${origin.longitude},${origin.latitude};${destination.longitude},${destination.latitude}?overview=full&geometries=polyline&steps=true&alternatives=true',
+      'https://router.project-osrm.org/route/v1/driving/$coordChain?overview=full&geometries=polyline&steps=true&alternatives=$allowAlternatives',
+      'https://routing.openstreetmap.de/routed-car/route/v1/driving/$coordChain?overview=full&geometries=polyline&steps=true&alternatives=$allowAlternatives',
     ];
 
     for (final endpoint in endpoints) {
@@ -2759,10 +2843,21 @@ class MapService {
             profitPerMin: profitPerMin,
           );
 
-          // Extract detailed step navigation along streets
+          // Extract detailed step navigation along streets and per-leg summaries
           final steps = <RouteStep>[];
+          final legs = <RouteLegSummary>[];
           final rawLegs = r['legs'] as List? ?? [];
-          for (final leg in rawLegs) {
+          for (var legIdx = 0; legIdx < rawLegs.length; legIdx++) {
+            final leg = rawLegs[legIdx];
+            final legDistKm =
+                (((leg['distance'] as num?)?.toDouble() ?? 0.0) / 1000.0 * 10)
+                        .round() /
+                    10.0;
+            final legDurMin =
+                (((leg['duration'] as num?)?.toDouble() ?? 0.0) / 60.0 * 10)
+                        .round() /
+                    10.0;
+            final legStepsList = <RouteStep>[];
             final legSteps = leg['steps'] as List? ?? [];
             for (final s in legSteps) {
               if (s is Map) {
@@ -2816,26 +2911,34 @@ class MapService {
                   startLoc = LatLng(lat, lon);
                 }
 
-                steps.add(
-                  RouteStep(
-                    maneuver: maneuverCode,
-                    instruction: instruction,
-                    primaryInstruction: instruction,
-                    secondaryInstruction: streetName.isNotEmpty ? streetName : null,
-                    distanceKm: sDistKm,
-                    distanceMeters: sDistMeters,
-                    distanceText: MapService.formatDistance(sDistMeters.toDouble()),
-                    durationMin: sDurMin,
-                    durationText: '${sDurMin.ceil()} min',
-                    roadName: streetName.isNotEmpty ? streetName : null,
-                    roundaboutExit: RouteStep.extractRoundaboutExit(maneuverCode, instruction),
-                    highwayCode: RouteStep.extractHighwayCode(instruction, streetName.isNotEmpty ? streetName : null),
-                    startLocation: startLoc,
-                    encodedPolyline: s['geometry'] as String?,
-                  ),
+                final parsedStep = RouteStep(
+                  maneuver: maneuverCode,
+                  instruction: instruction,
+                  primaryInstruction: instruction,
+                  secondaryInstruction: streetName.isNotEmpty ? streetName : null,
+                  distanceKm: sDistKm,
+                  distanceMeters: sDistMeters,
+                  distanceText: MapService.formatDistance(sDistMeters.toDouble()),
+                  durationMin: sDurMin,
+                  durationText: '${sDurMin.ceil()} min',
+                  roadName: streetName.isNotEmpty ? streetName : null,
+                  roundaboutExit: RouteStep.extractRoundaboutExit(maneuverCode, instruction),
+                  highwayCode: RouteStep.extractHighwayCode(instruction, streetName.isNotEmpty ? streetName : null),
+                  startLocation: startLoc,
+                  encodedPolyline: s['geometry'] as String?,
                 );
+                steps.add(parsedStep);
+                legStepsList.add(parsedStep);
               }
             }
+            legs.add(RouteLegSummary(
+              legIndex: legIdx,
+              distanceKm: legDistKm,
+              durationMin: legDurMin,
+              staticDurationMin: legDurMin,
+              trafficLevel: 'NORMAL',
+              steps: legStepsList,
+            ));
           }
 
           final summary = steps.isNotEmpty && steps.first.roadName != null
@@ -2854,6 +2957,7 @@ class MapService {
               trafficLevel: 'NORMAL',
               trafficIntervals: const [],
               steps: steps,
+              legs: legs,
               economics: economics,
             ),
           );
@@ -2872,14 +2976,69 @@ class MapService {
     return null;
   }
 
-  RoutePlan _generateOfflineFallbackRoute(LatLng origin, LatLng destination) {
-    final distKm = DistanceCalculator.estimatedDrivingDistance(
-      origin.latitude,
-      origin.longitude,
-      destination.latitude,
-      destination.longitude,
-    );
-    final durMin = DistanceCalculator.estimatedDurationMinutes(distKm);
+  RoutePlan _generateOfflineFallbackRoute(
+    LatLng origin,
+    LatLng destination, {
+    List<LatLng> waypoints = const [],
+  }) {
+    final chain = [origin, ...waypoints, destination];
+    double distKm = 0.0;
+    double durMin = 0.0;
+    final gridPoints = <LatLng>[origin];
+    final legs = <RouteLegSummary>[];
+    final steps = <RouteStep>[];
+
+    for (var i = 0; i < chain.length - 1; i++) {
+      final a = chain[i];
+      final b = chain[i + 1];
+      final legDistKm = DistanceCalculator.estimatedDrivingDistance(
+        a.latitude,
+        a.longitude,
+        b.latitude,
+        b.longitude,
+      );
+      final legDurMin = DistanceCalculator.estimatedDurationMinutes(legDistKm);
+      distKm += legDistKm;
+      durMin += legDurMin;
+
+      final dLat = b.latitude - a.latitude;
+      final dLng = b.longitude - a.longitude;
+      gridPoints.addAll([
+        LatLng(a.latitude + dLat * 0.35, a.longitude),
+        LatLng(a.latitude + dLat * 0.5, a.longitude + dLng * 0.5),
+        LatLng(a.latitude + dLat * 0.65, b.longitude),
+        b,
+      ]);
+
+      final legStep = RouteStep(
+        maneuver: 'STRAIGHT',
+        instruction: i < chain.length - 2
+            ? 'Proceed toward Stop ${i + 1} along street network'
+            : 'Proceed toward destination along street network',
+        primaryInstruction: i < chain.length - 2
+            ? 'Proceed toward Stop ${i + 1}'
+            : 'Proceed toward destination along street network',
+        secondaryInstruction: 'Estimated ${legDistKm.toStringAsFixed(1)} km',
+        distanceKm: legDistKm,
+        distanceMeters: (legDistKm * 1000).round(),
+        distanceText: MapService.formatDistance(legDistKm * 1000.0),
+        durationMin: legDurMin,
+        durationText: '${legDurMin.round()} mins',
+        startLocation: a,
+        isToll: false,
+      );
+      steps.add(legStep);
+      legs.add(RouteLegSummary(
+        legIndex: i,
+        distanceKm: (legDistKm * 10).round() / 10.0,
+        durationMin: (legDurMin * 10).round() / 10.0,
+        staticDurationMin: (legDurMin * 10).round() / 10.0,
+        trafficLevel: 'NORMAL',
+        steps: [legStep],
+      ));
+    }
+    distKm = (distKm * 10).round() / 10.0;
+    durMin = (durMin * 10).round() / 10.0;
 
     const baseFare = 210.0;
     const kmRate = 62.0;
@@ -2909,40 +3068,20 @@ class MapService {
       profitPerMin: profitPerMin,
     );
 
-    // Multi-point cardinal street-grid interpolation (Manhattan alignment)
-    // Avoids drawing diagonal straight cuts across buildings, fields, or water bodies
-    final dLat = destination.latitude - origin.latitude;
-    final dLng = destination.longitude - origin.longitude;
-    final mid1 = LatLng(origin.latitude + dLat * 0.35, origin.longitude);
-    final mid2 = LatLng(origin.latitude + dLat * 0.5, origin.longitude + dLng * 0.5);
-    final mid3 = LatLng(origin.latitude + dLat * 0.65, destination.longitude);
-    final gridPoints = <LatLng>[origin, mid1, mid2, mid3, destination];
-
     final route = RouteOption(
       id: 'offline_fallback_route',
       polylinePoints: gridPoints,
       distanceKm: distKm,
       durationMin: durMin,
       staticDurationMin: durMin,
-      summary: 'Estimated street route',
+      summary: waypoints.isEmpty
+          ? 'Estimated street route'
+          : 'Estimated ${waypoints.length}-stop street route',
       labels: ['ESTIMATED'],
       trafficLevel: 'NORMAL',
       trafficIntervals: const [],
-      steps: [
-        RouteStep(
-          maneuver: 'STRAIGHT',
-          instruction: 'Proceed toward destination along street network',
-          primaryInstruction: 'Proceed toward destination along street network',
-          secondaryInstruction: 'Estimated ${distKm.toStringAsFixed(1)} km',
-          distanceKm: distKm,
-          distanceMeters: (distKm * 1000).round(),
-          distanceText: MapService.formatDistance(distKm * 1000.0),
-          durationMin: durMin,
-          durationText: '${durMin.round()} mins',
-          startLocation: origin,
-          isToll: false,
-        ),
-      ],
+      steps: steps,
+      legs: legs,
       economics: economics,
       isEstimated: true,
     );
@@ -2952,8 +3091,9 @@ class MapService {
 
   Future<RoutePlan?> _fetchRouteFromCloudFunction(
     LatLng origin,
-    LatLng destination,
-  ) async {
+    LatLng destination, {
+    List<LatLng> waypoints = const [],
+  }) async {
     if (Firebase.apps.isEmpty) return null;
 
     try {
@@ -2968,6 +3108,13 @@ class MapService {
               'latitude': destination.latitude,
               'longitude': destination.longitude,
             },
+            if (waypoints.isNotEmpty)
+              'intermediates': waypoints
+                  .map((w) => {
+                        'latitude': w.latitude,
+                        'longitude': w.longitude,
+                      })
+                  .toList(),
             'vehicleType': 'CAR',
             'commissionRate': AppConstants.commissionRateYear1,
           })
@@ -3007,8 +3154,9 @@ class MapService {
 
   Future<RoutePlan?> _fetchRouteDirect(
     LatLng origin,
-    LatLng destination,
-  ) async {
+    LatLng destination, {
+    List<LatLng> waypoints = const [],
+  }) async {
     HttpClient? client;
     try {
       client = HttpClient();
@@ -3061,9 +3209,20 @@ class MapService {
             },
           },
         },
+        if (waypoints.isNotEmpty)
+          'intermediates': waypoints
+              .map((w) => {
+                    'location': {
+                      'latLng': {
+                        'latitude': w.latitude,
+                        'longitude': w.longitude,
+                      },
+                    },
+                  })
+              .toList(),
         'travelMode': 'DRIVE',
         'routingPreference': 'TRAFFIC_AWARE_OPTIMAL',
-        'computeAlternativeRoutes': true,
+        if (waypoints.isEmpty) 'computeAlternativeRoutes': true,
       });
 
       req.write(body);
@@ -3151,16 +3310,41 @@ class MapService {
                 ? 'MODERATE'
                 : 'NORMAL';
 
-        // Steps
+        // Steps & Legs
         final steps = <RouteStep>[];
+        final legs = <RouteLegSummary>[];
         final rawLegs = r['legs'] as List? ?? [];
-        for (final leg in rawLegs) {
+        for (var legIdx = 0; legIdx < rawLegs.length; legIdx++) {
+          final leg = rawLegs[legIdx];
+          final legStepsList = <RouteStep>[];
           final legSteps = leg['steps'] as List? ?? [];
+          double legDistKm = 0.0;
+          double legDurMin = 0.0;
           for (final s in legSteps) {
             if (s is Map) {
-              steps.add(RouteStep.fromJson(s));
+              final parsed = RouteStep.fromJson(s);
+              steps.add(parsed);
+              legStepsList.add(parsed);
+              legDistKm += parsed.distanceKm;
+              legDurMin += parsed.durationMin;
             }
           }
+          final legIntervals = TrafficInterval.listFrom(
+            leg['travelAdvisory']?['speedReadingIntervals'],
+          );
+          final legTraffic = legIntervals.any((iv) => iv.isJam)
+              ? 'HEAVY'
+              : legIntervals.any((iv) => iv.isSlow)
+                  ? 'MODERATE'
+                  : trafficLevel;
+          legs.add(RouteLegSummary(
+            legIndex: legIdx,
+            distanceKm: (legDistKm * 10).round() / 10.0,
+            durationMin: (legDurMin * 10).round() / 10.0,
+            staticDurationMin: (legDurMin * 10).round() / 10.0,
+            trafficLevel: legTraffic,
+            steps: legStepsList,
+          ));
         }
 
         routes.add(
@@ -3175,6 +3359,7 @@ class MapService {
             trafficLevel: trafficLevel,
             trafficIntervals: intervals,
             steps: steps,
+            legs: legs,
             economics: economics,
           ),
         );
@@ -3203,6 +3388,7 @@ class MapService {
         trafficLevel: route.trafficLevel,
         trafficIntervals: route.trafficIntervals,
         steps: enrichedSteps,
+        legs: route.legs,
         economics: route.economics,
         isEstimated: route.isEstimated,
       );

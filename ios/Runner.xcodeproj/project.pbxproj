@@ -21,6 +21,7 @@
 		A11000062ED2DC5600515810 /* NativeMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000052ED2DC5600515810 /* NativeMapView.swift */; };
 		A11000072ED2DC5600515810 /* IosLocationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000082ED2DC5600515810 /* IosLocationService.swift */; };
 		A11000092ED2DC5600515810 /* IosGeocodingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A110000A2ED2DC5600515810 /* IosGeocodingService.swift */; };
+		A110000C2ED2DC5600515810 /* IosMapPoiService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A110000B2ED2DC5600515810 /* IosMapPoiService.swift */; };
 		A11000112ED2DC5600515810 /* IosGeocodingHarnessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000102ED2DC5600515810 /* IosGeocodingHarnessTests.swift */; };
 		C4391E54D71FBB2FA57F48E8 /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BEB21FE30A6CADC4E423128D /* Pods_Runner.framework */; };
 		D874B798A980E40D284BD417 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 15302F93BC5BF4278801DA75 /* GoogleService-Info.plist */; };
@@ -75,6 +76,7 @@
 		A11000052ED2DC5600515810 /* NativeMapView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NativeMapView.swift; sourceTree = "<group>"; };
 		A11000082ED2DC5600515810 /* IosLocationService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IosLocationService.swift; sourceTree = "<group>"; };
 		A110000A2ED2DC5600515810 /* IosGeocodingService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IosGeocodingService.swift; sourceTree = "<group>"; };
+		A110000B2ED2DC5600515810 /* IosMapPoiService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IosMapPoiService.swift; sourceTree = "<group>"; };
 		A11000102ED2DC5600515810 /* IosGeocodingHarnessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosGeocodingHarnessTests.swift; sourceTree = "<group>"; };
 		BEB21FE30A6CADC4E423128D /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		DD8EA650DA6588171CD9C89D /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -160,6 +162,7 @@
 				A110000A2ED2DC5600515810 /* IosGeocodingService.swift */,
 				A11000032ED2DC5600515810 /* NativeMapService.swift */,
 				A11000052ED2DC5600515810 /* NativeMapView.swift */,
+				A110000B2ED2DC5600515810 /* IosMapPoiService.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -427,6 +430,7 @@
 				A11000092ED2DC5600515810 /* IosGeocodingService.swift in Sources */,
 				A11000042ED2DC5600515810 /* NativeMapService.swift in Sources */,
 				A11000062ED2DC5600515810 /* NativeMapView.swift in Sources */,
+				A110000C2ED2DC5600515810 /* IosMapPoiService.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);

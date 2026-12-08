@@ -53,7 +53,9 @@ class _NativeAdCardWidgetState extends State<NativeAdCardWidget> {
 
     _isLoading = true;
     try {
-      await AdService.instance.ensureInitialized();
+      if (!AdService.instance.isInitialized) {
+        await AdService.instance.initialize();
+      }
       if (!mounted) {
         _isLoading = false;
         return;

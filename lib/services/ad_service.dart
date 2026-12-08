@@ -161,10 +161,12 @@ class AdService {
     }
     try {
       if (!Platform.isIOS) return 'not_ios';
+      debugPrint('[AdService] Requesting iOS ATT authorization via MethodChannel...');
       final status = await _attChannel
           .invokeMethod<String>('requestTrackingAuthorization')
           .timeout(const Duration(seconds: 15));
       _lastAttStatus = status ?? 'unknown';
+      debugPrint('[AdService] iOS ATT authorization result: $_lastAttStatus');
       return _lastAttStatus!;
     } catch (e) {
       debugPrint('[AdService] ATT request skipped/failed: $e');
@@ -317,6 +319,7 @@ class AdService {
       prewarmBannerAd();
       prewarmNativeAd();
     } catch (e) {
+      _initFuture = null;
       debugPrint('[AdService] MobileAds initialization skipped or failed: $e');
     }
   }

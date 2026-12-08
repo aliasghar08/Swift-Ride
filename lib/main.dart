@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'core/provider/custom_provider.dart';
@@ -66,6 +67,11 @@ Future<void> main() async {
   // with strict 6s timeouts so cold-boot frames remain responsive on low-RAM devices.
   WidgetsBinding.instance.addPostFrameCallback((_) {
     debugPrint('[Main] First UI frame rendered. Scheduling staggered warmups...');
+    if (!kIsWeb && Platform.isIOS) {
+      // On iOS, initialize AdService immediately after first frame so ATT prompt
+      // and MobileAds initialization run right away without waiting behind AppCheck.
+      unawaited(AdService.instance.initialize());
+    }
     Future<void>.delayed(const Duration(milliseconds: 1500), () async {
       try {
         await PushNotificationService.instance
@@ -99,10 +105,12 @@ Future<void> main() async {
       } catch (appCheckError) {
         debugPrint('[AppCheck] Non-fatal App Check notice: $appCheckError');
       }
-      try {
-        await AdService.instance.initialize().timeout(const Duration(seconds: 6));
-      } catch (adErr) {
-        debugPrint('[AdService] Background init notice: $adErr');
+      if (kIsWeb || !Platform.isIOS) {
+        try {
+          await AdService.instance.initialize().timeout(const Duration(seconds: 6));
+        } catch (adErr) {
+          debugPrint('[AdService] Background init notice: $adErr');
+        }
       }
     });
   });

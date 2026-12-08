@@ -25,7 +25,9 @@ import Network
   private var referralMethodChannel: FlutterMethodChannel?
   private var deviceHealthStreamHandler: DeviceHealthStreamHandler?
   private var attRequestedOnce = false
-  private var attObserver: NSObjectProtocol?
+  private var attRequestInFlight = false
+  private var attPendingCompletions: [(String) -> Void] = []
+  private var attObservers: [NSObjectProtocol] = []
 
   override func application(
     _ application: UIApplication,
@@ -78,6 +80,8 @@ import Network
     application.registerForRemoteNotifications()
     #endif
 
+    registerAttLifecycleObservers()
+
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -91,14 +95,9 @@ import Network
   override func applicationDidBecomeActive(_ application: UIApplication) {
     super.applicationDidBecomeActive(application)
     // Safe one-time fallback if Dart has not requested ATT yet
-    if #available(iOS 14, *), !attRequestedOnce {
-      if ATTrackingManager.trackingAuthorizationStatus == .notDetermined {
-        attRequestedOnce = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-          guard UIApplication.shared.applicationState == .active else { return }
-          ATTrackingManager.requestTrackingAuthorization { _ in }
-        }
-      }
+    if #available(iOS 14, *), !attRequestedOnce,
+       ATTrackingManager.trackingAuthorizationStatus == .notDetermined {
+      requestTrackingIfNeeded(completion: nil)
     }
   }
 
@@ -500,47 +499,120 @@ import Network
     }
   }
 
-  private func requestTrackingAuthorizationWhenActive(result: @escaping FlutterResult) {
-    attRequestedOnce = true
+  private func hasActiveKeyWindow() -> Bool {
+    if #available(iOS 13.0, *) {
+      for scene in UIApplication.shared.connectedScenes {
+        guard scene.activationState == .foregroundActive,
+              let windowScene = scene as? UIWindowScene else { continue }
+        if windowScene.windows.contains(where: { $0.isKeyWindow }) {
+          return true
+        }
+      }
+      return false
+    }
+    return UIApplication.shared.keyWindow != nil
+  }
+
+  private func clearAttObservers() {
+    for obs in attObservers {
+      NotificationCenter.default.removeObserver(obs)
+    }
+    attObservers.removeAll()
+  }
+
+  private func registerAttLifecycleObservers() {
+    guard #available(iOS 14, *) else { return }
+    guard ATTrackingManager.trackingAuthorizationStatus == .notDetermined else { return }
+    clearAttObservers()
+    let center = NotificationCenter.default
+    let handleActive: (Notification) -> Void = { [weak self] _ in
+      guard let self = self else { return }
+      guard !self.attRequestedOnce else {
+        self.clearAttObservers()
+        return
+      }
+      if self.hasActiveKeyWindow() {
+        self.clearAttObservers()
+        self.requestTrackingIfNeeded(completion: nil)
+      }
+    }
+    attObservers.append(center.addObserver(
+      forName: UIApplication.didBecomeActiveNotification,
+      object: nil,
+      queue: .main,
+      using: handleActive
+    ))
+    if #available(iOS 13.0, *) {
+      attObservers.append(center.addObserver(
+        forName: UIScene.didActivateNotification,
+        object: nil,
+        queue: .main,
+        using: handleActive
+      ))
+    }
+  }
+
+  private func requestTrackingIfNeeded(completion: ((String) -> Void)?) {
     guard #available(iOS 14, *) else {
-      result("authorized")
+      completion?("authorized")
       return
     }
 
     let current = ATTrackingManager.trackingAuthorizationStatus
     if current != .notDetermined {
-      result(Self.attStatusString(current))
+      let statusStr = Self.attStatusString(current)
+      NSLog("[ATT] status=%ld (%@)", current.rawValue, statusStr)
+      completion?(statusStr)
       return
     }
 
-    let performRequest: () -> Void = {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-        ATTrackingManager.requestTrackingAuthorization { status in
+    if let completion = completion {
+      attPendingCompletions.append(completion)
+    }
+    if attRequestInFlight {
+      return
+    }
+
+    let attemptRequest: () -> Void = { [weak self] in
+      guard let self = self else { return }
+      guard !self.attRequestInFlight else { return }
+      self.attRequestInFlight = true
+      self.attRequestedOnce = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+        guard let self = self else { return }
+        guard UIApplication.shared.applicationState == .active, self.hasActiveKeyWindow() else {
+          self.attRequestInFlight = false
+          self.attRequestedOnce = false
+          self.registerAttLifecycleObservers()
+          return
+        }
+        ATTrackingManager.requestTrackingAuthorization { [weak self] status in
           DispatchQueue.main.async {
-            result(Self.attStatusString(status))
+            NSLog("[ATT] status=%ld", status.rawValue)
+            let statusStr = Self.attStatusString(status)
+            guard let self = self else { return }
+            self.attRequestInFlight = false
+            self.clearAttObservers()
+            let callbacks = self.attPendingCompletions
+            self.attPendingCompletions.removeAll()
+            for cb in callbacks {
+              cb(statusStr)
+            }
           }
         }
       }
     }
 
-    if UIApplication.shared.applicationState == .active {
-      performRequest()
+    if UIApplication.shared.applicationState == .active && hasActiveKeyWindow() {
+      attemptRequest()
     } else {
-      if let oldObs = attObserver {
-        NotificationCenter.default.removeObserver(oldObs)
-        attObserver = nil
-      }
-      attObserver = NotificationCenter.default.addObserver(
-        forName: UIApplication.didBecomeActiveNotification,
-        object: nil,
-        queue: .main
-      ) { [weak self] _ in
-        if let obs = self?.attObserver {
-          NotificationCenter.default.removeObserver(obs)
-          self?.attObserver = nil
-        }
-        performRequest()
-      }
+      registerAttLifecycleObservers()
+    }
+  }
+
+  private func requestTrackingAuthorizationWhenActive(result: @escaping FlutterResult) {
+    requestTrackingIfNeeded { statusStr in
+      result(statusStr)
     }
   }
 

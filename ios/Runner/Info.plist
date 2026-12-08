@@ -63,7 +63,7 @@
 	<key>PlacesApiKey</key>
 	<string>AIzaSyAph82ESQ7BZkhIoaGm5BFv5wMfP1qOwqE</string>
 	<key>GADApplicationIdentifier</key>
-	<string>ca-app-pub-3940256099942544~1458002511</string>
+	<string>ca-app-pub-9402443776639153~8359426929</string>
 	<key>NSUserTrackingUsageDescription</key>
 	<string>Swift Ride uses this identifier to deliver relevant local mobility offers and keep passenger fares low.</string>
 	<key>SKAdNetworkItems</key>

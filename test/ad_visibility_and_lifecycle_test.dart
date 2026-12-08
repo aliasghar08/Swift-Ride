@@ -453,5 +453,11 @@ void main() {
       final status = await AdService.instance.requestIosTrackingAuthorization();
       expect(status, anyOf('test_bypass', 'not_ios'));
     });
+
+    test('AdService defines live iOS Banner and Native IDs and disables interstitials', () {
+      expect(AdService.liveIosBannerId, 'ca-app-pub-9402443776639153/5296607324');
+      expect(AdService.liveIosNativeId, 'ca-app-pub-9402443776639153/6909071899');
+      expect(AdService.instance.interstitialAdUnitId, isEmpty);
+    });
   });
 }

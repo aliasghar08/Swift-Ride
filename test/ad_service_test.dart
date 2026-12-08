@@ -14,8 +14,7 @@ void main() {
       expect(service.bannerAdUnitId, isNotEmpty);
       expect(service.bannerAdUnitId, contains('ca-app-pub-3940256099942544/'));
 
-      expect(service.interstitialAdUnitId, isNotEmpty);
-      expect(service.interstitialAdUnitId, contains('ca-app-pub-3940256099942544/'));
+      expect(service.interstitialAdUnitId, isEmpty);
 
       expect(service.nativeAdUnitId, isNotEmpty);
       expect(service.nativeAdUnitId, contains('ca-app-pub-3940256099942544/'));

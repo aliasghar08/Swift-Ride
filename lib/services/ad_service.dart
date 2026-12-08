@@ -131,9 +131,13 @@ class AdService {
   static const String liveAndroidInterstitialId = 'ca-app-pub-9402443776639153/3739839885';
   static const String liveAndroidNativeId = 'ca-app-pub-9402443776639153/2980008128';
 
+  static const String liveIosBannerId = 'ca-app-pub-9402443776639153/5296607324';
+  static const String liveIosNativeId = 'ca-app-pub-9402443776639153/6909071899';
+
   static const String testAndroidBannerId = 'ca-app-pub-3940256099942544/6300978111';
   static const String testAndroidInterstitialId = 'ca-app-pub-3940256099942544/1033173712';
   static const String testAndroidNativeId = 'ca-app-pub-3940256099942544/2247696110';
+  static const String testIosBannerId = 'ca-app-pub-3940256099942544/2934735716';
   static const String testIosNativeId = 'ca-app-pub-3940256099942544/3986624511';
 
   /// Exponential backoff delay schedule: 2s -> 5s -> 15s (max 3 retries).
@@ -460,30 +464,23 @@ class AdService {
   /// live AdMob Ad Unit IDs in release mode.
   String get bannerAdUnitId {
     if (kDebugMode) {
-      return Platform.isAndroid
-          ? 'ca-app-pub-3940256099942544/6300978111'
-          : 'ca-app-pub-3940256099942544/2934735716';
+      return Platform.isAndroid ? testAndroidBannerId : testIosBannerId;
     }
-    return Platform.isAndroid ? liveAndroidBannerId : '';
+    if (Platform.isAndroid) return liveAndroidBannerId;
+    if (Platform.isIOS) return liveIosBannerId;
+    return '';
   }
 
   String get nativeAdUnitId {
     if (kDebugMode) {
-      return Platform.isAndroid
-          ? testAndroidNativeId
-          : testIosNativeId;
+      return Platform.isAndroid ? testAndroidNativeId : testIosNativeId;
     }
-    return Platform.isAndroid ? liveAndroidNativeId : '';
+    if (Platform.isAndroid) return liveAndroidNativeId;
+    if (Platform.isIOS) return liveIosNativeId;
+    return '';
   }
 
-  String get interstitialAdUnitId {
-    if (kDebugMode) {
-      return Platform.isAndroid
-          ? testAndroidInterstitialId
-          : 'ca-app-pub-3940256099942544/4411468910';
-    }
-    return Platform.isAndroid ? liveAndroidInterstitialId : '';
-  }
+  String get interstitialAdUnitId => '';
 
   /// Interstitials are disabled across Swift Ride (banner + native only).
   void loadPostRideInterstitial() {

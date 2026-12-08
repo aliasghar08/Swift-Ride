@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../domain/models/driver_profile_model.dart';
 import '../domain/models/driver_document_model.dart';
 import '../domain/models/ride_model.dart';
+import '../presentation/common/feedback_issue_sheet.dart';
 import '../services/admin_service.dart';
 import '../services/firestore/firestore_ride_service.dart';
 import '../services/firestore/firestore_driver_service.dart';
@@ -25,6 +26,9 @@ class AdminProvider extends ChangeNotifier {
   List<DriverProfile> _pendingDrivers = [];
   StreamSubscription<List<DriverProfile>>? _pendingSub;
 
+  List<FeedbackReportModel> _feedbackReports = [];
+  StreamSubscription<List<FeedbackReportModel>>? _feedbackSub;
+
   PlatformKpis? _serverKpis;
   bool _isLoadingStats = false;
   String? _statsError;
@@ -38,6 +42,8 @@ class AdminProvider extends ChangeNotifier {
         _rideService = rideService ?? FirestoreRideService();
 
   List<DriverProfile> get pendingDrivers => List.unmodifiable(_pendingDrivers);
+  List<FeedbackReportModel> get feedbackReports =>
+      List.unmodifiable(_feedbackReports);
   bool get isLoadingStats => _isLoadingStats;
   String? get statsError => _statsError;
 
@@ -55,6 +61,53 @@ class AdminProvider extends ChangeNotifier {
         debugPrint('[AdminProvider] verification audit stream failed: $e');
       },
     );
+  }
+
+  /// Subscribes to user feedback reports and driver verification appeals.
+  void watchFeedbackReports() {
+    _feedbackSub ??= FeedbackService.instance.streamAllReports().listen(
+      (reports) {
+        _feedbackReports = reports;
+        notifyListeners();
+      },
+      onError: (Object e) {
+        debugPrint('[AdminProvider] feedback reports stream failed: $e');
+      },
+    );
+  }
+
+  /// Upholds a driver's verification appeal by calling `verifyDriver(approved: true)`
+  /// and marking the feedback report as resolved.
+  Future<bool> upholdVerificationAppeal(String reportId, String driverId) async {
+    final ok = await verifyDriver(
+      driverId,
+      true,
+      notes: 'Verification appeal upheld via Feedback',
+    );
+    if (ok) {
+      await FeedbackService.instance.markResolved(reportId);
+      _feedbackReports = _feedbackReports
+          .map((r) => r.id == reportId
+              ? FeedbackReportModel(
+                  id: r.id,
+                  userId: r.userId,
+                  category: r.category,
+                  subject: r.subject,
+                  message: r.message,
+                  status: 'resolved',
+                  diagnosticContext: r.diagnosticContext,
+                  driverId: r.driverId,
+                  vehiclePlate: r.vehiclePlate,
+                  documentType: r.documentType,
+                  aiConfidence: r.aiConfidence,
+                  aiRejectionReason: r.aiRejectionReason,
+                  createdAt: r.createdAt,
+                )
+              : r)
+          .toList();
+      notifyListeners();
+    }
+    return ok;
   }
 
   List<RideModel> _platformRides = [];
@@ -183,6 +236,7 @@ class AdminProvider extends ChangeNotifier {
   @override
   void dispose() {
     _pendingSub?.cancel();
+    _feedbackSub?.cancel();
     super.dispose();
   }
 }

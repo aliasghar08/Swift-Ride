@@ -143,6 +143,21 @@ service cloud.firestore {
     //   - rideId: string, type: string ("LONG_STOP" | "ROUTE_DEVIATION" | "EARLY_END" | "CRASH_DETECTED" | "SOS")
     //   - geopoint: lat/lng, metadata: map
     //   - resolvedAt: timestamp | null, createdAt: timestamp
+    //
+    // Collection: feedback_reports/{reportId}
+    //   - userId: string (immutable, matches auth.uid on create, 1-128 chars)
+    //   - category: string ("General Feedback" | "Bug Report" | "Verification Appeal", immutable)
+    //   - subject: string (required, 1-200 chars, immutable)
+    //   - message: string (required, 1-2000 chars, immutable)
+    //   - status: string ("open" | "resolved" | "dismissed"; must be "open" on create)
+    //   - diagnosticContext: string | null (optional, max 1000 chars)
+    //   - driverId: string | null (optional, max 128 chars)
+    //   - vehiclePlate: string | null (optional, max 30 chars)
+    //   - documentType: string | null (optional, max 50 chars)
+    //   - aiConfidence: number | null (optional, 0-100)
+    //   - aiRejectionReason: string | null (optional, max 500 chars)
+    //   - createdAt: timestamp (required, immutable)
+    //   - resolvedAt: timestamp | null (optional, set when resolved/dismissed)
     // ===============================================================
 
     // Helper functions
@@ -399,6 +414,43 @@ service cloud.firestore {
       return hasRequiredFields(data, ['rideId', 'driverId', 'counterFare', 'status', 'createdAt']) &&
         data.counterFare is number && data.counterFare > 0 &&
         data.status in ['PENDING', 'ACCEPTED', 'REJECTED', 'EXPIRED'];
+    }
+
+    // Feedback & Verification Appeal Validators
+    function isValidFeedbackReport(data) {
+      return hasOnlyAllowedFields(data, [
+          'userId', 'category', 'subject', 'message', 'status',
+          'diagnosticContext', 'driverId', 'vehiclePlate', 'documentType',
+          'aiConfidence', 'aiRejectionReason', 'createdAt', 'resolvedAt'
+        ]) &&
+        hasRequiredFields(data, ['userId', 'category', 'subject', 'message', 'status', 'createdAt']) &&
+        validStringLength(data.userId, 1, 128) &&
+        data.category in ['General Feedback', 'Bug Report', 'Verification Appeal'] &&
+        validStringLength(data.subject, 1, 200) &&
+        validStringLength(data.message, 1, 2000) &&
+        data.status in ['open', 'resolved', 'dismissed'] &&
+        data.createdAt is timestamp &&
+        (!('diagnosticContext' in data) ||
+          data.diagnosticContext == null ||
+          (data.diagnosticContext is string && data.diagnosticContext.size() <= 1000)) &&
+        (!('driverId' in data) ||
+          data.driverId == null ||
+          (data.driverId is string && data.driverId.size() <= 128)) &&
+        (!('vehiclePlate' in data) ||
+          data.vehiclePlate == null ||
+          (data.vehiclePlate is string && data.vehiclePlate.size() <= 30)) &&
+        (!('documentType' in data) ||
+          data.documentType == null ||
+          (data.documentType is string && data.documentType.size() <= 50)) &&
+        (!('aiConfidence' in data) ||
+          data.aiConfidence == null ||
+          (data.aiConfidence is number && data.aiConfidence >= 0 && data.aiConfidence <= 100)) &&
+        (!('aiRejectionReason' in data) ||
+          data.aiRejectionReason == null ||
+          (data.aiRejectionReason is string && data.aiRejectionReason.size() <= 500)) &&
+        (!('resolvedAt' in data) ||
+          data.resolvedAt == null ||
+          data.resolvedAt is timestamp);
     }
 
     // User Collection Rules
@@ -665,6 +717,21 @@ service cloud.firestore {
     match /system_config/pricing_model_weights {
       allow read: if isRealUser();
       allow write: if false;
+    }
+
+    // Feedback Reports & Driver Verification Appeals
+    match /feedback_reports/{reportId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'open' &&
+        (!('resolvedAt' in request.resource.data) || request.resource.data.resolvedAt == null) &&
+        isValidFeedbackReport(request.resource.data);
+      allow update: if isAdmin() &&
+        isValidFeedbackReport(request.resource.data) &&
+        areImmutableFieldsUnchanged(['userId', 'category', 'subject', 'message', 'createdAt']);
+      allow delete: if false;
     }
   }
 }

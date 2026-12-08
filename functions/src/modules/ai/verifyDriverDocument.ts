@@ -310,9 +310,11 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
     }
 
     // Driving license format & match check (blocks gibberish like UFJFJFJ)
+    let extractedLicenseForUniqueness: string | null = null;
     if (docType === 'driving_license') {
       const extractedLicense = normalizePakistaniLicense(ef.licenseNumber as string | undefined);
       const submittedLicense = normalizePakistaniLicense(submitted.licenseNumber);
+      extractedLicenseForUniqueness = extractedLicense || submittedLicense;
       if (submitted.licenseNumber && !submittedLicense) {
         status = 'REJECTED';
         issues.push('Invalid Driving License format. Please enter and scan a valid Pakistani driving license.');
@@ -360,7 +362,20 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       issues.push('Document clarity below 80% AI confidence threshold. Please retake in bright, even lighting.');
     }
 
-    // Cross-driver uniqueness check for CNIC and vehicle registration plate
+    // Cross-driver uniqueness check for CNIC, driving license, and vehicle registration plate
+    if (status === 'VERIFIED' && docType === 'driving_license' && extractedLicenseForUniqueness) {
+      const dupLicSnap = await db
+        .collection(APP_CONSTANTS.COLLECTIONS.DRIVERS)
+        .where('licenseNumber', '==', extractedLicenseForUniqueness)
+        .limit(5)
+        .get();
+      const hasOtherLicOwner = dupLicSnap.docs.some((d) => d.id !== driverId);
+      if (hasOtherLicOwner) {
+        status = 'REJECTED';
+        issues.push('This driving license number is already linked to another captain account.');
+      }
+    }
+
     if (status === 'VERIFIED' && docType === 'cnic_front' && extractedCnicForUniqueness) {
       const dupCnicSnap = await db
         .collection(APP_CONSTANTS.COLLECTIONS.DRIVERS)
@@ -566,7 +581,7 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
           token: fcmToken,
           notification: {
             title: 'Verification Complete',
-            body: 'Verification Complete — You are now a Verified Swift Ride Captain!',
+            body: 'Verification Complete — Your Verified Captain badge is now active!',
           },
           data: {
             type: 'DRIVER_VERIFIED',

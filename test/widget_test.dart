@@ -119,7 +119,7 @@ void main() {
 
     // Verify Admin view
     expect(find.text('SwiftRide Operations & Admin Dashboard'), findsOneWidget);
-    expect(find.text('AI Autonomous Verification Log'), findsOneWidget);
+    expect(find.text('AI Verification Audit Log'), findsOneWidget);
   });
 
   testWidgets('Pixel-perfect layout verification across Compact, Mobile, Tablet, and Desktop screens', (WidgetTester tester) async {

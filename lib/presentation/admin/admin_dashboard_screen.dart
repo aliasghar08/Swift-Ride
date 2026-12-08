@@ -49,6 +49,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       adminProv.watchPendingDrivers();
+      adminProv.watchFeedbackReports();
       adminProv.loadStats();
       adminProv.loadPlatformRides();
       // The ride log previously showed only rides completed in this session.
@@ -258,7 +259,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      'AI Autonomous Verification Log',
+                                      'AI Verification Audit Log',
                                       style: TextStyle(fontSize: layout.fontSize(15), fontWeight: FontWeight.w700),
                                       overflow: TextOverflow.ellipsis,
                                     ),
@@ -389,6 +390,151 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       ],
                     ),
                   ),
+                SizedBox(height: layout.scale(20)),
+
+                // Feedback / Issue Reports & Verification Appeals Section
+                GlassContainer(
+                  borderRadius: 20,
+                  blur: 16,
+                  padding: EdgeInsets.all(layout.scale(16)),
+                  shadows: AppTheme.subtleElevation,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.feedback_outlined, color: AppTheme.primaryBlue),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Feedback / Issue Reports',
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      if (adminProv.feedbackReports.isEmpty)
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          alignment: Alignment.center,
+                          child: Text(
+                            'No feedback reports or verification appeals yet.',
+                            style: TextStyle(fontSize: 12.5, color: c.textMuted),
+                          ),
+                        )
+                      else
+                        ...adminProv.feedbackReports.map((report) {
+                          final isAppeal = report.isVerificationAppeal;
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: c.surface,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isAppeal
+                                    ? AppTheme.amberWarning.withValues(alpha: 0.45)
+                                    : c.border,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: (isAppeal
+                                                ? AppTheme.amberWarning
+                                                : AppTheme.primaryBlue)
+                                            .withValues(alpha: 0.16),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        report.category,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: isAppeal
+                                              ? AppTheme.amberWarning
+                                              : AppTheme.primaryBlue,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      report.isResolved ? 'Resolved' : 'Open',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: report.isResolved
+                                            ? AppTheme.emeraldGreen
+                                            : c.textMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  report.subject,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: c.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  report.message,
+                                  style: TextStyle(fontSize: 12, color: c.textSecondary),
+                                ),
+                                if (isAppeal &&
+                                    !report.isResolved &&
+                                    report.driverId != null &&
+                                    report.driverId!.isNotEmpty) ...[
+                                  const SizedBox(height: 10),
+                                  ElevatedButton.icon(
+                                    onPressed: () async {
+                                      final ok = await adminProv.upholdVerificationAppeal(
+                                        report.id,
+                                        report.driverId!,
+                                      );
+                                      if (!layout.context.mounted) return;
+                                      ScaffoldMessenger.of(layout.context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            ok
+                                                ? 'Appeal upheld & captain verified.'
+                                                : 'Could not uphold appeal. Please try again.',
+                                          ),
+                                          backgroundColor: ok
+                                              ? AppTheme.emeraldGreen
+                                              : AppTheme.sunsetCoral,
+                                        ),
+                                      );
+                                    },
+                                    icon: const Icon(Icons.verified_user_rounded, size: 15),
+                                    label: const Text('Uphold Appeal & Verify'),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: AppTheme.emeraldGreen,
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 12, vertical: 8),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          );
+                        }),
+                    ],
+                  ),
+                ),
             ],
             ),
           ),

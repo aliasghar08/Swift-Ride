@@ -8,6 +8,7 @@ import 'package:swiftride/domain/models/driver_profile_model.dart';
 import 'package:swiftride/domain/models/user_model.dart';
 import 'package:swiftride/domain/models/user_role.dart';
 import 'package:swiftride/domain/models/vehicle_info_model.dart';
+import 'package:swiftride/presentation/common/feedback_issue_sheet.dart';
 import 'package:swiftride/presentation/driver/driver_verification_screen.dart';
 import 'package:swiftride/providers/auth_provider.dart';
 import 'package:swiftride/providers/driver_provider.dart';
@@ -296,6 +297,86 @@ void main() {
       expect(profile.verificationMode, 'AUTONOMOUS_AI');
       expect(profile.aiConfidence, 0.96);
       expect(profile.rejectionReason, isNull);
+    });
+
+    testWidgets('Rejected document shows Re-Scan Document and opens pre-filled Appeal via Feedback', (tester) async {
+      final authProv = AuthProvider(
+        initialUser: AppUser(
+          id: 'cap_appeal_1',
+          phone: '+923001234567',
+          fullName: 'Bilal Captain',
+          role: UserRole.driver,
+          createdAt: DateTime.now(),
+        ),
+        initialRole: UserRole.driver,
+      );
+      final driverProv = DriverProvider();
+      driverProv.setDocumentsForTesting([
+        const DriverDocumentModel(
+          id: 'DRIVING_LICENSE',
+          type: DriverDocumentType.drivingLicense,
+          status: DocVerificationStatus.rejected,
+          confidence: 0.62,
+          summary: 'Glare obscured license number.',
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CustomChangeNotifierProvider<AuthProvider>(
+            notifier: authProv,
+            child: CustomChangeNotifierProvider<DriverProvider>(
+              notifier: driverProv,
+              child: const DriverVerificationScreen(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      driverProv.setDocumentsForTesting([
+        const DriverDocumentModel(
+          id: 'DRIVING_LICENSE',
+          type: DriverDocumentType.drivingLicense,
+          status: DocVerificationStatus.rejected,
+          confidence: 0.62,
+          summary: 'Glare obscured license number.',
+        ),
+      ]);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Re-Scan Document'), findsOneWidget);
+      expect(find.text('Appeal via Feedback'), findsOneWidget);
+      expect(find.text('Glare obscured license number.'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Appeal via Feedback'));
+      await tester.tap(find.text('Appeal via Feedback'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Appeal Verification Decision'), findsOneWidget);
+      expect(find.text('Driver Verification Appeal — Driving License'), findsOneWidget);
+      expect(find.textContaining('Driver UID: cap_appeal_1'), findsOneWidget);
+      expect(find.textContaining('AI Rejection Reason: Glare obscured license number.'), findsOneWidget);
+    });
+
+    test('FeedbackService submits Verification Appeal and marks resolved in memory', () async {
+      final report = await FeedbackService.instance.submitReport(
+        userId: 'cap_1',
+        category: 'Verification Appeal',
+        subject: 'Driver Verification Appeal — CNIC (Front)',
+        message: 'Original card photo, please review.',
+        driverId: 'cap_1',
+        vehiclePlate: 'LEA-2021',
+        documentType: 'CNIC_FRONT',
+        aiConfidence: 0.74,
+        aiRejectionReason: 'Glare detected',
+      );
+      expect(report.isVerificationAppeal, isTrue);
+      expect(report.isResolved, isFalse);
+
+      await FeedbackService.instance.markResolved(report.id);
+      final updated = FeedbackService.instance.memoryReports.firstWhere((r) => r.id == report.id);
+      expect(updated.isResolved, isTrue);
     });
   });
 }

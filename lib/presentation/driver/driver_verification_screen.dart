@@ -16,6 +16,7 @@ import '../../providers/driver_provider.dart';
 import '../../services/ml/cloud_document_scanner_service.dart';
 import '../../services/referral_link_service.dart';
 import '../common/ai_consent_dialog.dart';
+import '../common/feedback_issue_sheet.dart';
 import '../view_models/responsive_layout_helper.dart';
 
 /// Screen allowing drivers to input vehicle legal and visual specifications,
@@ -2217,20 +2218,70 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                     ],
                   ),
                   const SizedBox(height: 10),
-                  ElevatedButton.icon(
-                    onPressed: isVerifying
-                        ? null
-                        : () => _pickImage(type, ImageSource.camera),
-                    icon: const Icon(Icons.document_scanner_rounded, size: 16),
-                    label: const Text('Re-Scan Document with AI'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.sunsetCoral,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: isVerifying
+                              ? null
+                              : () => _pickImage(type, ImageSource.camera),
+                          icon: const Icon(Icons.document_scanner_rounded, size: 16),
+                          label: const Text('Re-Scan Document'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.sunsetCoral,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            final reason = savedDoc.summary.isNotEmpty
+                                ? savedDoc.summary
+                                : 'AI rejected this scan.';
+                            final plate = driverProv.driverProfile.vehicle.plate.isNotEmpty
+                                ? driverProv.driverProfile.vehicle.plate
+                                : _plateController.text.trim();
+                            final pct = (savedDoc.confidence * 100).round();
+                            final diag =
+                                'Driver UID: ${auth.currentUser.id}\n'
+                                'Vehicle Plate: ${plate.isNotEmpty ? plate : "N/A"}\n'
+                                'Document Type: ${type.displayName} (${type.code})\n'
+                                'AI Confidence Score: $pct%\n'
+                                'AI Rejection Reason: $reason';
+                            FeedbackIssueSheet.show(
+                              context,
+                              userId: auth.currentUser.id,
+                              initialCategory: 'Verification Appeal',
+                              initialSubject: 'Driver Verification Appeal — ${type.displayName}',
+                              diagnosticContext: diag,
+                              driverId: auth.currentUser.id,
+                              vehiclePlate: plate,
+                              documentType: type.code,
+                              aiConfidence: savedDoc.confidence,
+                              aiRejectionReason: reason,
+                            );
+                          },
+                          icon: const Icon(Icons.flag_outlined, size: 16),
+                          label: const Text('Appeal via Feedback'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppTheme.primaryBlue,
+                            side: BorderSide(
+                              color: AppTheme.primaryBlue.withValues(alpha: 0.5),
+                            ),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

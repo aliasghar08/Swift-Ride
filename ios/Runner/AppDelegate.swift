@@ -400,6 +400,19 @@ import Network
     let streamHandler = DeviceHealthStreamHandler()
     self.deviceHealthStreamHandler = streamHandler
     deviceHealthEvents.setStreamHandler(streamHandler)
+
+    // 11. AppTrackingTransparency (ATT) Channel
+    let attChannel = FlutterMethodChannel(
+      name: "com.dartnexuslab.swiftride/att",
+      binaryMessenger: binaryMessenger
+    )
+    attChannel.setMethodCallHandler { [weak self] (call: FlutterMethodCall, result: @escaping FlutterResult) in
+      guard call.method == "requestTrackingAuthorization" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self?.requestTrackingAuthorizationWhenActive(result: result)
+    }
   }
 
   private func startSpeechRecognition(result: @escaping FlutterResult) {
@@ -468,19 +481,6 @@ import Network
           finish(latestTranscript.isEmpty ? nil : latestTranscript)
         }
       }
-    }
-
-    // 10. AppTrackingTransparency (ATT) Channel
-    let attChannel = FlutterMethodChannel(
-      name: "com.dartnexuslab.swiftride/att",
-      binaryMessenger: binaryMessenger
-    )
-    attChannel.setMethodCallHandler { [weak self] (call: FlutterMethodCall, result: @escaping FlutterResult) in
-      guard call.method == "requestTrackingAuthorization" else {
-        result(FlutterMethodNotImplemented)
-        return
-      }
-      self?.requestTrackingAuthorizationWhenActive(result: result)
     }
   }
 

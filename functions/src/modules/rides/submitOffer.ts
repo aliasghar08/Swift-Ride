@@ -2,6 +2,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db } from '../../config/firebase';
 import { APP_CONSTANTS, REQUIRE_DRIVER_VERIFICATION } from '../../config/constants';
+import { VERIFICATION_POLICY } from '../../config/verificationPolicy';
 import { assertRole } from '../../middleware/auth';
 import { validateInput } from '../../middleware/validation';
 import { sendPushToUser } from '../notifications';
@@ -58,13 +59,33 @@ export const submitOffer = onCall(
       throw new HttpsError('failed-precondition', 'Driver profile data is missing.');
     }
 
+    const isCnicVerified = driverData.cnicStatus === 'verified';
+    const isLicenseVerified = driverData.licenseStatus === 'verified';
+    const isVerifiedCaptain = isCnicVerified && isLicenseVerified;
+
     if (
-      REQUIRE_DRIVER_VERIFICATION &&
-      (driverData.isVerified !== true || driverData.cnicStatus !== 'verified')
+      (REQUIRE_DRIVER_VERIFICATION || VERIFICATION_POLICY.REQUIRE_CNIC_TO_GO_ONLINE) &&
+      !isCnicVerified
     ) {
       throw new HttpsError(
         'failed-precondition',
         'Mandatory CNIC verification required before going online or bidding.'
+      );
+    }
+
+    const completedRides = Number(driverData.totalRides ?? 0);
+    const firstOnlineRaw = driverData.firstOnlineAt;
+    const firstOnlineMs = firstOnlineRaw?.toMillis ? firstOnlineRaw.toMillis() : null;
+    const elapsedDays = firstOnlineMs != null ? (Date.now() - firstOnlineMs) / (1000 * 60 * 60 * 24) : 0;
+    if (
+      VERIFICATION_POLICY.ENABLE_LICENSE_GRACE_PERIOD &&
+      !isLicenseVerified &&
+      (completedRides >= VERIFICATION_POLICY.LICENSE_GRACE_MAX_RIDES ||
+        (firstOnlineMs != null && elapsedDays >= VERIFICATION_POLICY.LICENSE_GRACE_MAX_DAYS))
+    ) {
+      throw new HttpsError(
+        'failed-precondition',
+        'LICENSE_GRACE_EXPIRED: Please upload your Driving License to continue submitting offers.'
       );
     }
 
@@ -127,7 +148,10 @@ export const submitOffer = onCall(
       counterFare: data.counterFare,
       etaMinutes: data.etaMinutes || 5,
       driverRating: driverData.rating || 5.0,
-      driverVerified: Boolean(driverData.isVerified),
+      driverVerified: Boolean(driverData.isVerified || isVerifiedCaptain),
+      isCnicVerified,
+      isLicenseVerified,
+      verificationTier: isVerifiedCaptain ? 'verified_captain' : 'cnic_verified',
       driverBadges: Array.isArray(driverData.badges) ? driverData.badges : [],
       vehicleInfo: {
         make: driverData.vehicleMake || 'SwiftRide',

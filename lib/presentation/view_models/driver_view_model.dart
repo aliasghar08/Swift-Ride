@@ -21,7 +21,7 @@ import '../../services/native/native_notification_service.dart';
 import '../../services/native/native_storage_service.dart';
 import '../../services/pricing_ml_service.dart';
 import '../../services/native_map_service.dart';
-import '../../core/constants/app_constants.dart';
+import '../../core/config/app_config.dart';
 import '../../core/utils/id_generator.dart';
 import '../../services/firestore/firestore_driver_service.dart';
 import '../../services/map_service.dart';
@@ -594,10 +594,11 @@ class DriverViewModel extends ChangeNotifier {
       if (!driver.vehicle.isConfigured) {
         return 'Please enter your vehicle details to go online.';
       }
-      if (AppConstants.kRequireDriverVerification &&
-          (driver.cnicStatus != 'verified' ||
-              (!driver.isVerified && !driverProv.hasPassedAiVerification))) {
+      if (kRequireCnicToGoOnline && !driverProv.isCnicVerified) {
         return 'Mandatory CNIC verification required before going online or bidding.';
+      }
+      if (driverProv.isLicenseGraceExpired) {
+        return 'Your $kLicenseGraceMaxRides-ride / $kLicenseGraceMaxDays-day driving license grace period has ended. Please upload your Driving License to continue going online.';
       }
     }
 
@@ -655,11 +656,10 @@ class DriverViewModel extends ChangeNotifier {
     required LocationProvider locProv,
   }) async {
     final driver = driverProv.driverProfile;
-    if (AppConstants.kRequireDriverVerification) {
-      final isVerified = (driver.cnicStatus == 'verified' && driver.isVerified) ||
-          driverProv.hasPassedAiVerification;
-      if (!isVerified) return;
+    if (kRequireCnicToGoOnline && !driverProv.isCnicVerified) {
+      return;
     }
+    if (driverProv.isLicenseGraceExpired) return;
     if (!driver.vehicle.isConfigured) return;
 
     final explicitlyOffline = await _storage.getBool('driver_explicitly_offline') ?? false;

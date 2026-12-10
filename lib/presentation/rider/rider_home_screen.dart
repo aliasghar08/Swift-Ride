@@ -4907,7 +4907,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                           color: Colors.orange,
                         ),
                       ),
-                      if (offer.driverVerified) ...[
+                      if (offer.isVerifiedCaptain) ...[
                         const SizedBox(width: 6),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
@@ -4929,11 +4929,43 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                               ),
                               const SizedBox(width: 2.5),
                               Text(
-                                'Verified',
+                                'Verified Captain',
                                 style: TextStyle(
                                   fontSize: layout.fontSize(9),
                                   fontWeight: FontWeight.w700,
                                   color: AppTheme.emeraldGreen,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ] else if (offer.isCnicVerified || offer.driverVerified) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: AppColors.of(context).textSecondary.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                              color: AppColors.of(context).textSecondary.withValues(alpha: 0.35),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.badge_outlined,
+                                color: AppColors.of(context).textSecondary,
+                                size: 10,
+                              ),
+                              const SizedBox(width: 2.5),
+                              Text(
+                                'CNIC Verified',
+                                style: TextStyle(
+                                  fontSize: layout.fontSize(9),
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.of(context).textSecondary,
                                 ),
                               ),
                             ],

@@ -2,6 +2,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db, rtdb, auth } from '../../config/firebase';
 import { APP_CONSTANTS, REQUIRE_DRIVER_VERIFICATION } from '../../config/constants';
+import { VERIFICATION_POLICY } from '../../config/verificationPolicy';
 import { assertAuthenticated } from '../../middleware/auth';
 import { validateInput } from '../../middleware/validation';
 import { z } from 'zod';
@@ -80,6 +81,17 @@ export const toggleOnline = onCall(
 
     const isVerified = driverData?.isVerified === true;
     const isCnicVerified = driverData?.cnicStatus === 'verified';
+    const isLicenseVerified = driverData?.licenseStatus === 'verified';
+    const completedRides = Number(driverData?.totalRides ?? 0);
+    const firstOnlineRaw = driverData?.firstOnlineAt;
+    const firstOnlineMs = firstOnlineRaw?.toMillis ? firstOnlineRaw.toMillis() : null;
+    const elapsedDays = firstOnlineMs != null ? (Date.now() - firstOnlineMs) / (1000 * 60 * 60 * 24) : 0;
+    const isLicenseGraceExpired =
+      VERIFICATION_POLICY.ENABLE_LICENSE_GRACE_PERIOD &&
+      !isLicenseVerified &&
+      (completedRides >= VERIFICATION_POLICY.LICENSE_GRACE_MAX_RIDES ||
+        (firstOnlineMs != null && elapsedDays >= VERIFICATION_POLICY.LICENSE_GRACE_MAX_DAYS));
+
     const hasActiveVehicle = Boolean(driverData?.activeVehicleId);
     const plate = (driverData?.vehiclePlate || '').trim().toUpperCase();
     const make = (driverData?.vehicleMake || '').trim();
@@ -101,10 +113,21 @@ export const toggleOnline = onCall(
       year <= currentMaxYear
     );
 
-    if (REQUIRE_DRIVER_VERIFICATION && data.isOnline && (!isVerified || !isCnicVerified)) {
+    if (
+      (REQUIRE_DRIVER_VERIFICATION || VERIFICATION_POLICY.REQUIRE_CNIC_TO_GO_ONLINE) &&
+      data.isOnline &&
+      !isCnicVerified
+    ) {
       throw new HttpsError(
         'failed-precondition',
         'Mandatory CNIC verification required before going online or bidding.'
+      );
+    }
+
+    if (data.isOnline && isLicenseGraceExpired) {
+      throw new HttpsError(
+        'failed-precondition',
+        'LICENSE_GRACE_EXPIRED: Your 15-ride / 14-day grace period has ended. Please upload your Driving License to go online.'
       );
     }
 
@@ -127,6 +150,7 @@ export const toggleOnline = onCall(
 
     await driverRef.update({
       isOnline: data.isOnline,
+      ...(data.isOnline && !driverData?.firstOnlineAt ? { firstOnlineAt: FieldValue.serverTimestamp() } : {}),
       ...(data.femalePassengersOnly !== undefined ? { femalePassengersOnly: data.femalePassengersOnly } : {}),
       ...(data.currentLocation
         ? {

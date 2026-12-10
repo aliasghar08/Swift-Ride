@@ -5,6 +5,7 @@ import 'package:swiftride/core/provider/custom_provider.dart';
 import 'package:swiftride/core/utils/vehicle_validator.dart';
 import 'package:swiftride/domain/models/driver_document_model.dart';
 import 'package:swiftride/domain/models/driver_profile_model.dart';
+import 'package:swiftride/domain/models/ride_offer_model.dart';
 import 'package:swiftride/domain/models/user_model.dart';
 import 'package:swiftride/domain/models/user_role.dart';
 import 'package:swiftride/domain/models/vehicle_info_model.dart';
@@ -254,7 +255,7 @@ void main() {
       // Check header and titles
       expect(find.text('Driver Verification'), findsOneWidget);
       expect(
-        find.text('Action Needed — Upload CNIC & Driving License to Get Verified'),
+        find.text('CNIC Required to Go Online • Driving License Optional at Start'),
         findsOneWidget,
       );
       expect(find.text('Step 1: Vehicle Details — Required to Go Online'), findsOneWidget);
@@ -389,7 +390,7 @@ void main() {
       expect(driverProv.hasPassedAiVerification, isFalse);
       expect(
         driverProv.smartVerificationSummary,
-        'Action Needed — Upload CNIC & Driving License to Get Verified',
+        'CNIC Required to Go Online • Driving License Optional at Start',
       );
 
       driverProv.setDocumentsForTesting([
@@ -405,7 +406,7 @@ void main() {
       expect(driverProv.isCnicVerified, isFalse);
       expect(
         driverProv.smartVerificationSummary,
-        'CNIC Front Verified • Upload CNIC Back & Driving License',
+        'CNIC Required to Go Online • Driving License Optional at Start',
       );
 
       driverProv.setDocumentsForTesting([
@@ -428,7 +429,7 @@ void main() {
       expect(driverProv.hasPassedAiVerification, isFalse);
       expect(
         driverProv.smartVerificationSummary,
-        'CNIC Verified (33202-1234567-1) • Driving License Remaining',
+        'CNIC Verified • Add Driving License for Verified Captain Badge (15 grace rides left)',
       );
 
       driverProv.setDocumentsForTesting([
@@ -504,13 +505,49 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('1. Pakistani CNIC (Front & Back)'), findsOneWidget);
+      expect(find.text('Required to Go Online'), findsOneWidget);
       expect(find.text('2. Driving License'), findsOneWidget);
+      expect(find.text('Optional at Start • Unlocks Verified Captain Badge'), findsOneWidget);
       expect(find.text('Vehicle Registration'), findsNothing);
       expect(find.text('Verified & Saved'), findsNWidgets(2));
       expect(
-        find.text('CNIC Verified (33202-1234567-1) • Driving License Remaining'),
+        find.text('CNIC Verified • Add Driving License for Verified Captain Badge (15 grace rides left)'),
         findsOneWidget,
       );
+    });
+
+    test('RideOffer parses two-tier verificationTier and isVerifiedCaptain badge flags', () {
+      final captainOffer = RideOffer.fromMap({
+        'id': 'offer_1',
+        'rideId': 'ride_1',
+        'driverId': 'drv_1',
+        'driverName': 'Captain Ali',
+        'counterFare': 250,
+        'etaMinutes': 4,
+        'isCnicVerified': true,
+        'isLicenseVerified': true,
+        'verificationTier': 'verified_captain',
+      });
+      expect(captainOffer.isCnicVerified, isTrue);
+      expect(captainOffer.isLicenseVerified, isTrue);
+      expect(captainOffer.verificationTier, 'verified_captain');
+      expect(captainOffer.isVerifiedCaptain, isTrue);
+
+      final cnicOnlyOffer = RideOffer.fromMap({
+        'id': 'offer_2',
+        'rideId': 'ride_1',
+        'driverId': 'drv_2',
+        'driverName': 'Captain Bilal',
+        'counterFare': 230,
+        'etaMinutes': 6,
+        'isCnicVerified': true,
+        'isLicenseVerified': false,
+        'verificationTier': 'cnic_verified',
+      });
+      expect(cnicOnlyOffer.isCnicVerified, isTrue);
+      expect(cnicOnlyOffer.isLicenseVerified, isFalse);
+      expect(cnicOnlyOffer.verificationTier, 'cnic_verified');
+      expect(cnicOnlyOffer.isVerifiedCaptain, isFalse);
     });
   });
 }

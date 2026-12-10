@@ -38,11 +38,11 @@ void main() {
 
       // Scroll to verify subsequent clauses
       await tester.scrollUntilVisible(
-        find.text('2. Assumption of Risk & Limitation of Liability'),
+        find.text('2. Driver Licensing, Assumption of Risk & Liability'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('2. Assumption of Risk & Limitation of Liability'), findsOneWidget);
+      expect(find.text('2. Driver Licensing, Assumption of Risk & Liability'), findsOneWidget);
 
       await tester.scrollUntilVisible(
         find.text('4. Dispute Resolution & Arbitration'),

@@ -57,6 +57,10 @@ service cloud.firestore {
     //   - cnicFullName: string | null (server-managed)
     //   - cnicExpiryDate: string | null (server-managed)
     //   - cnicRejectionReason: string | null (server-managed)
+    //   - cnicVerifiedAt: timestamp | null (server-managed)
+    //   - licenseStatus: string ("unverified" | "pending" | "verifying" | "verified" | "rejected" | "needs_review", server-managed)
+    //   - licenseVerifiedAt: timestamp | null (server-managed)
+    //   - firstOnlineAt: timestamp | null (server-managed)
     //   - activeVehicleId: string | null (server-managed)
     //   - vehicleCount: number (>= 0, server-managed)
     //   - createdAt: timestamp (immutable)
@@ -318,7 +322,7 @@ service cloud.firestore {
         // weeklyCompletedRides: optional number (>= 0)
         (!('weeklyCompletedRides' in data) ||
           (data.weeklyCompletedRides is number && data.weeklyCompletedRides >= 0)) &&
-        // CNIC & Multi-Vehicle server-managed fields: optional type checks
+        // CNIC, License & Multi-Vehicle server-managed fields: optional type checks
         (!('cnicStatus' in data) ||
           (data.cnicStatus is string && data.cnicStatus.size() <= 30)) &&
         (!('cnicNumber' in data) ||
@@ -333,6 +337,17 @@ service cloud.firestore {
         (!('cnicRejectionReason' in data) ||
           data.cnicRejectionReason == null ||
           (data.cnicRejectionReason is string && data.cnicRejectionReason.size() <= 500)) &&
+        (!('cnicVerifiedAt' in data) ||
+          data.cnicVerifiedAt == null ||
+          data.cnicVerifiedAt is timestamp) &&
+        (!('licenseStatus' in data) ||
+          (data.licenseStatus is string && data.licenseStatus.size() <= 30)) &&
+        (!('licenseVerifiedAt' in data) ||
+          data.licenseVerifiedAt == null ||
+          data.licenseVerifiedAt is timestamp) &&
+        (!('firstOnlineAt' in data) ||
+          data.firstOnlineAt == null ||
+          data.firstOnlineAt is timestamp) &&
         (!('activeVehicleId' in data) ||
           data.activeVehicleId == null ||
           (data.activeVehicleId is string && data.activeVehicleId.size() <= 128)) &&
@@ -485,12 +500,16 @@ service cloud.firestore {
       allow create: if isRealUser() && isOwner(driverId) && isValidDriver(request.resource.data) &&
         // Driver cannot self-verify
         request.resource.data.isVerified == false &&
-        // Driver cannot self-verify CNIC or set server-authoritative CNIC / garage fields on create
+        // Driver cannot self-verify CNIC, license, or set server-authoritative verification / garage fields on create
         (!('cnicStatus' in request.resource.data) || request.resource.data.cnicStatus == 'unverified' || isAdmin()) &&
         (!('cnicNumber' in request.resource.data) || request.resource.data.cnicNumber == null || isAdmin()) &&
         (!('cnicFullName' in request.resource.data) || request.resource.data.cnicFullName == null || isAdmin()) &&
         (!('cnicExpiryDate' in request.resource.data) || request.resource.data.cnicExpiryDate == null || isAdmin()) &&
         (!('cnicRejectionReason' in request.resource.data) || request.resource.data.cnicRejectionReason == null || isAdmin()) &&
+        (!('cnicVerifiedAt' in request.resource.data) || request.resource.data.cnicVerifiedAt == null || isAdmin()) &&
+        (!('licenseStatus' in request.resource.data) || request.resource.data.licenseStatus == 'unverified' || isAdmin()) &&
+        (!('licenseVerifiedAt' in request.resource.data) || request.resource.data.licenseVerifiedAt == null || isAdmin()) &&
+        (!('firstOnlineAt' in request.resource.data) || request.resource.data.firstOnlineAt == null || isAdmin()) &&
         (!('activeVehicleId' in request.resource.data) || request.resource.data.activeVehicleId == null || isAdmin()) &&
         (!('vehicleCount' in request.resource.data) || request.resource.data.vehicleCount == 0 || isAdmin()) &&
         // Driver cannot self-verify gender on create
@@ -508,14 +527,17 @@ service cloud.firestore {
           isValidDriver(request.resource.data) &&
           // Cannot modify verification or subscription status without admin/functions
           request.resource.data.isVerified == resource.data.isVerified &&
+          // Only CNIC-verified drivers can go online (going offline is always allowed)
+          (request.resource.data.isOnline == false ||
+           ('cnicStatus' in resource.data && resource.data.cnicStatus == 'verified')) &&
           // Only verified female drivers can enable femalePassengersOnly
           (!('femalePassengersOnly' in request.resource.data) ||
            request.resource.data.femalePassengersOnly != true ||
            ('gender' in resource.data && resource.data.gender == 'female' && resource.data.isVerified == true)) &&
           // If captainInviteCode is set, it cannot be changed
           (!('captainInviteCode' in resource.data) || areImmutableFieldsUnchanged(['captainInviteCode'])) &&
-          // Drivers cannot directly modify server-controlled referral, incentive, CNIC, or garage fields
-          areImmutableFieldsUnchanged(['createdAt', 'userId', 'isGenderVerified', 'isVerified', 'rating', 'totalRides', 'verifiedReferralsCount', 'badges', 'feeWaiverUntil', 'weeklyCompletedRides', 'cnicStatus', 'cnicNumber', 'cnicFullName', 'cnicExpiryDate', 'cnicRejectionReason', 'activeVehicleId', 'vehicleCount'])));
+          // Drivers cannot directly modify server-controlled referral, incentive, CNIC, license, or garage fields
+          areImmutableFieldsUnchanged(['createdAt', 'userId', 'isGenderVerified', 'isVerified', 'rating', 'totalRides', 'verifiedReferralsCount', 'badges', 'feeWaiverUntil', 'weeklyCompletedRides', 'cnicStatus', 'cnicNumber', 'cnicFullName', 'cnicExpiryDate', 'cnicRejectionReason', 'cnicVerifiedAt', 'licenseStatus', 'licenseVerifiedAt', 'firstOnlineAt', 'activeVehicleId', 'vehicleCount'])));
       allow delete: if isRealUser() && isAdmin();
 
       // Driver subcollection for uploaded documents
@@ -620,9 +642,11 @@ service cloud.firestore {
          get(/databases/$(database)/documents/rides/$(resource.data.rideId)).data.riderId == request.auth.uid ||
          isAdmin());
       allow create: if isRealUser() &&
-        request.resource.data.driverId == request.auth.uid &&
         isValidOffer(request.resource.data) &&
-        exists(/databases/$(database)/documents/drivers/$(request.auth.uid));
+        (isAdmin() ||
+         (request.resource.data.driverId == request.auth.uid &&
+          exists(/databases/$(database)/documents/drivers/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/drivers/$(request.auth.uid)).data.get('cnicStatus', '') == 'verified'));
       allow update: if isRealUser() &&
         isValidOffer(request.resource.data) &&
         areImmutableFieldsUnchanged(['driverId', 'rideId', 'createdAt']) &&

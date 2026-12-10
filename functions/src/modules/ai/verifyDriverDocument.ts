@@ -562,6 +562,13 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
     (typeof drivingLicense?.extractedFields?.licenseNumber === 'string' &&
       drivingLicense.extractedFields.licenseNumber.trim()) ||
     null;
+  const verifiedLicenseCategories = Array.isArray(drivingLicense?.extractedFields?.vehicleCategories)
+    ? (drivingLicense!.extractedFields!.vehicleCategories as string[])
+    : null;
+  const verifiedLicenseExpiry =
+    (typeof drivingLicense?.extractedFields?.expiryDate === 'string' &&
+      drivingLicense.extractedFields.expiryDate.trim()) ||
+    null;
 
   const driverPatch: Record<string, unknown> = {
     hasSubmittedDocuments: true,
@@ -580,6 +587,8 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
   if (verifiedFullName) driverPatch.cnicFullName = verifiedFullName;
   if (verifiedExpiry) driverPatch.cnicExpiryDate = verifiedExpiry;
   if (verifiedLicenseNumber) driverPatch.licenseNumber = verifiedLicenseNumber;
+  if (verifiedLicenseCategories) driverPatch.licenseCategories = verifiedLicenseCategories;
+  if (verifiedLicenseExpiry) driverPatch.licenseExpiry = verifiedLicenseExpiry;
   if (cnicStatus === 'verified' && prevDriverSnap.data()?.cnicStatus !== 'verified') {
     driverPatch.cnicVerifiedAt = FieldValue.serverTimestamp();
   }

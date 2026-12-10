@@ -279,9 +279,9 @@ class _LegalTermsModalState extends State<LegalTermsModal> {
           isDark: isDark,
           cardColor: cardColor,
           borderColor: borderColor,
-          title: '2. Assumption of Risk & Limitation of Liability',
+          title: '2. Driver Licensing, Assumption of Risk & Liability',
           body:
-              'Transportation involves inherent road travel risks. To the maximum extent permitted by applicable law, ${AppConstants.appName} shall not be held liable for personal injury, property damage, traffic infractions, driver delays, or third-party acts. Drivers are strictly required under the Motor Vehicles Act to maintain valid driver licenses, vehicle fitness, and mandatory statutory third-party vehicle insurance.',
+              'Transportation involves inherent road travel risks. To the maximum extent permitted by applicable law, ${AppConstants.appName} shall not be held liable for personal injury, property damage, traffic infractions, driver delays, or third-party acts. Every Driver / Captain expressly warrants that they hold a valid, unexpired driving license under the Punjab Motor Vehicles Rules / Motor Vehicles Ordinance and applicable traffic laws, alongside vehicle fitness and mandatory statutory third-party insurance, and assumes sole legal responsibility for full compliance at all times — including during any initial document upload grace period.',
         ),
         _buildClauseCard(
           isDark: isDark,

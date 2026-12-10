@@ -40,6 +40,8 @@ class DriverProfile {
   final String? verificationMode;
   final double? aiConfidence;
   final String? rejectionReason;
+  final String licenseStatus; // 'unverified' | 'pending' | 'verified' | 'rejected'
+  final DateTime? firstOnlineAt;
 
   const DriverProfile({
     required this.userId,
@@ -82,6 +84,8 @@ class DriverProfile {
     this.verificationMode,
     this.aiConfidence,
     this.rejectionReason,
+    this.licenseStatus = 'unverified',
+    this.firstOnlineAt,
   });
 
   /// True if driver has an active 0% fee waiver granted via promo or referrals.
@@ -172,6 +176,8 @@ class DriverProfile {
     String? cnicRejectionReason,
     String? activeVehicleId,
     int? vehicleCount,
+    String? licenseStatus,
+    DateTime? firstOnlineAt,
   }) {
     return DriverProfile(
       userId: userId ?? this.userId,
@@ -207,6 +213,8 @@ class DriverProfile {
       cnicRejectionReason: cnicRejectionReason ?? this.cnicRejectionReason,
       activeVehicleId: activeVehicleId ?? this.activeVehicleId,
       vehicleCount: vehicleCount ?? this.vehicleCount,
+      licenseStatus: licenseStatus ?? this.licenseStatus,
+      firstOnlineAt: firstOnlineAt ?? this.firstOnlineAt,
     );
   }
 
@@ -248,6 +256,8 @@ class DriverProfile {
       if (cnicRejectionReason != null) 'cnicRejectionReason': cnicRejectionReason,
       if (activeVehicleId != null) 'activeVehicleId': activeVehicleId,
       'vehicleCount': vehicleCount,
+      'licenseStatus': licenseStatus,
+      if (firstOnlineAt != null) 'firstOnlineAt': firstOnlineAt!.toIso8601String(),
     };
   }
 
@@ -322,6 +332,18 @@ class DriverProfile {
       aiConfidence: (map['aiConfidence'] as num?)?.toDouble(),
       rejectionReason: (map['rejectionReason'] as String?) ??
           (map['cnicRejectionReason'] as String?),
+      licenseStatus: (map['licenseStatus'] as String?) ??
+          ((map['isVerified'] == true) ? 'verified' : 'unverified'),
+      firstOnlineAt: () {
+        final raw = map['firstOnlineAt'];
+        if (raw == null) return null;
+        if (raw is DateTime) return raw;
+        try {
+          final dt = (raw as dynamic).toDate();
+          if (dt is DateTime) return dt;
+        } catch (_) {}
+        return DateTime.tryParse(raw.toString());
+      }(),
     );
   }
 }

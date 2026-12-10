@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import '../domain/models/driver_profile_model.dart';
+import '../core/config/app_config.dart';
 import '../core/constants/app_constants.dart';
 import '../domain/models/driver_document_model.dart';
 import '../domain/models/vehicle_info_model.dart';
@@ -211,9 +212,34 @@ class DriverProvider extends ChangeNotifier {
       (cnicFrontVerified && cnicBackVerified) ||
       _driverProfile.cnicStatus == 'verified';
 
-  bool get isLicenseVerified => _documents.any(
+  bool get isLicenseVerified =>
+      _documents.any(
         (d) => d.type == DriverDocumentType.drivingLicense && d.isVerified,
-      );
+      ) ||
+      _driverProfile.licenseStatus == 'verified' ||
+      _driverProfile.isVerified;
+
+  bool get isVerifiedCaptain => isCnicVerified && isLicenseVerified;
+
+  int get completedRidesCount => _driverProfile.totalRides;
+
+  int get remainingGraceRides =>
+      (kLicenseGraceMaxRides - completedRidesCount).clamp(0, kLicenseGraceMaxRides);
+
+  int get remainingGraceDays {
+    final started = _driverProfile.firstOnlineAt;
+    if (started == null) return kLicenseGraceMaxDays;
+    final elapsed = DateTime.now().difference(started).inDays;
+    return (kLicenseGraceMaxDays - elapsed).clamp(0, kLicenseGraceMaxDays);
+  }
+
+  bool get isLicenseGraceExpired =>
+      kEnableLicenseGracePeriod &&
+      !isLicenseVerified &&
+      (completedRidesCount >= kLicenseGraceMaxRides ||
+          (_driverProfile.firstOnlineAt != null &&
+              DateTime.now().difference(_driverProfile.firstOnlineAt!).inDays >=
+                  kLicenseGraceMaxDays));
 
   String? get verifiedCnicNumber {
     for (final d in _documents) {
@@ -239,25 +265,15 @@ class DriverProvider extends ChangeNotifier {
     return prof.isNotEmpty ? prof : null;
   }
 
-  /// Human-readable breakdown of what is verified and what remains.
+  /// Human-readable breakdown of the two-tier verification & grace period.
   String get smartVerificationSummary {
-    if (_driverProfile.isVerified || (isCnicVerified && isLicenseVerified)) {
+    if (_driverProfile.isVerified || isVerifiedCaptain) {
       return 'Verified Captain — CNIC & Driving License Verified';
     }
     if (isCnicVerified && !isLicenseVerified) {
-      final cnicLabel = verifiedCnicNumber != null ? ' ($verifiedCnicNumber)' : '';
-      return 'CNIC Verified$cnicLabel • Driving License Remaining';
+      return 'CNIC Verified • Add Driving License for Verified Captain Badge ($remainingGraceRides grace rides left)';
     }
-    if (!isCnicVerified && isLicenseVerified) {
-      return 'Driving License Verified • CNIC (Front & Back) Remaining';
-    }
-    if (cnicFrontVerified && !cnicBackVerified) {
-      return 'CNIC Front Verified • Upload CNIC Back & Driving License';
-    }
-    if (!cnicFrontVerified && cnicBackVerified) {
-      return 'CNIC Back Verified • Upload CNIC Front & Driving License';
-    }
-    return 'Action Needed — Upload CNIC & Driving License to Get Verified';
+    return 'CNIC Required to Go Online • Driving License Optional at Start';
   }
 
   /// Whether the driver's CNIC (Front & Back) and Driving License are verified.

@@ -1054,13 +1054,35 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
             const SizedBox(height: 14),
 
             // Section 1: Pakistani CNIC (Front & Back)
-            Text(
-              '1. Pakistani CNIC (Front & Back)',
-              style: TextStyle(
-                fontSize: layout.fontSize(15),
-                fontWeight: FontWeight.w800,
-                color: c.textPrimary,
-              ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '1. Pakistani CNIC (Front & Back)',
+                  style: TextStyle(
+                    fontSize: layout.fontSize(15),
+                    fontWeight: FontWeight.w800,
+                    color: c.textPrimary,
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppTheme.amberWarning.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    'Required to Go Online',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.amberWarning,
+                    ),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 10),
             _buildDocCard(
@@ -1084,13 +1106,35 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
             const SizedBox(height: 20),
 
             // Section 2: Driving License
-            Text(
-              '2. Driving License',
-              style: TextStyle(
-                fontSize: layout.fontSize(15),
-                fontWeight: FontWeight.w800,
-                color: c.textPrimary,
-              ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '2. Driving License',
+                  style: TextStyle(
+                    fontSize: layout.fontSize(15),
+                    fontWeight: FontWeight.w800,
+                    color: c.textPrimary,
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppTheme.emeraldGreen.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    'Optional at Start • Unlocks Verified Captain Badge',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.emeraldGreen,
+                    ),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 10),
             _buildDocCard(

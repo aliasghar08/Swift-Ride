@@ -272,5 +272,124 @@ void main() {
       await handleUserOfflineConfirmation(true);
       expect(driverProv.isOnline, isFalse); // Successfully went offline!
     });
+
+    test('Two-tier policy: CNIC-unverified driver is blocked from going online', () async {
+      final viewModel = DriverViewModel();
+      final driverProv = DriverProvider(firestoreService: FakeFirestoreDriverService());
+      final locProv = LocationProvider();
+
+      driverProv.setDriverProfileForTesting(
+        DriverProfile.empty(userId: 'd_no_cnic').copyWith(
+          cnicStatus: 'unverified',
+          vehicle: const VehicleInfo(
+            make: 'Suzuki',
+            model: 'Alto',
+            year: 2022,
+            plate: 'JHG-2026',
+            color: 'White',
+          ),
+        ),
+      );
+
+      final error = await viewModel.toggleOnline(
+        driverProv: driverProv,
+        locProv: locProv,
+        online: true,
+      );
+      expect(error, isNotNull);
+      expect(error, contains('CNIC'));
+      expect(driverProv.isOnline, isFalse);
+    });
+
+    test('Two-tier policy: CNIC-verified driver without license can go online within 15-ride / 14-day grace period', () async {
+      final viewModel = DriverViewModel();
+      final driverProv = DriverProvider(firestoreService: FakeFirestoreDriverService());
+      final locProv = LocationProvider();
+
+      driverProv.setDriverProfileForTesting(
+        DriverProfile.empty(userId: 'd_cnic_grace').copyWith(
+          cnicStatus: 'verified',
+          licenseStatus: 'unverified',
+          totalRides: 4,
+          firstOnlineAt: DateTime.now().subtract(const Duration(days: 3)),
+          vehicle: const VehicleInfo(
+            make: 'Suzuki',
+            model: 'Alto',
+            year: 2022,
+            plate: 'JHG-2026',
+            color: 'White',
+          ),
+        ),
+      );
+
+      expect(driverProv.isCnicVerified, isTrue);
+      expect(driverProv.isLicenseVerified, isFalse);
+      expect(driverProv.isLicenseGraceExpired, isFalse);
+      expect(driverProv.remainingGraceRides, 11);
+
+      final error = await viewModel.toggleOnline(
+        driverProv: driverProv,
+        locProv: locProv,
+        online: true,
+      );
+      expect(error, isNull);
+      expect(driverProv.isOnline, isTrue);
+    });
+
+    test('Two-tier policy: CNIC-verified driver without license is blocked after 15 rides or 14 days', () async {
+      final viewModel = DriverViewModel();
+      final driverProv = DriverProvider(firestoreService: FakeFirestoreDriverService());
+      final locProv = LocationProvider();
+
+      // Ride-count grace exhausted (15 rides)
+      driverProv.setDriverProfileForTesting(
+        DriverProfile.empty(userId: 'd_grace_rides_expired').copyWith(
+          cnicStatus: 'verified',
+          licenseStatus: 'unverified',
+          totalRides: 15,
+          firstOnlineAt: DateTime.now().subtract(const Duration(days: 2)),
+          vehicle: const VehicleInfo(
+            make: 'Suzuki',
+            model: 'Alto',
+            year: 2022,
+            plate: 'JHG-2026',
+            color: 'White',
+          ),
+        ),
+      );
+      expect(driverProv.isLicenseGraceExpired, isTrue);
+      final ridesError = await viewModel.toggleOnline(
+        driverProv: driverProv,
+        locProv: locProv,
+        online: true,
+      );
+      expect(ridesError, contains('Driving License'));
+      expect(driverProv.isOnline, isFalse);
+
+      // Day-count grace exhausted (14 days)
+      driverProv.setDriverProfileForTesting(
+        DriverProfile.empty(userId: 'd_grace_days_expired').copyWith(
+          cnicStatus: 'verified',
+          licenseStatus: 'unverified',
+          totalRides: 1,
+          firstOnlineAt: DateTime.now().subtract(const Duration(days: 15)),
+          vehicle: const VehicleInfo(
+            make: 'Suzuki',
+            model: 'Alto',
+            year: 2022,
+            plate: 'JHG-2026',
+            color: 'White',
+          ),
+        ),
+      );
+      expect(driverProv.isLicenseGraceExpired, isTrue);
+      final daysError = await viewModel.toggleOnline(
+        driverProv: driverProv,
+        locProv: locProv,
+        online: true,
+      );
+      expect(daysError, contains('Driving License'));
+      expect(driverProv.isOnline, isFalse);
+    });
   });
 }

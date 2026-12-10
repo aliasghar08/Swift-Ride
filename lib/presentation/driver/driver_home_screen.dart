@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/native/native_channel_constants.dart';
+import '../../core/config/app_config.dart';
 import '../../core/constants/app_constants.dart';
 
 import '../../core/provider/custom_provider.dart';
@@ -1425,6 +1426,57 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                           }
                                           if (!driver.vehicle.isConfigured) {
                                             _showVehicleSetupRequiredDialog(context);
+                                            return;
+                                          }
+                                          if (kRequireCnicToGoOnline && !driverProv.isCnicVerified) {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(
+                                                content: const Text(
+                                                  'Pakistani CNIC verification is required before going online.',
+                                                ),
+                                                backgroundColor: AppTheme.amberWarning,
+                                                action: SnackBarAction(
+                                                  label: 'Verify CNIC',
+                                                  textColor: Colors.black,
+                                                  onPressed: () {
+                                                    Navigator.of(context).push(
+                                                      MaterialPageRoute(
+                                                        builder: (_) => const DriverVerificationScreen(),
+                                                      ),
+                                                    );
+                                                  },
+                                                ),
+                                              ),
+                                            );
+                                            return;
+                                          }
+                                          if (kEnableLicenseGracePeriod && driverProv.isLicenseGraceExpired) {
+                                            await showDialog<void>(
+                                              context: context,
+                                              builder: (ctx) => AlertDialog(
+                                                title: const Text('Driving License Required'),
+                                                content: const Text(
+                                                  'Your 15-ride / 14-day Driving License grace period has ended. Upload your valid Driving License to go online.',
+                                                ),
+                                                actions: [
+                                                  TextButton(
+                                                    onPressed: () => Navigator.of(ctx).pop(),
+                                                    child: const Text('Cancel'),
+                                                  ),
+                                                  ElevatedButton(
+                                                    onPressed: () {
+                                                      Navigator.of(ctx).pop();
+                                                      Navigator.of(context).push(
+                                                        MaterialPageRoute(
+                                                          builder: (_) => const DriverVerificationScreen(),
+                                                        ),
+                                                      );
+                                                    },
+                                                    child: const Text('Upload License'),
+                                                  ),
+                                                ],
+                                              ),
+                                            );
                                             return;
                                           }
 
@@ -4415,7 +4467,13 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    CustomChangeNotifierProvider.of<DriverProvider>(context).smartVerificationSummary,
+                    () {
+                      final dp = CustomChangeNotifierProvider.of<DriverProvider>(context);
+                      if (dp.isCnicVerified && !dp.isLicenseVerified && !dp.isLicenseGraceExpired) {
+                        return 'Boost Passenger Trust: Upload your Driving License to earn the Verified Captain badge (${dp.remainingGraceRides} free rides remaining)';
+                      }
+                      return dp.smartVerificationSummary;
+                    }(),
                     style: TextStyle(
                       fontSize: layout.fontSize(11.5),
                       color: c.textSecondary,

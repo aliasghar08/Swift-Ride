@@ -972,7 +972,8 @@ class _TripEconomicsSheetState extends State<TripEconomicsSheet> {
 
             const SizedBox(height: 12),
             const NativeAdCardWidget(
-              templateType: TemplateType.small,
+              templateType: TemplateType.medium,
+              debugSource: 'trip_economics',
               margin: EdgeInsets.zero,
             ),
           ],

@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../../core/provider/custom_provider.dart';
 import '../../core/services/runtime_device_profiler.dart';
 import '../../core/theme/app_theme.dart';
@@ -204,7 +205,11 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
                             children: [
                               card,
                               SizedBox(height: layout.scale(12)),
-                              const NativeAdCardWidget(),
+                              const NativeAdCardWidget(
+                                templateType: TemplateType.medium,
+                                debugSource: 'ride_history',
+                                margin: EdgeInsets.zero,
+                              ),
                             ],
                           );
                         }

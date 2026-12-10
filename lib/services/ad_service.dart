@@ -577,6 +577,20 @@ class AdService {
     return '';
   }
 
+  /// Opens Google Mobile Ads Ad Inspector on test devices to inspect live
+  /// native/banner ad request logs and adapter responses.
+  void openAdInspector() {
+    if (kIsWeb || NativeStorageService.isTestEnvironment) return;
+    try {
+      if (!Platform.isAndroid && !Platform.isIOS) return;
+      MobileAds.instance.openAdInspector((error) {
+        debugPrint('[AdInspector] error=$error');
+      });
+    } catch (e) {
+      debugPrint('[AdInspector] Failed to open: $e');
+    }
+  }
+
   String get interstitialAdUnitId => '';
 
   /// Interstitials are disabled across Swift Ride (banner + native only).

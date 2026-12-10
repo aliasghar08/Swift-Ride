@@ -15,12 +15,23 @@ import '../../services/native/native_storage_service.dart';
 class NativeAdCardWidget extends StatefulWidget {
   final EdgeInsetsGeometry margin;
   final TemplateType templateType;
+  final String debugSource;
 
   const NativeAdCardWidget({
     super.key,
     this.margin = const EdgeInsets.symmetric(vertical: 8),
     this.templateType = TemplateType.small,
+    this.debugSource = 'unknown',
   });
+
+  static double minHeightFor(TemplateType type) =>
+      type == TemplateType.medium ? 320.0 : 132.0;
+
+  static double maxHeightFor(TemplateType type) =>
+      type == TemplateType.medium ? 340.0 : 144.0;
+
+  static double preferredAdHeightFor(TemplateType type) =>
+      type == TemplateType.medium ? 324.0 : 136.0;
 
   @override
   State<NativeAdCardWidget> createState() => _NativeAdCardWidgetState();
@@ -171,42 +182,50 @@ class _NativeAdCardWidgetState extends State<NativeAdCardWidget> {
     final c = Theme.of(context).extension<AppColors>() ??
         (isDark ? AppColors.dark : AppColors.light);
 
-    final isMedium = widget.templateType == TemplateType.medium;
-    final minH = isMedium ? 300.0 : 124.0;
-    final maxH = isMedium ? 340.0 : 140.0;
-    final adH = isMedium ? 316.0 : 128.0;
+    final minH = NativeAdCardWidget.minHeightFor(widget.templateType);
+    final maxH = NativeAdCardWidget.maxHeightFor(widget.templateType);
+    final adH = NativeAdCardWidget.preferredAdHeightFor(widget.templateType);
 
-    return Container(
-      key: const Key('native_ad_card'),
-      width: double.infinity,
-      margin: widget.margin,
-      padding: EdgeInsets.zero,
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF141B2D) : c.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: c.border.withValues(alpha: isDark ? 0.35 : 0.65),
-          width: 1.0,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.05),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          minHeight: minH,
-          maxHeight: maxH,
-        ),
-        child: SizedBox(
-          width: double.infinity,
-          height: adH,
-          child: AdWidget(ad: _nativeAd!),
-        ),
+    return Padding(
+      padding: widget.margin,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          debugPrint(
+            '[NativeAdAudit] source=${widget.debugSource} template=${widget.templateType.name} width=${constraints.maxWidth} height=${constraints.maxHeight}',
+          );
+          return Container(
+            key: const Key('native_ad_card'),
+            width: double.infinity,
+            padding: EdgeInsets.zero,
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF141B2D) : c.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: c.border.withValues(alpha: isDark ? 0.35 : 0.65),
+                width: 1.0,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.05),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: minH,
+                maxHeight: maxH,
+              ),
+              child: SizedBox(
+                width: double.infinity,
+                height: adH,
+                child: AdWidget(ad: _nativeAd!),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

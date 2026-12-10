@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/design_tokens.dart';
 import '../../../core/utils/currency_formatter.dart';
@@ -59,9 +60,10 @@ class DriverKhataSheet extends StatelessWidget {
             layout.scale(20),
             layout.scale(28) + MediaQuery.of(context).padding.bottom,
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // Drag Handle
               Center(
@@ -292,8 +294,13 @@ class DriverKhataSheet extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
-              const NativeAdCardWidget(),
+              const NativeAdCardWidget(
+                templateType: TemplateType.medium,
+                debugSource: 'driver_khata',
+                margin: EdgeInsets.zero,
+              ),
             ],
+            ),
           ),
         );
       },

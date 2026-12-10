@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:swiftride/core/provider/custom_provider.dart';
 import 'package:swiftride/domain/models/driver_profile_model.dart';
 import 'package:swiftride/domain/models/location_point_model.dart';
@@ -9,6 +10,7 @@ import 'package:swiftride/domain/models/user_model.dart';
 import 'package:swiftride/domain/models/user_role.dart';
 import 'package:swiftride/domain/models/vehicle_info_model.dart';
 import 'package:swiftride/presentation/common/ad_banner_widget.dart';
+import 'package:swiftride/presentation/common/native_ad_card_widget.dart';
 import 'package:swiftride/presentation/common/reserved_bottom_ad_bar.dart';
 import 'package:swiftride/providers/auth_provider.dart';
 import 'package:swiftride/providers/driver_provider.dart';
@@ -488,6 +490,56 @@ void main() {
         ),
         isFalse,
       );
+    });
+
+    test('NativeAdCardWidget enforces unclipped height bounds (>= 132dp small, >= 320dp medium)', () {
+      expect(NativeAdCardWidget.minHeightFor(TemplateType.small), greaterThanOrEqualTo(132.0));
+      expect(NativeAdCardWidget.maxHeightFor(TemplateType.small), greaterThanOrEqualTo(144.0));
+      expect(
+        NativeAdCardWidget.preferredAdHeightFor(TemplateType.small),
+        inInclusiveRange(132.0, 144.0),
+      );
+
+      expect(NativeAdCardWidget.minHeightFor(TemplateType.medium), greaterThanOrEqualTo(320.0));
+      expect(NativeAdCardWidget.maxHeightFor(TemplateType.medium), greaterThanOrEqualTo(340.0));
+      expect(
+        NativeAdCardWidget.preferredAdHeightFor(TemplateType.medium),
+        inInclusiveRange(320.0, 340.0),
+      );
+    });
+
+    testWidgets('NativeAdCardWidget renders cleanly with >= 320dp medium template across all 4 debugSource placements', (tester) async {
+      expect(NativeAdCardWidget.minHeightFor(TemplateType.medium), greaterThanOrEqualTo(320.0));
+      for (final source in const [
+        'ride_history',
+        'driver_dashboard',
+        'driver_khata',
+        'trip_economics',
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            key: ValueKey('app_$source'),
+            home: Scaffold(
+              body: Column(
+                children: [
+                  NativeAdCardWidget(
+                    key: ValueKey(source),
+                    templateType: TemplateType.medium,
+                    debugSource: source,
+                    margin: EdgeInsets.zero,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        final finder = find.byKey(ValueKey(source));
+        expect(finder, findsOneWidget);
+        final widget = tester.widget<NativeAdCardWidget>(finder);
+        expect(widget.templateType, TemplateType.medium);
+        expect(NativeAdCardWidget.preferredAdHeightFor(widget.templateType), greaterThanOrEqualTo(320.0));
+      }
     });
   });
 }

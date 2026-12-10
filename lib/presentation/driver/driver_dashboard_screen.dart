@@ -250,7 +250,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
                         ),
                       ),
                       const NativeAdCardWidget(
-                        templateType: TemplateType.small,
+                        templateType: TemplateType.medium,
+                        debugSource: 'driver_dashboard',
                         margin: EdgeInsets.only(top: 16),
                       ),
                     ],

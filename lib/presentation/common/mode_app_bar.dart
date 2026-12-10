@@ -12,6 +12,7 @@ import '../../core/theme/design_tokens.dart';
 import '../../domain/models/user_role.dart';
 import '../../domain/models/user_model.dart';
 import '../../providers/auth_provider.dart';
+import '../../services/ad_service.dart';
 import '../view_models/responsive_layout_helper.dart';
 import 'staggered_animation.dart';
 import 'trusted_contacts_screen.dart';
@@ -867,6 +868,29 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
                     Navigator.pop(ctx);
                     _confirmDeleteAccount(context, auth);
                   },
+                ),
+                const SizedBox(height: 8),
+                Center(
+                  child: GestureDetector(
+                    onLongPress: kDebugMode
+                        ? () {
+                            Navigator.pop(ctx);
+                            AdService.instance.openAdInspector();
+                          }
+                        : null,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
+                      child: Text(
+                        kDebugMode
+                            ? 'SwiftRide v2.0.2 (Long-press for Ad Inspector)'
+                            : 'SwiftRide v2.0.2',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppColors.of(context).textMuted,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),

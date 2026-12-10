@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'package:cloud_functions/cloud_functions.dart';
+import 'native/cloud_functions_client.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'native_map_service.dart';
@@ -1384,17 +1384,18 @@ class MapService {
       // Fallback: Cloud Function with plusCode/address
       if (Firebase.apps.isNotEmpty) {
         try {
-          final res = await FirebaseFunctions.instance
-              .httpsCallable('reverseGeocode')
-              .call(<String, dynamic>{
-                'plusCode': cleanQuery,
-                'address': cleanQuery,
-                'lat': ?lat,
-                'lng': ?lng,
-              });
-          final addr = (res.data['address'] as String?) ?? (res.data['formattedAddress'] as String?);
-          final resLat = (res.data['latitude'] as num?)?.toDouble() ?? lat;
-          final resLng = (res.data['longitude'] as num?)?.toDouble() ?? lng;
+          final resData = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+            'reverseGeocode',
+            <String, dynamic>{
+              'plusCode': cleanQuery,
+              'address': cleanQuery,
+              'lat': ?lat,
+              'lng': ?lng,
+            },
+          );
+          final addr = (resData['address'] as String?) ?? (resData['formattedAddress'] as String?);
+          final resLat = (resData['latitude'] as num?)?.toDouble() ?? lat;
+          final resLng = (resData['longitude'] as num?)?.toDouble() ?? lng;
           if (addr != null && addr.isNotEmpty && resLat != null && resLng != null && !addr.startsWith('Pinned Spot') && !addr.startsWith('Location (')) {
             return (address: addr, coordinates: LatLng(resLat, resLng));
           }
@@ -1525,17 +1526,18 @@ class MapService {
     // 3. Authenticated Firebase Cloud Functions (with server-side buildPrecisePropertyAddress)
     if (Firebase.apps.isNotEmpty) {
       try {
-        final res = await FirebaseFunctions.instance
-            .httpsCallable('reverseGeocode')
-            .call(<String, dynamic>{
-              'latitude': lat,
-              'longitude': lng,
-              'lat': lat,
-              'lng': lng,
-            })
-            .timeout(const Duration(milliseconds: 3000));
-        final address = (res.data['address'] as String?) ??
-            (res.data['formattedAddress'] as String?);
+        final resData = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+          'reverseGeocode',
+          <String, dynamic>{
+            'latitude': lat,
+            'longitude': lng,
+            'lat': lat,
+            'lng': lng,
+          },
+          const Duration(milliseconds: 3000),
+        );
+        final address = (resData['address'] as String?) ??
+            (resData['formattedAddress'] as String?);
         if (address != null &&
             address.trim().isNotEmpty &&
             !address.startsWith('Pinned Spot') &&
@@ -2343,21 +2345,22 @@ class MapService {
     if (allCandidates.isEmpty) {
       try {
         if (Firebase.apps.isNotEmpty) {
-          final res = await FirebaseFunctions.instance
-              .httpsCallable('getAutocomplete')
-              .call(<String, dynamic>{
-                'query': scoped.rawQuery,
-                'currentCity': currentCity,
-                'currentArea': currentArea,
-                if (near != null)
-                  'location': {
-                    'latitude': near.latitude,
-                    'longitude': near.longitude,
-                  },
-              })
-              .timeout(const Duration(seconds: 3));
+          final resData = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+            'getAutocomplete',
+            <String, dynamic>{
+              'query': scoped.rawQuery,
+              'currentCity': currentCity,
+              'currentArea': currentArea,
+              if (near != null)
+                'location': {
+                  'latitude': near.latitude,
+                  'longitude': near.longitude,
+                },
+            },
+            const Duration(seconds: 3),
+          );
 
-          final predictions = res.data['predictions'];
+          final predictions = resData['predictions'];
           if (predictions is List) {
             allCandidates.addAll(
               predictions
@@ -2679,12 +2682,13 @@ class MapService {
     // 3. Fallback: Resolve Google Place ID via Cloud Functions
     if (Firebase.apps.isNotEmpty && placeId.isNotEmpty) {
       try {
-        final res = await FirebaseFunctions.instance
-            .httpsCallable('getPlaceDetails')
-            .call(<String, dynamic>{'placeId': placeId});
+        final resData = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+          'getPlaceDetails',
+          <String, dynamic>{'placeId': placeId},
+        );
 
-        final lat = (res.data['lat'] as num?)?.toDouble();
-        final lng = (res.data['lng'] as num?)?.toDouble();
+        final lat = (resData['lat'] as num?)?.toDouble();
+        final lng = (resData['lng'] as num?)?.toDouble();
         if (lat != null && lng != null) return LatLng(lat, lng);
       } catch (e) {
         debugPrint('[MapService] resolvePlace failed: $e');
@@ -3097,30 +3101,30 @@ class MapService {
     if (Firebase.apps.isEmpty) return null;
 
     try {
-      final res = await FirebaseFunctions.instance
-          .httpsCallable('getRoute')
-          .call({
-            'origin': {
-              'latitude': origin.latitude,
-              'longitude': origin.longitude,
-            },
-            'destination': {
-              'latitude': destination.latitude,
-              'longitude': destination.longitude,
-            },
-            if (waypoints.isNotEmpty)
-              'intermediates': waypoints
-                  .map((w) => {
-                        'latitude': w.latitude,
-                        'longitude': w.longitude,
-                      })
-                  .toList(),
-            'vehicleType': 'CAR',
-            'commissionRate': AppConstants.commissionRateYear1,
-          })
-          .timeout(const Duration(seconds: 4));
+      final data = await CloudFunctionsClient.instance.call<Map<dynamic, dynamic>>(
+        'getRoute',
+        {
+          'origin': {
+            'latitude': origin.latitude,
+            'longitude': origin.longitude,
+          },
+          'destination': {
+            'latitude': destination.latitude,
+            'longitude': destination.longitude,
+          },
+          if (waypoints.isNotEmpty)
+            'intermediates': waypoints
+                .map((w) => {
+                      'latitude': w.latitude,
+                      'longitude': w.longitude,
+                    })
+                .toList(),
+          'vehicleType': 'CAR',
+          'commissionRate': AppConstants.commissionRateYear1,
+        },
+        const Duration(seconds: 4),
+      );
 
-      final data = res.data as Map<dynamic, dynamic>;
       final rawRoutes = data['routes'];
       final defaultIndex = (data['defaultRouteIndex'] as num?)?.toInt() ?? 0;
 

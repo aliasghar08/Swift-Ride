@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:cloud_functions/cloud_functions.dart';
+import '../services/native/cloud_functions_client.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
@@ -151,9 +151,11 @@ class AdminProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final res = await FirebaseFunctions.instance.httpsCallable('getDashboardStats').call();
-      _serverKpis = PlatformKpis.fromServer(res.data as Map<String, dynamic>);
-    } on FirebaseFunctionsException catch (e) {
+      final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'getDashboardStats',
+      );
+      _serverKpis = PlatformKpis.fromServer(res);
+    } on AppFunctionException catch (e) {
       if (e.code == 'permission-denied' || e.code == 'unauthenticated') {
         debugPrint('[AdminProvider] loadStats fallback to local KPIs (${e.code})');
         _statsError = null;
@@ -180,7 +182,8 @@ class AdminProvider extends ChangeNotifier {
     if (Firebase.apps.isEmpty) return false;
 
     try {
-      await FirebaseFunctions.instance.httpsCallable('verifyDriver').call(
+      await CloudFunctionsClient.instance.call<dynamic>(
+        'verifyDriver',
         <String, dynamic>{
           'driverId': driverId,
           'approved': approved,
@@ -190,7 +193,7 @@ class AdminProvider extends ChangeNotifier {
       _pendingDrivers = _pendingDrivers.where((d) => d.userId != driverId).toList();
       notifyListeners();
       return true;
-    } on FirebaseFunctionsException catch (e) {
+    } on AppFunctionException catch (e) {
       debugPrint('[AdminProvider] verifyDriver failed: ${e.code} ${e.message}');
       return false;
     } catch (e) {
@@ -203,9 +206,11 @@ class AdminProvider extends ChangeNotifier {
   Future<List<DriverDocumentModel>> fetchDriverDocuments(String driverId) async {
     if (Firebase.apps.isEmpty) return [];
     try {
-      final callable = FirebaseFunctions.instance.httpsCallable('getDriverDocuments');
-      final res = await callable.call<Map<String, dynamic>>({'driverId': driverId});
-      final list = (res.data['documents'] as List<dynamic>?) ?? [];
+      final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'getDriverDocuments',
+        {'driverId': driverId},
+      );
+      final list = (res['documents'] as List<dynamic>?) ?? [];
       return list
           .map((e) => DriverDocumentModel.fromMap(
               Map<String, dynamic>.from(e as Map), e['id'] ?? ''))

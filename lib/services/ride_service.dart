@@ -1,4 +1,4 @@
-import 'package:cloud_functions/cloud_functions.dart';
+import 'native/cloud_functions_client.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
@@ -33,14 +33,17 @@ class RideService {
   }) async {
     if (Firebase.apps.isEmpty) return;
     try {
-      await FirebaseFunctions.instance.httpsCallable('updateDriverLocation').call({
-        'lat': latitude,
-        'lng': longitude,
-        'heading': heading,
-        'speed': speed,
-        'activeRideId': activeRideId,
-      });
-    } on FirebaseFunctionsException catch (e) {
+      await CloudFunctionsClient.instance.call<dynamic>(
+        'updateDriverLocation',
+        {
+          'lat': latitude,
+          'lng': longitude,
+          'heading': heading,
+          'speed': speed,
+          'activeRideId': activeRideId,
+        },
+      );
+    } on AppFunctionException catch (e) {
       debugPrint('[RideService.publishDriverLocation] ${e.code}: ${e.message}');
     } catch (e) {
       debugPrint('[RideService.publishDriverLocation] failed: $e');

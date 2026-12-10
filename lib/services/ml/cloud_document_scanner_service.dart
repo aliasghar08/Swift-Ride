@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:cloud_functions/cloud_functions.dart';
+import '../native/cloud_functions_client.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/constants/app_constants.dart';
@@ -57,12 +57,13 @@ class CloudDocumentExtractionResult {
 /// JPEG 85%), gates behind [AiConsentDialog.ensureConsent], and calls the
 /// `verifyDriverDocument` Cloud Function (`action: 'extract'`) for structured OCR.
 class CloudDocumentScannerService {
-  CloudDocumentScannerService({this.functions});
+  CloudDocumentScannerService({CloudFunctionsClient? client})
+      : _client = client;
 
-  final FirebaseFunctions? functions;
+  final CloudFunctionsClient? _client;
 
-  FirebaseFunctions get _resolvedFunctions =>
-      functions ?? FirebaseFunctions.instanceFor(region: 'us-central1');
+  CloudFunctionsClient get _resolvedClient =>
+      _client ?? CloudFunctionsClient.instance;
 
   /// Reads and base64-encodes a compressed image file (captured at max 1600px, JPEG 85%).
   static Future<String> compressImageToBase64(File file) async {
@@ -82,19 +83,16 @@ class CloudDocumentScannerService {
     if (!consented) return null;
 
     final imageBase64 = await compressImageToBase64(imageFile);
-    final callable = _resolvedFunctions.httpsCallable(
+    final payload = await _resolvedClient.call<Map<String, dynamic>>(
       'verifyDriverDocument',
-      options: HttpsCallableOptions(timeout: const Duration(seconds: 60)),
+      {
+        'action': 'extract',
+        'docType': docType,
+        'imageBase64': imageBase64,
+        'mimeType': 'image/jpeg',
+      },
+      const Duration(seconds: 60),
     );
-
-    final response = await callable.call<dynamic>({
-      'action': 'extract',
-      'docType': docType,
-      'imageBase64': imageBase64,
-      'mimeType': 'image/jpeg',
-    });
-
-    final payload = Map<String, dynamic>.from(response.data as Map);
     return CloudDocumentExtractionResult.fromMap(payload);
   }
 
@@ -106,22 +104,20 @@ class CloudDocumentScannerService {
     String? downloadUrl,
     Map<String, dynamic>? submittedFields,
   }) async {
-    final callable = _resolvedFunctions.httpsCallable(
+    final response = await _resolvedClient.call<dynamic>(
       'verifyDriverDocument',
-      options: HttpsCallableOptions(timeout: const Duration(seconds: 60)),
+      {
+        'action': 'verify',
+        'docType': docType,
+        'imageBase64': imageBase64,
+        'mimeType': 'image/jpeg',
+        'storagePath': ?storagePath,
+        'downloadUrl': ?downloadUrl,
+        'submittedFields': ?submittedFields,
+      },
+      const Duration(seconds: 60),
     );
-
-    final response = await callable.call<dynamic>({
-      'action': 'verify',
-      'docType': docType,
-      'imageBase64': imageBase64,
-      'mimeType': 'image/jpeg',
-      'storagePath': ?storagePath,
-      'downloadUrl': ?downloadUrl,
-      'submittedFields': ?submittedFields,
-    });
-
-    return Map<String, dynamic>.from(response.data as Map);
+    return Map<String, dynamic>.from(response as Map);
   }
 
   /// Helper to check whether CNIC verification is currently enforced.

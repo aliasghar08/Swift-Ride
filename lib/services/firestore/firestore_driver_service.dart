@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
+import '../native/cloud_functions_client.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
@@ -238,7 +238,8 @@ class FirestoreDriverService {
     }
 
     try {
-      final res = await FirebaseFunctions.instance.httpsCallable('requestPayout').call(
+      final data = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'requestPayout',
         <String, dynamic>{
           'amount': amount,
           'rail': rail,
@@ -247,7 +248,6 @@ class FirestoreDriverService {
         },
       );
 
-      final data = res.data as Map<String, dynamic>;
       return PayoutRequestResult(
         accepted: (data['success'] as bool?) ?? false,
         payoutId: data['payoutId'] as String?,
@@ -256,12 +256,12 @@ class FirestoreDriverService {
         configurationMissing: (data['configurationMissing'] as bool?) ?? false,
         replayed: (data['replayed'] as bool?) ?? false,
       );
-    } on FirebaseFunctionsException catch (e) {
+    } on AppFunctionException catch (e) {
       debugPrint('[FirestoreDriverService] requestPayout failed: ${e.code} ${e.message}');
       // `failed-precondition` carries the server's balance guidance.
       return PayoutRequestResult.failed(
-        e.code == 'failed-precondition' && e.message != null
-            ? e.message!
+        e.code == 'failed-precondition' && e.message.isNotEmpty
+            ? e.message
             : 'We could not start your payout. Your balance is unchanged.',
       );
     } catch (e) {
@@ -314,7 +314,8 @@ class FirestoreDriverService {
     }
 
     try {
-      final res = await FirebaseFunctions.instance.httpsCallable('toggleOnline').call(
+      final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'toggleOnline',
         <String, dynamic>{
           'isOnline': isOnline,
           'femalePassengersOnly': ?femalePassengersOnly,
@@ -327,10 +328,10 @@ class FirestoreDriverService {
         },
       );
 
-      if ((res.data['success'] as bool?) == true) {
+      if ((res['success'] as bool?) == true) {
         return null;
       }
-    } on FirebaseFunctionsException catch (e) {
+    } on AppFunctionException catch (e) {
       debugPrint('[FirestoreDriverService] toggleOnline callable error: ${e.code} ${e.message}');
       const fallbackCodes = {
         'unavailable',
@@ -368,10 +369,13 @@ class FirestoreDriverService {
       }
 
       return switch (e.code) {
-        'failed-precondition' => e.message ??
-            'Please enter your vehicle details before going online.',
+        'failed-precondition' => e.message.isNotEmpty
+            ? e.message
+            : 'Please enter your vehicle details before going online.',
         'not-found' => 'Please enter your vehicle details before going online.',
-        'permission-denied' => e.message ?? 'Your account is not authorized as a driver.',
+        'permission-denied' => e.message.isNotEmpty
+            ? e.message
+            : 'Your account is not authorized as a driver.',
         'unauthenticated' => 'Please sign in to go online.',
         _ => 'We could not change your availability. Please try again.',
       };
@@ -397,8 +401,9 @@ class FirestoreDriverService {
     if (Firebase.apps.isEmpty) return null;
 
     try {
-      final res = await FirebaseFunctions.instance.httpsCallable('getEarnings').call();
-      final data = res.data as Map<String, dynamic>;
+      final data = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'getEarnings',
+      );
 
       double asDouble(String key) => (data[key] as num?)?.toDouble() ?? 0;
       int asInt(String key) => (data[key] as num?)?.toInt() ?? 0;
@@ -413,7 +418,7 @@ class FirestoreDriverService {
         commissionDeducted: asDouble('commissionDeducted'),
         standardCommissionSaved: asDouble('standardCommissionSaved'),
       );
-    } on FirebaseFunctionsException catch (e) {
+    } on AppFunctionException catch (e) {
       debugPrint('[FirestoreDriverService] getEarnings failed: ${e.code} ${e.message}');
       return null;
     } catch (e) {
@@ -680,17 +685,19 @@ class FirestoreDriverService {
     }
 
     try {
-      final callable = FirebaseFunctions.instance.httpsCallable('verifyDriverDocument');
-      final res = await callable.call<Map<String, dynamic>>({
-        'driverId': driverId,
-        'documentType': type.code,
-        'imageBase64': imageBase64,
-        'mimeType': mimeType,
-        'downloadUrl': ?downloadUrl,
-        'expectedData': expectedData,
-      });
+      final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'verifyDriverDocument',
+        {
+          'driverId': driverId,
+          'documentType': type.code,
+          'imageBase64': imageBase64,
+          'mimeType': mimeType,
+          'downloadUrl': ?downloadUrl,
+          'expectedData': expectedData,
+        },
+      );
 
-      final resultData = res.data['result'] as Map<String, dynamic>?;
+      final resultData = res['result'] as Map<String, dynamic>?;
       if (resultData != null) {
         final doc = DriverDocumentModel.fromMap(resultData, type.code);
         final effectiveDoc = doc.downloadUrl == null && downloadUrl != null
@@ -806,20 +813,22 @@ class FirestoreDriverService {
 
     if (Firebase.apps.isNotEmpty) {
       try {
-        final res = await FirebaseFunctions.instance
-            .httpsCallable('applyDriverPromoCode')
-            .call(<String, dynamic>{'code': cleanCode});
-        final data = res.data as Map<dynamic, dynamic>? ?? {};
+        final data = await CloudFunctionsClient.instance.call<Map<dynamic, dynamic>>(
+          'applyDriverPromoCode',
+          <String, dynamic>{'code': cleanCode},
+        );
         return {
           'success': data['success'] == true,
           'message': data['message']?.toString() ?? '0% Platform Fee Unlocked for 30 Days!',
           'feeWaiverUntil': data['feeWaiverUntil'],
         };
-      } on FirebaseFunctionsException catch (e) {
+      } on AppFunctionException catch (e) {
         debugPrint('[FirestoreDriverService] applyDriverPromoCode error: ${e.code} - ${e.message}');
         return {
           'success': false,
-          'message': e.message ?? 'Invalid promo code. Please check and try again.',
+          'message': e.message.isNotEmpty
+              ? e.message
+              : 'Invalid promo code. Please check and try again.',
         };
       } catch (e) {
         debugPrint('[FirestoreDriverService] applyDriverPromoCode unexpected: $e');
@@ -914,24 +923,25 @@ class FirestoreDriverService {
 
     final fs = _firestore;
     if (fs != null) {
-      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
-          .httpsCallable('manageDriverVehicle');
-      final res = await callable.call<dynamic>({
-        'operation': 'add',
-        'vehicle': {
-          'vehicleType': vehicle.vehicleType.name,
-          'makeModel': vehicle.makeModel.trim(),
-          'plateNumber': cleanPlate,
-          'color': vehicle.color.trim(),
-          'colorHex': vehicle.colorHex,
-          'modelYear': vehicle.year,
-          'hasAc': vehicle.hasAc,
-          'seats': vehicle.seats,
-          if (vehicle.registrationDocUrl != null)
-            'registrationDocUrl': vehicle.registrationDocUrl,
+      final res = await CloudFunctionsClient.instance.call<dynamic>(
+        'manageDriverVehicle',
+        {
+          'operation': 'add',
+          'vehicle': {
+            'vehicleType': vehicle.vehicleType.name,
+            'makeModel': vehicle.makeModel.trim(),
+            'plateNumber': cleanPlate,
+            'color': vehicle.color.trim(),
+            'colorHex': vehicle.colorHex,
+            'modelYear': vehicle.year,
+            'hasAc': vehicle.hasAc,
+            'seats': vehicle.seats,
+            if (vehicle.registrationDocUrl != null)
+              'registrationDocUrl': vehicle.registrationDocUrl,
+          },
         },
-      });
-      final data = Map<String, dynamic>.from(res.data as Map);
+      );
+      final data = Map<String, dynamic>.from(res as Map);
       return (data['vehicleId'] ?? '').toString();
     }
 
@@ -962,24 +972,25 @@ class FirestoreDriverService {
 
     final fs = _firestore;
     if (fs != null) {
-      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
-          .httpsCallable('manageDriverVehicle');
-      await callable.call<dynamic>({
-        'operation': 'update',
-        'vehicleId': vehicle.id,
-        'vehicle': {
-          'vehicleType': vehicle.vehicleType.name,
-          'makeModel': vehicle.makeModel.trim(),
-          'plateNumber': cleanPlate,
-          'color': vehicle.color.trim(),
-          'colorHex': vehicle.colorHex,
-          'modelYear': vehicle.year,
-          'hasAc': vehicle.hasAc,
-          'seats': vehicle.seats,
-          if (vehicle.registrationDocUrl != null)
-            'registrationDocUrl': vehicle.registrationDocUrl,
+      await CloudFunctionsClient.instance.call<dynamic>(
+        'manageDriverVehicle',
+        {
+          'operation': 'update',
+          'vehicleId': vehicle.id,
+          'vehicle': {
+            'vehicleType': vehicle.vehicleType.name,
+            'makeModel': vehicle.makeModel.trim(),
+            'plateNumber': cleanPlate,
+            'color': vehicle.color.trim(),
+            'colorHex': vehicle.colorHex,
+            'modelYear': vehicle.year,
+            'hasAc': vehicle.hasAc,
+            'seats': vehicle.seats,
+            if (vehicle.registrationDocUrl != null)
+              'registrationDocUrl': vehicle.registrationDocUrl,
+          },
         },
-      });
+      );
       return;
     }
 
@@ -998,12 +1009,13 @@ class FirestoreDriverService {
   Future<void> setActiveVehicle(String uid, String vehicleId) async {
     final fs = _firestore;
     if (fs != null) {
-      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
-          .httpsCallable('manageDriverVehicle');
-      await callable.call<dynamic>({
-        'operation': 'setActive',
-        'vehicleId': vehicleId,
-      });
+      await CloudFunctionsClient.instance.call<dynamic>(
+        'manageDriverVehicle',
+        {
+          'operation': 'setActive',
+          'vehicleId': vehicleId,
+        },
+      );
       return;
     }
 
@@ -1021,12 +1033,13 @@ class FirestoreDriverService {
   Future<void> deleteDriverVehicle(String uid, String vehicleId) async {
     final fs = _firestore;
     if (fs != null) {
-      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
-          .httpsCallable('manageDriverVehicle');
-      await callable.call<dynamic>({
-        'operation': 'delete',
-        'vehicleId': vehicleId,
-      });
+      await CloudFunctionsClient.instance.call<dynamic>(
+        'manageDriverVehicle',
+        {
+          'operation': 'delete',
+          'vehicleId': vehicleId,
+        },
+      );
       return;
     }
 

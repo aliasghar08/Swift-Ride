@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:firebase_ai/firebase_ai.dart';
 import '../domain/ai_insight.dart';
 import '../domain/ai_preferences.dart';
 import 'ai_remote_datasource.dart';
@@ -27,7 +26,7 @@ class AiRepository {
   }
 
   /// Intent parsing via Gemini Function Declarations
-  Future<FunctionCall?> parseUserIntent(String message) {
+  Future<AiFunctionCall?> parseUserIntent(String message) {
     return _remoteDataSource.parseIntentWithTools(message);
   }
 

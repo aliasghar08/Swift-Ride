@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
+import '../../../services/native/native_media_service.dart';
 
 import '../../../core/utils/vehicle_validator.dart';
 import '../../../domain/models/driver_vehicle_model.dart';
@@ -437,16 +437,19 @@ class _VehicleEditorSheetState extends State<_VehicleEditorSheet> {
   }
 
   Future<void> _scanRegistrationCard() async {
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(source: ImageSource.camera, imageQuality: 90);
-    if (picked == null || !mounted) return;
+    final path = await NativeMediaService.instance.pickImage(
+      source: 'camera',
+      maxDimension: 1600,
+      jpegQuality: 90,
+    );
+    if (path == null || !mounted) return;
 
     setState(() => _scanning = true);
     try {
       final res = await widget.scannerService.scanAndExtract(
         context,
         docType: 'vehicle_registration',
-        imageFile: File(picked.path),
+        imageFile: File(path),
       );
       if (res == null || !mounted) return;
       final ef = res.extractedFields;

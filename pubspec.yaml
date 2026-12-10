@@ -11,14 +11,9 @@ dependencies:
     sdk: flutter
   firebase_core: ^4.15.0
   firebase_app_check: ^0.4.8
-  firebase_ai: ^4.0.0
   firebase_auth: ^6.6.0
   cloud_firestore: ^6.1.0
-  cloud_functions: ^6.0.0
-  firebase_storage: ^13.0.0
   firebase_messaging: ^16.7.0
-  google_sign_in: ^6.2.2
-  image_picker: ^1.2.4
   google_mobile_ads: ^9.2.0
   gma_mediation_meta: ^1.7.2
   gma_mediation_inmobi: ^2.4.1

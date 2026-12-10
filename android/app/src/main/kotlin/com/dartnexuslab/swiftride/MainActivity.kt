@@ -61,10 +61,14 @@ class MainActivity : FlutterFragmentActivity(), TextToSpeech.OnInitListener {
 
     private var nativeLocationService: NativeLocationService? = null
     private var nativeMapService: NativeMapService? = null
+    private var nativeMediaHandler: NativeMediaHandler? = null
+    private var nativeAuthHandler: NativeAuthHandler? = null
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        nativeMediaHandler = NativeMediaHandler(this)
+        nativeAuthHandler = NativeAuthHandler(this)
         handleReferralIntent(intent)
         checkInstallReferrer()
     }
@@ -580,6 +584,10 @@ class MainActivity : FlutterFragmentActivity(), TextToSpeech.OnInitListener {
                 }
             }
         )
+
+        // 12. Native OOM-safe Media Picker & Google Credential Manager Auth
+        nativeMediaHandler?.attachChannel(messenger)
+        nativeAuthHandler?.attachChannel(messenger)
     }
 
     private fun buildDeviceHealthSnapshot(

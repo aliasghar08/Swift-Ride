@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:cloud_functions/cloud_functions.dart';
+import '../../services/native/cloud_functions_client.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -149,12 +149,13 @@ class SharedTripViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final res = await FirebaseFunctions.instance
-          .httpsCallable('getSharedTrip')
-          .call(<String, dynamic>{'shareToken': token});
+      final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'getSharedTrip',
+        <String, dynamic>{'shareToken': token},
+      );
 
-      _info = SharedTripInfo.fromResponse(res.data as Map<String, dynamic>);
-    } on FirebaseFunctionsException catch (e) {
+      _info = SharedTripInfo.fromResponse(res);
+    } on AppFunctionException catch (e) {
       _error = switch (e.code) {
         'not-found' => 'This tracking link is invalid or has expired.',
         'invalid-argument' => 'This tracking link is malformed.',

@@ -1,5 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
+import '../native/cloud_functions_client.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
@@ -35,17 +35,17 @@ class FirestoreSafetyService {
 
     // 1. Attempt Cloud Function with baseline auth guarantee
     try {
-      final res = await FirebaseFunctions.instance
-          .httpsCallable('shareTrip')
-          .call(<String, dynamic>{'rideId': rideId});
+      final data = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'shareTrip',
+        <String, dynamic>{'rideId': rideId},
+      );
 
-      final data = res.data as Map<String, dynamic>;
       final token = data['shareToken'] as String?;
       if (token != null && token.isNotEmpty) {
         return (data['shareUrl'] as String?) ??
             'https://swift-ride-5ab75.web.app/track?token=$token';
       }
-    } on FirebaseFunctionsException catch (e) {
+    } on AppFunctionException catch (e) {
       debugPrint('[FirestoreSafetyService] shareTrip callable failed: ${e.code} ${e.message}');
     } catch (e) {
       debugPrint('[FirestoreSafetyService] shareTrip callable failed: $e');
@@ -105,7 +105,8 @@ class FirestoreSafetyService {
     }
 
     try {
-      final res = await FirebaseFunctions.instance.httpsCallable('triggerSos').call(
+      final data = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'triggerSos',
         <String, dynamic>{
           'rideId': rideId,
           'location': {'latitude': latitude, 'longitude': longitude},
@@ -113,7 +114,6 @@ class FirestoreSafetyService {
         },
       );
 
-      final data = res.data as Map<String, dynamic>;
       return SosDispatchResult(
         reachedAnyone: (data['reachedAnyone'] as bool?) ?? false,
         delivered: (data['delivered'] as num?)?.toInt() ?? 0,
@@ -125,7 +125,7 @@ class FirestoreSafetyService {
             'Emergency alert recorded.',
         eventId: data['eventId'] as String?,
       );
-    } on FirebaseFunctionsException catch (e) {
+    } on AppFunctionException catch (e) {
       debugPrint('[FirestoreSafetyService] triggerSos failed: ${e.code} ${e.message}');
       return const SosDispatchResult.failed(
         'We could not reach the safety service. Call local emergency services now.',
@@ -174,16 +174,17 @@ class FirestoreSafetyService {
     }
 
     try {
-      await FirebaseFunctions.instance.httpsCallable('resolveSos').call(
+      await CloudFunctionsClient.instance.call<dynamic>(
+        'resolveSos',
         <String, dynamic>{
           'eventId': eventId,
           if (note != null && note.isNotEmpty) 'note': note,
         },
       );
       return null;
-    } on FirebaseFunctionsException catch (e) {
+    } on AppFunctionException catch (e) {
       debugPrint('[FirestoreSafetyService] resolveSos: ${e.code} ${e.message}');
-      return e.message ?? 'We could not close the alert.';
+      return e.message.isNotEmpty ? e.message : 'We could not close the alert.';
     } catch (e) {
       debugPrint('[FirestoreSafetyService] resolveSos failed: $e');
       return 'We could not close the alert.';

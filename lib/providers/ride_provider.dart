@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
+import '../services/native/cloud_functions_client.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
@@ -178,25 +178,26 @@ class RideProvider extends ChangeNotifier {
     }
 
     try {
-      final res = await FirebaseFunctions.instance
-          .httpsCallable('requestRide')
-          .call(<String, dynamic>{
-        'pickup': pickup.toMap(),
-        'dropoff': dropoff.toMap(),
-        'offeredFare': safeFare,
-        'distanceKm': distanceKm,
-        'durationMin': durationMin,
-        'vehicleType': vehicleType,
-        'bookedSeats': clampedSeats,
-        'seatPreference': ?seatPreference,
-        'isAutoNegotiateEnabled': isAutoNegotiateEnabled,
-        'maxAutoAcceptFare': maxAutoAcceptFare,
-        'femaleDriverOnly': femaleDriverOnly,
-        'riderGender': ?riderGender,
-        if (stops.isNotEmpty) 'stops': stops.map((s) => s.toMap()).toList(),
-      });
+      final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'requestRide',
+        <String, dynamic>{
+          'pickup': pickup.toMap(),
+          'dropoff': dropoff.toMap(),
+          'offeredFare': safeFare,
+          'distanceKm': distanceKm,
+          'durationMin': durationMin,
+          'vehicleType': vehicleType,
+          'bookedSeats': clampedSeats,
+          'seatPreference': ?seatPreference,
+          'isAutoNegotiateEnabled': isAutoNegotiateEnabled,
+          'maxAutoAcceptFare': maxAutoAcceptFare,
+          'femaleDriverOnly': femaleDriverOnly,
+          'riderGender': ?riderGender,
+          if (stops.isNotEmpty) 'stops': stops.map((s) => s.toMap()).toList(),
+        },
+      );
 
-      final rideId = res.data['rideId'] as String?;
+      final rideId = res['rideId'] as String?;
       if (rideId == null || rideId.isEmpty) {
         _setError('We could not create your ride request. Please try again.');
         return null;
@@ -204,7 +205,7 @@ class RideProvider extends ChangeNotifier {
 
       _subscribeToRide(rideId);
       return rideId;
-    } on FirebaseFunctionsException catch (e) {
+    } on AppFunctionException catch (e) {
       debugPrint('[RideProvider.requestRide] ${e.code}: ${e.message}');
       final effectiveRiderId = (riderId != null && riderId.isNotEmpty)
           ? riderId
@@ -628,9 +629,9 @@ class RideProvider extends ChangeNotifier {
     try {
       await _firestore.submitOffer(offer);
       return null;
-    } on FirebaseFunctionsException catch (e) {
+    } on AppFunctionException catch (e) {
       debugPrint('[RideProvider.submitDriverCounterOffer] failed: ${e.code} ${e.message}');
-      final msg = e.message ?? 'We could not send your offer. Please try again.';
+      final msg = e.message;
       _setError(msg);
       return msg;
     } on FirebaseException catch (e) {

@@ -1,101 +1,50 @@
 import 'dart:async';
-import 'package:firebase_ai/firebase_ai.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import '../../services/native/cloud_functions_client.dart';
 import '../presentation/dialogs/ai_consent_dialog.dart';
+
+/// Lightweight replacement for `firebase_ai`'s `FunctionCall` intent descriptor.
+class AiFunctionCall {
+  final String name;
+  final Map<String, Object?> args;
+
+  const AiFunctionCall(this.name, [this.args = const {}]);
+}
 
 abstract class AiRemoteDataSource {
   Stream<String> streamChat(String message, {String? systemPrompt});
   Future<String> generateContent(String prompt, {String? systemPrompt});
-  Future<FunctionCall?> parseIntentWithTools(String message);
+  Future<AiFunctionCall?> parseIntentWithTools(String message);
 }
 
 class FirebaseAiRemoteDataSource implements AiRemoteDataSource {
-  GenerativeModel? _chatModel;
-  GenerativeModel? _toolsModel;
-  bool _isInitialized = false;
-
-  static const String defaultGeminiModel = String.fromEnvironment(
-    'GEMINI_MODEL',
-    defaultValue: 'gemini-1.5-flash',
-  );
-
   static const String defaultSystemPrompt =
       "You are SwiftRide's in-app AI assistant for Pakistan. SwiftRide is a fixed ultra-low 2% commission ride-hailing platform permanently. "
       "Drivers always keep 98% of their fares. Standard platform fares are PKR 150 base + PKR 45/km + PKR 5/min. "
       "Keep answers concise (under 3 sentences), courteous, and always format monetary amounts in PKR.";
 
-  void _ensureInitialized({String? systemPrompt}) {
-    if (_isInitialized && _chatModel != null) return;
-
-    // Gracefully handle uninitialized Firebase (e.g. tests or offline sandbox)
-    try {
-      if (Firebase.apps.isEmpty) {
-        return;
-      }
-
-      final ai = FirebaseAI.googleAI();
-
-      _chatModel = ai.generativeModel(
-        model: defaultGeminiModel,
-        systemInstruction: Content.system(systemPrompt ?? defaultSystemPrompt),
-        generationConfig: GenerationConfig(
-          maxOutputTokens: 256,
-          temperature: 0.7,
-        ),
-      );
-
-      _toolsModel = ai.generativeModel(
-        model: defaultGeminiModel,
-        tools: [
-          Tool.functionDeclarations([
-            FunctionDeclaration(
-              'track_ride',
-              'Track the user\'s active ride in real time.',
-              parameters: {},
-            ),
-            FunctionDeclaration(
-              'show_earnings',
-              'Show the driver\'s earnings summary and daily breakdown.',
-              parameters: {},
-            ),
-            FunctionDeclaration(
-              'trigger_sos',
-              'Trigger the emergency SOS safety feature immediately.',
-              parameters: {},
-            ),
-          ]),
-        ],
-      );
-      _isInitialized = true;
-    } catch (e) {
-      debugPrint('[FirebaseAiRemoteDataSource] FirebaseAI initialization notice: $e');
-    }
-  }
-
   @override
   Stream<String> streamChat(String message, {String? systemPrompt}) async* {
     final hasConsent = await AiConsentDialog.isConsentGranted();
     if (hasConsent) {
-      _ensureInitialized(systemPrompt: systemPrompt);
-    }
-
-    if (hasConsent && _chatModel != null) {
       try {
-        final stream = _chatModel!.generateContentStream([Content.text(message)]);
-        await for (final chunk in stream) {
-          final text = chunk.text;
-          if (text != null && text.isNotEmpty) {
-            yield text;
+        final reply = await _callConversationalAssistant(
+          message,
+          systemPrompt: systemPrompt,
+        );
+        if (reply != null && reply.isNotEmpty) {
+          final words = reply.split(' ');
+          for (int i = 0; i < words.length; i++) {
+            await Future.delayed(const Duration(milliseconds: 20));
+            yield i == 0 ? words[i] : ' ${words[i]}';
           }
+          return;
         }
-        return;
       } catch (e) {
-        debugPrint('[FirebaseAiRemoteDataSource] Model stream failed, falling back to simulated stream: $e');
+        debugPrint('[FirebaseAiRemoteDataSource] Cloud AI stream failed, falling back: $e');
       }
     }
 
-    // High quality offline fallback stream for testing/offline states
     final fallbackResponse = _getSmartFallback(message);
     final words = fallbackResponse.split(' ');
     for (int i = 0; i < words.length; i++) {
@@ -108,13 +57,14 @@ class FirebaseAiRemoteDataSource implements AiRemoteDataSource {
   Future<String> generateContent(String prompt, {String? systemPrompt}) async {
     final hasConsent = await AiConsentDialog.isConsentGranted();
     if (hasConsent) {
-      _ensureInitialized(systemPrompt: systemPrompt);
-    }
-
-    if (hasConsent && _chatModel != null) {
       try {
-        final response = await _chatModel!.generateContent([Content.text(prompt)]);
-        return response.text ?? _getSmartFallback(prompt);
+        final reply = await _callConversationalAssistant(
+          prompt,
+          systemPrompt: systemPrompt,
+        );
+        if (reply != null && reply.isNotEmpty) {
+          return reply;
+        }
       } catch (e) {
         debugPrint('[FirebaseAiRemoteDataSource] generateContent error: $e');
       }
@@ -123,32 +73,37 @@ class FirebaseAiRemoteDataSource implements AiRemoteDataSource {
     return _getSmartFallback(prompt);
   }
 
+  Future<String?> _callConversationalAssistant(
+    String prompt, {
+    String? systemPrompt,
+  }) async {
+    final result = await CloudFunctionsClient.instance.call<dynamic>(
+      'conversationalAssistant',
+      {
+        'message': prompt,
+        'systemPrompt': systemPrompt ?? defaultSystemPrompt,
+      },
+    );
+    if (result is Map) {
+      final text = result['reply'] ?? result['text'] ?? result['message'];
+      return text?.toString();
+    }
+    return result?.toString();
+  }
+
   @override
-  Future<FunctionCall?> parseIntentWithTools(String message) async {
-    final hasConsent = await AiConsentDialog.isConsentGranted();
-    if (hasConsent) {
-      _ensureInitialized();
-    }
+  Future<AiFunctionCall?> parseIntentWithTools(String message) async {
+    await AiConsentDialog.isConsentGranted();
 
-    if (hasConsent && _toolsModel != null) {
-      try {
-        final response = await _toolsModel!.generateContent([Content.text(message)]);
-        return response.functionCalls.firstOrNull;
-      } catch (e) {
-        debugPrint('[FirebaseAiRemoteDataSource] Tool parsing error: $e');
-      }
-    }
-
-    // Heuristic fallback for function calls
     final lower = message.toLowerCase();
     if (lower.contains('track') || lower.contains('driver') || lower.contains('where is')) {
-      return const FunctionCall('track_ride', {});
+      return const AiFunctionCall('track_ride', {});
     }
     if (lower.contains('earn') || lower.contains('payout') || lower.contains('income')) {
-      return const FunctionCall('show_earnings', {});
+      return const AiFunctionCall('show_earnings', {});
     }
     if (lower.contains('sos') || lower.contains('emergency') || lower.contains('danger')) {
-      return const FunctionCall('trigger_sos', {});
+      return const AiFunctionCall('trigger_sos', {});
     }
 
     return null;

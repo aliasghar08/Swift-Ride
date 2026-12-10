@@ -1,5 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
+import '../native/cloud_functions_client.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import '../../core/constants/app_constants.dart';
@@ -165,14 +165,13 @@ class FirestoreRideService {
     }
 
     try {
-      final res = await FirebaseFunctions.instance.httpsCallable('getAdminRides').call(
+      final data = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'getAdminRides',
         <String, dynamic>{
           if (status != null && status != 'ALL') 'status': status,
           'limit': limit,
         },
       );
-
-      final data = res.data as Map<String, dynamic>;
       final raw = (data['rides'] as List<dynamic>?) ?? const [];
 
       final rides = <RideModel>[];
@@ -184,7 +183,7 @@ class FirestoreRideService {
       }
 
       return AdminRidesPage(rides: rides);
-    } on FirebaseFunctionsException catch (e) {
+    } on AppFunctionException catch (e) {
       debugPrint('[FirestoreRideService] getAdminRides: ${e.code} ${e.message}');
       if (e.code == 'permission-denied' || e.code == 'unauthenticated') {
         final fs = _firestore;
@@ -250,13 +249,14 @@ class FirestoreRideService {
     }
 
     try {
-      await FirebaseFunctions.instance
-          .httpsCallable('confirmCashPayment')
-          .call(<String, dynamic>{'rideId': rideId});
+      await CloudFunctionsClient.instance.call<dynamic>(
+        'confirmCashPayment',
+        <String, dynamic>{'rideId': rideId},
+      );
       return null;
-    } on FirebaseFunctionsException catch (e) {
+    } on AppFunctionException catch (e) {
       debugPrint('[FirestoreRideService] confirmCashPayment: ${e.code} ${e.message}');
-      return e.message ?? 'We could not record the cash payment.';
+      return e.message.isNotEmpty ? e.message : 'We could not record the cash payment.';
     } catch (e) {
       debugPrint('[FirestoreRideService] confirmCashPayment failed: $e');
       return 'We could not record the cash payment.';
@@ -665,20 +665,21 @@ class FirestoreRideService {
     try {
       if (Firebase.apps.isNotEmpty) {
         try {
-          final res = await FirebaseFunctions.instance
-              .httpsCallable('updateRideStatus')
-              .call(<String, dynamic>{
-            'rideId': rideId,
-            'status': 'IN_PROGRESS',
-            'pin': trimmedPin,
-          });
-          if (res.data != null && res.data['success'] == true) {
+          final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>?>(
+            'updateRideStatus',
+            <String, dynamic>{
+              'rideId': rideId,
+              'status': 'IN_PROGRESS',
+              'pin': trimmedPin,
+            },
+          );
+          if (res != null && res['success'] == true) {
             if (cur != null) {
               _memoryRides[rideId] = cur.copyWith(status: RideStatus.inProgress);
             }
             return true;
           }
-        } on FirebaseFunctionsException catch (fnErr) {
+        } on AppFunctionException catch (fnErr) {
           debugPrint('[FirestoreRideService] updateRideStatus Cloud Function exception: ${fnErr.code} - ${fnErr.message}');
           if (fnErr.code == 'permission-denied' || fnErr.code == 'failed-precondition') {
             return false;
@@ -760,18 +761,19 @@ class FirestoreRideService {
     try {
       if (Firebase.apps.isNotEmpty) {
         try {
-          final res = await FirebaseFunctions.instance
-              .httpsCallable('updateRideStatus')
-              .call(<String, dynamic>{
-            'rideId': rideId,
-            'status': action,
-            'stopIndex': stopIndex,
-            if (skipped) 'skipped': true,
-          });
-          if (res.data != null && res.data['success'] == true) {
+          final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>?>(
+            'updateRideStatus',
+            <String, dynamic>{
+              'rideId': rideId,
+              'status': action,
+              'stopIndex': stopIndex,
+              if (skipped) 'skipped': true,
+            },
+          );
+          if (res != null && res['success'] == true) {
             return true;
           }
-        } on FirebaseFunctionsException catch (fnErr) {
+        } on AppFunctionException catch (fnErr) {
           debugPrint('[FirestoreRideService] $action CF error: ${fnErr.code} - ${fnErr.message}');
           if (fnErr.code == 'permission-denied' || fnErr.code == 'failed-precondition') {
             return false;
@@ -970,12 +972,14 @@ class FirestoreRideService {
     }
 
     try {
-      final callable = FirebaseFunctions.instance.httpsCallable('acceptPoolOffer');
-      final res = await callable.call<Map<String, dynamic>>({
-        'rideId': rideId,
-        'parentRideId': parentRideId,
-      });
-      return res.data['success'] == true;
+      final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'acceptPoolOffer',
+        {
+          'rideId': rideId,
+          'parentRideId': parentRideId,
+        },
+      );
+      return res['success'] == true;
     } catch (e) {
       debugPrint('[FirestoreRideService] Error calling acceptPoolOffer: $e');
       return false;

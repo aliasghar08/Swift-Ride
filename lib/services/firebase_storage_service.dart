@@ -1,7 +1,7 @@
 import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import '../domain/models/driver_document_model.dart';
+import 'native/firebase_storage_http_client.dart';
 
 /// Production service managing Cloud Storage uploads for documents, photos, and media.
 ///
@@ -10,26 +10,25 @@ import '../domain/models/driver_document_model.dart';
 /// Provides safe fallback simulation when Firebase is offline or uninitialized in tests.
 class FirebaseStorageService {
   static final FirebaseStorageService _instance = FirebaseStorageService._internal();
-  factory FirebaseStorageService({FirebaseStorage? storage}) {
-    if (storage != null) return FirebaseStorageService._custom(storage);
+  factory FirebaseStorageService({FirebaseStorageHttpClient? client}) {
+    if (client != null) return FirebaseStorageService._custom(client);
     return _instance;
   }
-  FirebaseStorageService._internal() : _customStorage = null;
-  FirebaseStorageService._custom(this._customStorage);
+  FirebaseStorageService._internal() : _customClient = null;
+  FirebaseStorageService._custom(this._customClient);
 
-  final FirebaseStorage? _customStorage;
+  final FirebaseStorageHttpClient? _customClient;
 
   // In-memory simulation store for testing & offline mode
   final Map<String, String> _memoryUrls = {};
 
-  FirebaseStorage? get _storage {
-    if (_customStorage != null) return _customStorage;
+  bool get _isFirebaseReady {
+    if (_customClient != null) return true;
     try {
-      if (Firebase.apps.isNotEmpty) {
-        return FirebaseStorage.instance;
-      }
-    } catch (_) {}
-    return null;
+      return Firebase.apps.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Uploads a raw byte buffer to [storagePath] with [mimeType] and returns its public download URL.
@@ -39,21 +38,18 @@ class FirebaseStorageService {
     required String mimeType,
     Map<String, String>? customMetadata,
   }) async {
-    final fs = _storage;
-    if (fs == null) {
+    if (!_isFirebaseReady) {
       final simUrl = 'https://firebasestorage.googleapis.com/v0/b/swift-ride-5ab75.appspot.com/o/${Uri.encodeComponent(storagePath)}?alt=media';
       _memoryUrls[storagePath] = simUrl;
       return simUrl;
     }
 
-    final ref = fs.ref().child(storagePath);
-    final metadata = SettableMetadata(
+    final client = _customClient ?? FirebaseStorageHttpClient.instance;
+    final downloadUrl = await client.uploadBytes(
+      storagePath: storagePath,
+      bytes: bytes,
       contentType: mimeType,
-      customMetadata: customMetadata,
     );
-
-    final task = await ref.putData(bytes, metadata);
-    final downloadUrl = await task.ref.getDownloadURL();
     _memoryUrls[storagePath] = downloadUrl;
     return downloadUrl;
   }
@@ -176,10 +172,10 @@ class FirebaseStorageService {
   /// Deletes a file from Firebase Storage given its storage path.
   Future<void> deleteFile(String storagePath) async {
     _memoryUrls.remove(storagePath);
-    final fs = _storage;
-    if (fs == null) return;
+    if (!_isFirebaseReady) return;
     try {
-      await fs.ref().child(storagePath).delete();
+      final client = _customClient ?? FirebaseStorageHttpClient.instance;
+      await client.deleteFile(storagePath);
     } catch (e) {
       debugPrint('[FirebaseStorageService] deleteFile failed for $storagePath: $e');
     }

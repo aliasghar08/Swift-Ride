@@ -1,8 +1,9 @@
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
+import '../../services/native/native_media_service.dart';
 
 import '../../core/provider/custom_provider.dart';
 import '../../core/routing/app_router.dart';
@@ -401,16 +402,14 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
                     GestureDetector(
                       onTap: () async {
                         try {
-                          final picker = ImagePicker();
-                          final picked = await picker.pickImage(
-                            source: ImageSource.gallery,
-                            maxWidth: 1024,
-                            maxHeight: 1024,
-                            imageQuality: 85,
+                          final path = await NativeMediaService.instance.pickImage(
+                            source: 'gallery',
+                            maxDimension: 1024,
+                            jpegQuality: 85,
                           );
-                          if (picked != null) {
-                            final bytes = await picked.readAsBytes();
-                            final mimeType = picked.path.endsWith('.png') ? 'image/png' : 'image/jpeg';
+                          if (path != null) {
+                            final bytes = await File(path).readAsBytes();
+                            final mimeType = path.endsWith('.png') ? 'image/png' : 'image/jpeg';
                             await auth.uploadProfilePhoto(bytes, mimeType: mimeType);
                           }
                         } catch (_) {}

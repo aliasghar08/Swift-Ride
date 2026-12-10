@@ -1,0 +1,152 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:swiftride/services/native/cloud_functions_client.dart';
+import 'package:swiftride/services/native/firebase_storage_http_client.dart';
+
+void main() {
+  group('CloudFunctionsClient Unit Tests', () {
+    test('attaches Bearer + AppCheck headers, wraps payload in {"data": ...}, and unwraps {"result": ...}', () async {
+      late Uri capturedUri;
+      late Map<String, String> capturedHeaders;
+      late Map<String, dynamic> capturedBody;
+
+      final client = CloudFunctionsClient.forTesting(
+        idTokenProvider: () async => 'test_id_token_123',
+        appCheckTokenProvider: () async => 'test_appcheck_456',
+        transport: (uri, headers, body, timeout) async {
+          capturedUri = uri;
+          capturedHeaders = headers;
+          capturedBody = Map<String, dynamic>.from(jsonDecode(body) as Map);
+          return CloudFunctionsHttpResponse(
+            statusCode: 200,
+            body: jsonEncode({
+              'result': {'success': true, 'rideId': 'ride_abc'},
+            }),
+          );
+        },
+      );
+
+      final result = await client.call<Map<String, dynamic>>(
+        'requestRide',
+        {'offeredFare': 350},
+      );
+
+      expect(
+        capturedUri.toString(),
+        'https://us-central1-swift-ride-5ab75.cloudfunctions.net/requestRide',
+      );
+      expect(capturedHeaders['Authorization'], 'Bearer test_id_token_123');
+      expect(capturedHeaders['X-Firebase-AppCheck'], 'test_appcheck_456');
+      expect(capturedBody['data'], {'offeredFare': 350});
+      expect(result['rideId'], 'ride_abc');
+    });
+
+    test('supports custom region (e.g. asia-south1) and maps error JSON to AppFunctionException', () async {
+      late Uri capturedUri;
+      final client = CloudFunctionsClient.forTesting(
+        idTokenProvider: () async => null,
+        appCheckTokenProvider: () async => null,
+        transport: (uri, headers, body, timeout) async {
+          capturedUri = uri;
+          return CloudFunctionsHttpResponse(
+            statusCode: 412,
+            body: jsonEncode({
+              'error': {
+                'status': 'FAILED_PRECONDITION',
+                'message': 'CNIC verification required before going online.',
+                'details': {'code': 'CNIC_REQUIRED'},
+              },
+            }),
+          );
+        },
+      );
+
+      await expectLater(
+        () => client.call<Map<String, dynamic>>(
+          'resolveSocialSession',
+          {'provider': 'google'},
+          const Duration(seconds: 10),
+          'asia-south1',
+        ),
+        throwsA(
+          isA<AppFunctionException>()
+              .having((e) => e.code, 'code', 'failed-precondition')
+              .having((e) => e.message, 'message', 'CNIC verification required before going online.')
+              .having((e) => e.httpStatus, 'httpStatus', 412),
+        ),
+      );
+      expect(
+        capturedUri.toString(),
+        'https://asia-south1-swift-ride-5ab75.cloudfunctions.net/resolveSocialSession',
+      );
+    });
+  });
+
+  group('FirebaseStorageHttpClient Unit Tests', () {
+    test('uploads bytes with Firebase idToken and parses downloadTokens into public download URL', () async {
+      late String capturedMethod;
+      late Uri capturedUri;
+      late Map<String, String> capturedHeaders;
+      double lastProgress = 0;
+
+      final client = FirebaseStorageHttpClient.forTesting(
+        idTokenProvider: () async => 'firebase_jwt_token',
+        transport: (method, uri, headers, bytes) async {
+          capturedMethod = method;
+          capturedUri = uri;
+          capturedHeaders = headers;
+          return StorageHttpResponse(
+            statusCode: 200,
+            body: jsonEncode({
+              'name': 'drivers/drv_1/documents/CNIC_FRONT.jpg',
+              'downloadTokens': 'tok-111,tok-222',
+            }),
+          );
+        },
+      );
+
+      final url = await client.uploadBytes(
+        storagePath: 'drivers/drv_1/documents/CNIC_FRONT.jpg',
+        bytes: Uint8List.fromList([1, 2, 3, 4]),
+        contentType: 'image/jpeg',
+        onProgress: (p) => lastProgress = p,
+      );
+
+      expect(capturedMethod, 'POST');
+      expect(
+        capturedUri.toString(),
+        'https://firebasestorage.googleapis.com/v0/b/swift-ride-5ab75.appspot.com/o?uploadType=media&name=drivers%2Fdrv_1%2Fdocuments%2FCNIC_FRONT.jpg',
+      );
+      expect(capturedHeaders['Authorization'], 'Firebase firebase_jwt_token');
+      expect(capturedHeaders['Content-Type'], 'image/jpeg');
+      expect(lastProgress, 1.0);
+      expect(
+        url,
+        'https://firebasestorage.googleapis.com/v0/b/swift-ride-5ab75.appspot.com/o/drivers%2Fdrv_1%2Fdocuments%2FCNIC_FRONT.jpg?alt=media&token=tok-111',
+      );
+    });
+
+    test('deleteFile issues DELETE request with Firebase idToken', () async {
+      late String capturedMethod;
+      late Uri capturedUri;
+
+      final client = FirebaseStorageHttpClient.forTesting(
+        idTokenProvider: () async => 'firebase_jwt_token',
+        transport: (method, uri, headers, bytes) async {
+          capturedMethod = method;
+          capturedUri = uri;
+          return const StorageHttpResponse(statusCode: 204, body: '');
+        },
+      );
+
+      await client.deleteFile('users/u_1/avatar.jpg');
+      expect(capturedMethod, 'DELETE');
+      expect(
+        capturedUri.toString(),
+        'https://firebasestorage.googleapis.com/v0/b/swift-ride-5ab75.appspot.com/o/users%2Fu_1%2Favatar.jpg',
+      );
+    });
+  });
+}

@@ -5,6 +5,7 @@ import AdSupport
 import PassKit
 import UserNotifications
 import GoogleMaps
+import GoogleSignIn
 import AVFoundation
 import Speech
 import Network
@@ -21,6 +22,8 @@ import Network
   private var locationService: IosLocationService?
   private var geocodingService: IosGeocodingService?
   private var mapService: NativeMapService?
+  private var mediaService: IosMediaService?
+  private var authService: IosAuthService?
   private var pendingReferralCode: String?
   private var referralMethodChannel: FlutterMethodChannel?
   private var deviceHealthStreamHandler: DeviceHealthStreamHandler?
@@ -107,6 +110,9 @@ import Network
     options: [UIApplication.OpenURLOptionsKey : Any] = [:]
   ) -> Bool {
     handleReferralUrl(url)
+    if GIDSignIn.sharedInstance.handle(url) {
+      return true
+    }
     return super.application(app, open: url, options: options)
   }
 
@@ -412,6 +418,15 @@ import Network
       }
       self?.requestTrackingAuthorizationWhenActive(result: result)
     }
+
+    // 12. Native OOM-Safe Media Picker & Native Google Sign-In
+    let mediaSvc = IosMediaService(rootViewController: nil)
+    mediaSvc.attachChannel(binaryMessenger: binaryMessenger)
+    self.mediaService = mediaSvc
+
+    let authSvc = IosAuthService(rootViewController: nil)
+    authSvc.attachChannel(binaryMessenger: binaryMessenger)
+    self.authService = authSvc
   }
 
   private func startSpeechRecognition(result: @escaping FlutterResult) {

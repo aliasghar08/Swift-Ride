@@ -1,13 +1,12 @@
 import 'dart:async';
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:google_sign_in/google_sign_in.dart';
 import '../domain/models/user_model.dart';
 import '../domain/models/user_role.dart';
 import 'firestore/firestore_user_service.dart';
+import 'native/cloud_functions_client.dart';
 import 'native/native_storage_service.dart';
 
 enum SocialSessionAction { keepCurrent, restoredSession, needsPhoneVerification }
@@ -287,12 +286,14 @@ class AuthService {
       }
       if (phoneNumber != null && phoneNumber.isNotEmpty) {
         try {
-          final callable = FirebaseFunctions.instance.httpsCallable('signInDemoUser');
-          final res = await callable.call<Map<String, dynamic>>({
-            'phoneNumber': phoneNumber,
-            'otp': smsCode.trim(),
-          });
-          final customToken = res.data['customToken'] as String?;
+          final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+            'signInDemoUser',
+            {
+              'phoneNumber': phoneNumber,
+              'otp': smsCode.trim(),
+            },
+          );
+          final customToken = res['customToken'] as String?;
           if (customToken != null && customToken.isNotEmpty) {
             final cred = await auth.signInWithCustomToken(customToken);
             debugPrint('[AuthService] Demo session signed in via custom token: ${cred.user?.uid}');
@@ -425,14 +426,17 @@ class AuthService {
       await _storage.setString(keyLastVerifiedPhone, phone);
 
       if (Firebase.apps.isNotEmpty) {
-        final callable = FirebaseFunctions.instanceFor(region: 'asia-south1')
-            .httpsCallable('registerTrustedDevice');
-        final res = await callable.call<Map<String, dynamic>>({
-          'deviceId': deviceId,
-          'platform': kIsWeb ? 'web' : defaultTargetPlatform.name,
-        });
+        final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+          'registerTrustedDevice',
+          {
+            'deviceId': deviceId,
+            'platform': kIsWeb ? 'web' : defaultTargetPlatform.name,
+          },
+          const Duration(seconds: 20),
+          'asia-south1',
+        );
 
-        final rawToken = res.data['deviceTrustToken'] as String?;
+        final rawToken = res['deviceTrustToken'] as String?;
         if (rawToken != null && rawToken.isNotEmpty) {
           await _storage.setString(keyDeviceTrustToken, rawToken);
           debugPrint('[AuthService] Registered trusted device token successfully.');
@@ -467,18 +471,18 @@ class AuthService {
               ? candidatePhone.trim()
               : (storedPhone ?? ''));
 
-      final callable = FirebaseFunctions.instanceFor(region: 'asia-south1')
-          .httpsCallable('resolveSocialSession');
-
-      final resp = await callable.call({
-        if (phone.isNotEmpty) 'phoneNumber': phone,
-        if (deviceId != null && deviceId.isNotEmpty) 'deviceId': deviceId,
-        if (deviceTrustToken != null && deviceTrustToken.isNotEmpty)
-          'deviceTrustToken': deviceTrustToken,
-        'provider': provider,
-      });
-
-      final data = Map<String, dynamic>.from(resp.data as Map);
+      final data = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'resolveSocialSession',
+        {
+          if (phone.isNotEmpty) 'phoneNumber': phone,
+          if (deviceId != null && deviceId.isNotEmpty) 'deviceId': deviceId,
+          if (deviceTrustToken != null && deviceTrustToken.isNotEmpty)
+            'deviceTrustToken': deviceTrustToken,
+          'provider': provider,
+        },
+        const Duration(seconds: 20),
+        'asia-south1',
+      );
       final action = data['action'] as String?;
 
       if (action == 'RESTORE_SESSION') {
@@ -567,28 +571,25 @@ class AuthService {
     }
 
     try {
-      final GoogleSignIn googleSignIn = GoogleSignIn(
-        clientId: kIsWeb
-            ? '113634488038-8hsg8je0gp7jbdi2j8ic5cmhnviir3to.apps.googleusercontent.com'
-            : (defaultTargetPlatform == TargetPlatform.iOS
-                ? '113634488038-s869tr34nd75rv4j18s6fv514bk94khd.apps.googleusercontent.com'
-                : null),
-        serverClientId: '113634488038-8hsg8je0gp7jbdi2j8ic5cmhnviir3to.apps.googleusercontent.com',
-        scopes: ['email', 'profile'],
-      );
-      final GoogleSignInAccount? googleUser = await googleSignIn.signIn();
-      if (googleUser == null) {
+      const authChannel = MethodChannel('com.dartnexuslab.swiftride/auth');
+      final googleData = await authChannel.invokeMapMethod<String, dynamic>('signInWithGoogle');
+      if (googleData == null) {
         debugPrint('[AuthService] Google Sign-In cancelled by user');
         return null;
       }
 
-      final GoogleSignInAuthentication googleAuth = await googleUser.authentication;
-      if (googleAuth.idToken == null) {
-        debugPrint('[AuthService] Google Sign-In warning: idToken is null. Check GIDServerClientID configuration.');
+      final idToken = googleData['idToken']?.toString();
+      final accessToken = googleData['accessToken']?.toString();
+      final googleEmail = googleData['email']?.toString();
+      final googleDisplayName = googleData['displayName']?.toString();
+      final googlePhotoUrl = googleData['photoUrl']?.toString();
+
+      if (idToken == null || idToken.isEmpty) {
+        debugPrint('[AuthService] Google Sign-In warning: idToken is null/empty.');
       }
       final OAuthCredential credential = GoogleAuthProvider.credential(
-        accessToken: googleAuth.accessToken,
-        idToken: googleAuth.idToken,
+        accessToken: (accessToken != null && accessToken.isNotEmpty) ? accessToken : null,
+        idToken: idToken,
       );
 
       final userCredential = await auth.signInWithCredential(credential);
@@ -612,8 +613,8 @@ class AuthService {
           ? fullName.trim()
           : (firebaseUser.displayName != null && firebaseUser.displayName!.isNotEmpty
               ? firebaseUser.displayName!
-              : (googleUser.displayName != null && googleUser.displayName!.isNotEmpty
-                  ? googleUser.displayName!
+              : (googleDisplayName != null && googleDisplayName.isNotEmpty
+                  ? googleDisplayName
                   : (firebaseUser.email != null && firebaseUser.email!.contains('@')
                       ? firebaseUser.email!.split('@').first
                       : 'Google User')));
@@ -624,8 +625,8 @@ class AuthService {
         uid: firebaseUser.uid,
         phone: resolvedPhone,
         fullName: resolvedName,
-        email: firebaseUser.email ?? googleUser.email,
-        photoUrl: firebaseUser.photoURL ?? googleUser.photoUrl,
+        email: firebaseUser.email ?? (googleEmail != null && googleEmail.isNotEmpty ? googleEmail : null),
+        photoUrl: firebaseUser.photoURL ?? (googlePhotoUrl != null && googlePhotoUrl.isNotEmpty ? googlePhotoUrl : null),
         authProvider: 'google',
         defaultRole: role,
       );
@@ -864,17 +865,18 @@ class AuthService {
         await _auth?.currentUser?.updatePhotoURL(photoUrl);
       }
       if (Firebase.apps.isNotEmpty) {
-        await FirebaseFunctions.instance
-            .httpsCallable('registerUser')
-            .call(<String, dynamic>{
-              'fullName': newUser.fullName,
-              'phone': newUser.phone,
-              if (newUser.email != null && newUser.email!.isNotEmpty)
-                'email': newUser.email,
-              'role': defaultRole.name,
-              if (authProvider != null && authProvider.isNotEmpty)
-                'authProvider': authProvider,
-            });
+        await CloudFunctionsClient.instance.call<dynamic>(
+          'registerUser',
+          <String, dynamic>{
+            'fullName': newUser.fullName,
+            'phone': newUser.phone,
+            if (newUser.email != null && newUser.email!.isNotEmpty)
+              'email': newUser.email,
+            'role': defaultRole.name,
+            if (authProvider != null && authProvider.isNotEmpty)
+              'authProvider': authProvider,
+          },
+        );
         await _auth?.currentUser?.getIdToken(true);
         debugPrint('[AuthService] User profile and signed claims synchronized');
       }
@@ -908,16 +910,10 @@ class AuthService {
             .any((p) => p.providerId == 'google.com');
         if (isGoogleUser) {
           try {
-            await GoogleSignIn().signOut().timeout(
-              const Duration(milliseconds: 300),
-              onTimeout: () => null,
-            );
-          } catch (_) {}
-          try {
-            await GoogleSignIn().disconnect().timeout(
-              const Duration(milliseconds: 300),
-              onTimeout: () => null,
-            );
+            const authChannel = MethodChannel('com.dartnexuslab.swiftride/auth');
+            await authChannel
+                .invokeMethod('signOutGoogle')
+                .timeout(const Duration(milliseconds: 300), onTimeout: () => null);
           } catch (_) {}
         }
       }
@@ -949,9 +945,10 @@ class AuthService {
       // 2. Invoke server-side deletion Cloud Function if registered
       try {
         if (Firebase.apps.isNotEmpty) {
-          await FirebaseFunctions.instance
-              .httpsCallable('deleteUserAccount')
-              .call(<String, dynamic>{'userId': uid});
+          await CloudFunctionsClient.instance.call<dynamic>(
+            'deleteUserAccount',
+            <String, dynamic>{'userId': uid},
+          );
         }
       } catch (e) {
         debugPrint('[AuthService] deleteUserAccount function notice: $e');

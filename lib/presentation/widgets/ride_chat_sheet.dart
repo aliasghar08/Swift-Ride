@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
+import 'dart:io';
+import '../../services/native/native_media_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/models/chat_message_model.dart';
 import '../../services/ride_chat_service.dart';
@@ -135,23 +136,22 @@ class _RideChatSheetState extends State<RideChatSheet> {
     _scrollToBottom();
   }
 
-  Future<void> _pickAndSendMedia(ImageSource source) async {
+  Future<void> _pickAndSendMedia(String source) async {
     if (_isSending) return;
     try {
-      final picker = ImagePicker();
-      final picked = await picker.pickImage(
+      final path = await NativeMediaService.instance.pickImage(
         source: source,
-        maxWidth: 1600,
-        maxHeight: 1600,
-        imageQuality: 80,
+        maxDimension: 1600,
+        jpegQuality: 80,
       );
-      if (picked == null || !mounted) return;
+      if (path == null || !mounted) return;
 
       setState(() => _isSending = true);
-      final bytes = await picked.readAsBytes();
-      final mimeType = picked.path.endsWith('.png') ? 'image/png' : 'image/jpeg';
-      final fileName = picked.name.isNotEmpty
-          ? picked.name
+      final file = File(path);
+      final bytes = await file.readAsBytes();
+      final mimeType = path.endsWith('.png') ? 'image/png' : 'image/jpeg';
+      final fileName = path.split('/').last.isNotEmpty
+          ? path.split('/').last
           : 'photo_${DateTime.now().millisecondsSinceEpoch}.jpg';
 
       final err = await _chatService.sendMediaMessage(
@@ -225,7 +225,7 @@ class _RideChatSheetState extends State<RideChatSheet> {
                 subtitle: const Text('Snap landmark or vehicle location'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _pickAndSendMedia(ImageSource.camera);
+                  _pickAndSendMedia('camera');
                 },
               ),
               ListTile(
@@ -241,7 +241,7 @@ class _RideChatSheetState extends State<RideChatSheet> {
                 subtitle: const Text('Send a saved photo or screenshot'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _pickAndSendMedia(ImageSource.gallery);
+                  _pickAndSendMedia('gallery');
                 },
               ),
             ],

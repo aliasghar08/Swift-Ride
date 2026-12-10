@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'package:cloud_functions/cloud_functions.dart';
+import '../../services/native/cloud_functions_client.dart';
 import 'package:flutter/foundation.dart';
 import '../../domain/models/ride_model.dart';
 import '../../domain/models/trip_economics_model.dart';
@@ -499,12 +499,13 @@ class PricingMLService {
       if (cloudCallerForTesting != null) {
         response = await cloudCallerForTesting!(payload).timeout(_cloudTimeout);
       } else {
-        final callable =
-            FirebaseFunctions.instance.httpsCallable('predictTripEconomics');
-        final result =
-            await callable.call<dynamic>(payload).timeout(_cloudTimeout);
-        if (result.data is Map) {
-          response = Map<String, dynamic>.from(result.data as Map);
+        final result = await CloudFunctionsClient.instance.call<dynamic>(
+          'predictTripEconomics',
+          payload,
+          _cloudTimeout,
+        );
+        if (result is Map) {
+          response = Map<String, dynamic>.from(result);
         }
       }
 
@@ -586,7 +587,7 @@ class PricingMLService {
     } on TimeoutException catch (e) {
       debugPrint('[PricingMLService] Cloud timeout ($e), using Dart fallback.');
       return baseline;
-    } on FirebaseFunctionsException catch (e) {
+    } on AppFunctionException catch (e) {
       debugPrint(
         '[PricingMLService] Cloud error (${e.code}), using Dart fallback.',
       );

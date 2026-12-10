@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
+import '../../services/native/native_media_service.dart';
 
 import '../../core/provider/custom_provider.dart';
 import '../../core/theme/app_theme.dart';
@@ -32,8 +32,7 @@ class DriverVerificationScreen extends StatefulWidget {
 }
 
 class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
-  final ImagePicker _picker = ImagePicker();
-  final Map<DriverDocumentType, XFile?> _selectedFiles = {};
+  final Map<DriverDocumentType, File?> _selectedFiles = {};
   final Map<DriverDocumentType, bool> _isVerifyingType = {};
   bool _initialized = false;
 
@@ -263,19 +262,19 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
     }
   }
 
-  Future<void> _pickImage(DriverDocumentType type, ImageSource source) async {
+  Future<void> _pickImage(DriverDocumentType type, String source) async {
     try {
-      final picked = await _picker.pickImage(
+      final path = await NativeMediaService.instance.pickImage(
         source: source,
-        maxWidth: 1600,
-        maxHeight: 1600,
-        imageQuality: 85,
+        maxDimension: 1600,
+        jpegQuality: 85,
       );
-      if (picked != null && mounted) {
+      if (path != null && mounted) {
+        final file = File(path);
         setState(() {
-          _selectedFiles[type] = picked;
+          _selectedFiles[type] = file;
         });
-        await _tryAutoExtractFromImage(type, picked);
+        await _tryAutoExtractFromImage(type, file);
       }
     } catch (e) {
       if (mounted) {
@@ -291,7 +290,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
 
   Future<void> _tryAutoExtractFromImage(
     DriverDocumentType type,
-    XFile picked,
+    File picked,
   ) async {
     final docTypeStr = switch (type) {
       DriverDocumentType.cnicFront => 'cnic_front',
@@ -2241,7 +2240,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      localFile.name,
+                      localFile.path.split('/').last,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -2337,7 +2336,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                         child: ElevatedButton.icon(
                           onPressed: isVerifying
                               ? null
-                              : () => _pickImage(type, ImageSource.camera),
+                              : () => _pickImage(type, 'camera'),
                           icon: const Icon(Icons.document_scanner_rounded, size: 16),
                           label: const Text('Re-Scan Document'),
                           style: ElevatedButton.styleFrom(
@@ -2429,7 +2428,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                 child: OutlinedButton.icon(
                   onPressed: isVerifying
                       ? null
-                      : () => _pickImage(type, ImageSource.camera),
+                      : () => _pickImage(type, 'camera'),
                   icon: const Icon(Icons.camera_alt_outlined, size: 18),
                   label: const Text('Camera'),
                   style: OutlinedButton.styleFrom(
@@ -2445,7 +2444,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                 child: OutlinedButton.icon(
                   onPressed: isVerifying
                       ? null
-                      : () => _pickImage(type, ImageSource.gallery),
+                      : () => _pickImage(type, 'gallery'),
                   icon: const Icon(Icons.photo_library_outlined, size: 18),
                   label: const Text('Gallery'),
                   style: OutlinedButton.styleFrom(

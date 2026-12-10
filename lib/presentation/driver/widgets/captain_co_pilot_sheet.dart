@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'package:cloud_functions/cloud_functions.dart';
+import '../../../services/native/cloud_functions_client.dart';
 import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../domain/models/demand_hotspot_model.dart';
@@ -181,13 +181,13 @@ class CaptainCoPilotService {
           raw = await cloudCallerForTesting!(payload)
               .timeout(const Duration(seconds: 5));
         } else {
-          final callable = FirebaseFunctions.instance
-              .httpsCallable('getCaptainCoPilotAdvice');
-          final res = await callable
-              .call<dynamic>(payload)
-              .timeout(const Duration(seconds: 5));
-          if (res.data is Map) {
-            raw = Map<String, dynamic>.from(res.data as Map);
+          final res = await CloudFunctionsClient.instance.call<dynamic>(
+            'getCaptainCoPilotAdvice',
+            payload,
+            const Duration(seconds: 5),
+          );
+          if (res is Map) {
+            raw = Map<String, dynamic>.from(res);
           }
         }
         if (raw != null) {

@@ -30,6 +30,7 @@ target 'Runner' do
   use_frameworks!
 
   pod 'GoogleMaps'
+  pod 'GoogleSignIn'
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
   target 'RunnerTests' do

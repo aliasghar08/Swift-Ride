@@ -3,5 +3,13 @@
 #include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.profile.xcconfig"
 #include? "../Pods/Target Support Files/Pods-Runner/Pods-Runner.profile.xcconfig"
 #include "Generated.xcconfig"
+
+// Xcode Release Archive & App Store Signing Configuration
+PRODUCT_BUNDLE_IDENTIFIER = com.dartnexuslab.swiftride
+DEVELOPMENT_TEAM = AGLL3Q84V3
+CODE_SIGN_STYLE = Automatic
+ENABLE_USER_SCRIPT_SANDBOXING = NO
+ENABLE_BITCODE = NO
+
 // Local, git-ignored Google Maps iOS key (GMS_API_KEY). Included last so it wins.
 #include? "Secrets.xcconfig"

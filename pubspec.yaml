@@ -17,8 +17,6 @@ dependencies:
   google_mobile_ads: ^9.2.0
   gma_mediation_meta: ^1.7.2
   gma_mediation_inmobi: ^2.4.1
-  gma_mediation_liftoffmonetize: ^1.6.0
-  gma_mediation_mintegral: ^2.2.0
 
 dev_dependencies:
   flutter_test:

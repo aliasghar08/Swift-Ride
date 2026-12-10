@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
 typedef StorageUploadTransport = Future<StorageHttpResponse> Function(
@@ -31,8 +32,10 @@ class FirebaseStorageHttpClient {
   FirebaseStorageHttpClient._internal({
     StorageUploadTransport? transport,
     Future<String?> Function()? idTokenProvider,
+    String? Function()? bucketProvider,
   })  : _transport = transport,
-        _idTokenProvider = idTokenProvider;
+        _idTokenProvider = idTokenProvider,
+        _bucketProvider = bucketProvider;
 
   static final FirebaseStorageHttpClient instance =
       FirebaseStorageHttpClient._internal();
@@ -41,18 +44,39 @@ class FirebaseStorageHttpClient {
   factory FirebaseStorageHttpClient.forTesting({
     StorageUploadTransport? transport,
     Future<String?> Function()? idTokenProvider,
+    String? Function()? bucketProvider,
   }) {
     return FirebaseStorageHttpClient._internal(
       transport: transport,
       idTokenProvider: idTokenProvider,
+      bucketProvider: bucketProvider,
     );
   }
 
-  static const String defaultBucket = 'swift-ride-5ab75.appspot.com';
+  static const String defaultBucket = 'swift-ride-5ab75.firebasestorage.app';
 
   final StorageUploadTransport? _transport;
   final Future<String?> Function()? _idTokenProvider;
+  final String? Function()? _bucketProvider;
   HttpClient? _sharedClient;
+
+  /// Resolves the active Firebase Storage bucket from `Firebase.app().options`
+  /// with fallback to [defaultBucket] (`swift-ride-5ab75.firebasestorage.app`).
+  String get resolvedBucket {
+    if (_bucketProvider != null) {
+      final custom = _bucketProvider();
+      if (custom != null && custom.isNotEmpty) return custom;
+    }
+    try {
+      if (Firebase.apps.isNotEmpty) {
+        final configured = Firebase.app().options.storageBucket;
+        if (configured != null && configured.isNotEmpty) {
+          return configured;
+        }
+      }
+    } catch (_) {}
+    return defaultBucket;
+  }
 
   HttpClient get _httpClient =>
       _sharedClient ??= (HttpClient()..idleTimeout = const Duration(seconds: 15));
@@ -66,8 +90,9 @@ class FirebaseStorageHttpClient {
     Duration timeout = const Duration(seconds: 45),
   }) async {
     final encodedName = Uri.encodeComponent(storagePath);
+    final bucket = resolvedBucket;
     final uri = Uri.parse(
-      'https://firebasestorage.googleapis.com/v0/b/$defaultBucket/o?uploadType=media&name=$encodedName',
+      'https://firebasestorage.googleapis.com/v0/b/$bucket/o?uploadType=media&name=$encodedName',
     );
     final headers = await _buildAuthHeaders(contentType: contentType);
 
@@ -111,8 +136,9 @@ class FirebaseStorageHttpClient {
     Duration timeout = const Duration(seconds: 45),
   }) async {
     final encodedName = Uri.encodeComponent(storagePath);
+    final bucket = resolvedBucket;
     final uri = Uri.parse(
-      'https://firebasestorage.googleapis.com/v0/b/$defaultBucket/o?uploadType=media&name=$encodedName',
+      'https://firebasestorage.googleapis.com/v0/b/$bucket/o?uploadType=media&name=$encodedName',
     );
     final headers = await _buildAuthHeaders(contentType: contentType);
 
@@ -146,8 +172,9 @@ class FirebaseStorageHttpClient {
     Duration timeout = const Duration(seconds: 20),
   }) async {
     final encodedName = Uri.encodeComponent(storagePath);
+    final bucket = resolvedBucket;
     final uri = Uri.parse(
-      'https://firebasestorage.googleapis.com/v0/b/$defaultBucket/o/$encodedName',
+      'https://firebasestorage.googleapis.com/v0/b/$bucket/o/$encodedName',
     );
     final headers = await _buildAuthHeaders();
 
@@ -198,10 +225,11 @@ class FirebaseStorageHttpClient {
     } catch (_) {}
 
     final encodedPath = Uri.encodeComponent(storagePath);
+    final bucket = resolvedBucket;
     if (firstToken != null) {
-      return 'https://firebasestorage.googleapis.com/v0/b/$defaultBucket/o/$encodedPath?alt=media&token=$firstToken';
+      return 'https://firebasestorage.googleapis.com/v0/b/$bucket/o/$encodedPath?alt=media&token=$firstToken';
     }
-    return 'https://firebasestorage.googleapis.com/v0/b/$defaultBucket/o/$encodedPath?alt=media';
+    return 'https://firebasestorage.googleapis.com/v0/b/$bucket/o/$encodedPath?alt=media';
   }
 
   Future<Map<String, String>> _buildAuthHeaders({String? contentType}) async {

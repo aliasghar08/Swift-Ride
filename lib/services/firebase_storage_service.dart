@@ -39,7 +39,8 @@ class FirebaseStorageService {
     Map<String, String>? customMetadata,
   }) async {
     if (!_isFirebaseReady) {
-      final simUrl = 'https://firebasestorage.googleapis.com/v0/b/swift-ride-5ab75.appspot.com/o/${Uri.encodeComponent(storagePath)}?alt=media';
+      final bucket = FirebaseStorageHttpClient.instance.resolvedBucket;
+      final simUrl = 'https://firebasestorage.googleapis.com/v0/b/$bucket/o/${Uri.encodeComponent(storagePath)}?alt=media';
       _memoryUrls[storagePath] = simUrl;
       return simUrl;
     }

@@ -117,14 +117,43 @@ void main() {
       expect(capturedMethod, 'POST');
       expect(
         capturedUri.toString(),
-        'https://firebasestorage.googleapis.com/v0/b/swift-ride-5ab75.appspot.com/o?uploadType=media&name=drivers%2Fdrv_1%2Fdocuments%2FCNIC_FRONT.jpg',
+        'https://firebasestorage.googleapis.com/v0/b/swift-ride-5ab75.firebasestorage.app/o?uploadType=media&name=drivers%2Fdrv_1%2Fdocuments%2FCNIC_FRONT.jpg',
       );
       expect(capturedHeaders['Authorization'], 'Firebase firebase_jwt_token');
       expect(capturedHeaders['Content-Type'], 'image/jpeg');
       expect(lastProgress, 1.0);
       expect(
         url,
-        'https://firebasestorage.googleapis.com/v0/b/swift-ride-5ab75.appspot.com/o/drivers%2Fdrv_1%2Fdocuments%2FCNIC_FRONT.jpg?alt=media&token=tok-111',
+        'https://firebasestorage.googleapis.com/v0/b/swift-ride-5ab75.firebasestorage.app/o/drivers%2Fdrv_1%2Fdocuments%2FCNIC_FRONT.jpg?alt=media&token=tok-111',
+      );
+    });
+
+    test('uses dynamic storageBucket when provided and formats .firebasestorage.app URLs', () async {
+      late Uri capturedUri;
+      final client = FirebaseStorageHttpClient.forTesting(
+        bucketProvider: () => 'custom-project.firebasestorage.app',
+        idTokenProvider: () async => 'tok',
+        transport: (method, uri, headers, bytes) async {
+          capturedUri = uri;
+          return StorageHttpResponse(
+            statusCode: 200,
+            body: jsonEncode({'downloadTokens': 'tok-abc'}),
+          );
+        },
+      );
+
+      final url = await client.uploadBytes(
+        storagePath: 'users/u_2/avatar.jpg',
+        bytes: Uint8List.fromList([7, 8, 9]),
+      );
+
+      expect(
+        capturedUri.toString(),
+        'https://firebasestorage.googleapis.com/v0/b/custom-project.firebasestorage.app/o?uploadType=media&name=users%2Fu_2%2Favatar.jpg',
+      );
+      expect(
+        url,
+        'https://firebasestorage.googleapis.com/v0/b/custom-project.firebasestorage.app/o/users%2Fu_2%2Favatar.jpg?alt=media&token=tok-abc',
       );
     });
 
@@ -145,7 +174,7 @@ void main() {
       expect(capturedMethod, 'DELETE');
       expect(
         capturedUri.toString(),
-        'https://firebasestorage.googleapis.com/v0/b/swift-ride-5ab75.appspot.com/o/users%2Fu_1%2Favatar.jpg',
+        'https://firebasestorage.googleapis.com/v0/b/swift-ride-5ab75.firebasestorage.app/o/users%2Fu_1%2Favatar.jpg',
       );
     });
   });

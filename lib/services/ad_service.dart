@@ -5,9 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:gma_mediation_inmobi/gma_mediation_inmobi.dart';
-import 'package:gma_mediation_liftoffmonetize/gma_mediation_liftoffmonetize.dart';
 import 'package:gma_mediation_meta/gma_mediation_meta.dart';
-import 'package:gma_mediation_mintegral/gma_mediation_mintegral.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../domain/models/ride_status.dart';
 import '../domain/models/user_role.dart';
@@ -373,20 +371,11 @@ class AdService {
       debugPrint('[AdService] RequestConfiguration update skipped: $e');
     }
 
-    // Liftoff Monetize (Vungle) exposes explicit GDPR/CCPA consent flags in Dart.
-    try {
-      final liftoff = GmaMediationLiftoffmonetize();
-      await liftoff.setGDPRStatus(true, '1.0');
-      await liftoff.setCCPAStatus(true);
-    } catch (e) {
-      debugPrint('[AdService] Liftoff consent configuration skipped: $e');
-    }
-
-    // Meta Audience Network, InMobi, and Mintegral adapters sync consent/ATT
+    // Meta Audience Network and InMobi adapters sync consent/ATT
     // natively via the GMA SDK & UMP; instantiate markers to retain adapter bindings.
     debugPrint(
       '[AdService] Mediation adapters bound: '
-      '$GmaMediationMeta, $GmaMediationInMobi, $GmaMediationMintegral',
+      '$GmaMediationMeta, $GmaMediationInMobi',
     );
   }
 

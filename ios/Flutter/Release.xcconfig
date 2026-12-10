@@ -6,7 +6,7 @@
 
 // Xcode Release Archive & App Store Signing Configuration
 PRODUCT_BUNDLE_IDENTIFIER = com.dartnexuslab.swiftride
-DEVELOPMENT_TEAM = AGLL3Q84V3
+DEVELOPMENT_TEAM = PWQP27LSAK
 CODE_SIGN_STYLE = Automatic
 ENABLE_USER_SCRIPT_SANDBOXING = NO
 ENABLE_BITCODE = NO

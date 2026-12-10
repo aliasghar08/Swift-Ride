@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swiftride/presentation/common/prominent_disclosure_dialog.dart';
@@ -102,6 +103,38 @@ void main() {
         PermissionDisclosures.backgroundLocationMessage,
         contains('real-time trip navigation'),
       );
+    });
+
+    testWidgets(
+        'iOS Guideline 5.1.1(iv): renders no Not Now/Skip button and Continue invokes OS prompt',
+        (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        var osPromptCalls = 0;
+        bool? result;
+        await tester.pumpWidget(host(() async {
+          osPromptCalls++;
+          return true;
+        }, (r) => result = r));
+
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('prominent_disclosure_dialog')), findsOneWidget);
+        expect(find.byKey(const Key('prominent_disclosure_not_now')), findsNothing);
+        expect(find.text('Not Now'), findsNothing);
+        expect(find.text('Skip'), findsNothing);
+        expect(find.text('Cancel'), findsNothing);
+        expect(find.byKey(const Key('prominent_disclosure_continue')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('prominent_disclosure_continue')));
+        await tester.pumpAndSettle();
+
+        expect(osPromptCalls, 1);
+        expect(result, isTrue);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
   });
 }

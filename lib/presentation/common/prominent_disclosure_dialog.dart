@@ -81,6 +81,7 @@ class _ProminentDisclosureDialogState extends State<ProminentDisclosureDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final isIos = defaultTargetPlatform == TargetPlatform.iOS;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final textMain = isDark ? Colors.white : const Color(0xFF0F172A);
     final textMuted = isDark ? Colors.white70 : const Color(0xFF475569);
@@ -151,12 +152,13 @@ class _ProminentDisclosureDialogState extends State<ProminentDisclosureDialog> {
         ),
         actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
         actions: [
-          TextButton(
-            key: const Key('prominent_disclosure_not_now'),
-            onPressed:
-                _requesting ? null : () => Navigator.of(context).pop(false),
-            child: Text('Not Now', style: TextStyle(color: textMuted)),
-          ),
+          if (!isIos)
+            TextButton(
+              key: const Key('prominent_disclosure_not_now'),
+              onPressed:
+                  _requesting ? null : () => Navigator.of(context).pop(false),
+              child: Text('Not Now', style: TextStyle(color: textMuted)),
+            ),
           ElevatedButton(
             key: const Key('prominent_disclosure_continue'),
             onPressed: _requesting ? null : _handleContinue,
@@ -201,6 +203,8 @@ class PermissionDisclosures {
       'driver accepts your request, arrives at pickup, or when a safety (SOS) '
       'alert is raised.';
 
+  static const String _fgLocationAskedKey = 'ios_fg_location_asked_v1';
+  static const String _bgLocationAskedKey = 'ios_bg_location_asked_v1';
   static bool _locationPromptInFlight = false;
 
   /// Ensures foreground ("while using the app") location permission.
@@ -221,6 +225,15 @@ class PermissionDisclosures {
     // No native location platform (e.g. headless tests): nothing to prompt.
     if (status == null) return false;
     if (!context.mounted || _locationPromptInFlight) return false;
+
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      final storage = NativeStorageService();
+      if (await storage.getBool(_fgLocationAskedKey) == true) {
+        return false;
+      }
+      await storage.setBool(_fgLocationAskedKey, true);
+      if (!context.mounted) return false;
+    }
 
     _locationPromptInFlight = true;
     try {
@@ -255,6 +268,15 @@ class PermissionDisclosures {
     // No native platform (e.g. headless tests): nothing to prompt.
     if (status == null) return false;
     if (!context.mounted) return false;
+
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      final storage = NativeStorageService();
+      if (await storage.getBool(_bgLocationAskedKey) == true) {
+        return false;
+      }
+      await storage.setBool(_bgLocationAskedKey, true);
+      if (!context.mounted) return false;
+    }
 
     return ProminentDisclosureDialog.show(
       context,

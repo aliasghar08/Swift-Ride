@@ -4,8 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:gma_mediation_applovin/gma_mediation_applovin.dart';
 import 'package:gma_mediation_inmobi/gma_mediation_inmobi.dart';
+import 'package:gma_mediation_liftoffmonetize/gma_mediation_liftoffmonetize.dart';
 import 'package:gma_mediation_meta/gma_mediation_meta.dart';
+import 'package:gma_mediation_mintegral/gma_mediation_mintegral.dart';
+import 'package:gma_mediation_moloco/gma_mediation_moloco.dart';
+import 'package:gma_mediation_pangle/gma_mediation_pangle.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../domain/models/ride_status.dart';
 import '../domain/models/user_role.dart';
@@ -371,11 +376,32 @@ class AdService {
       debugPrint('[AdService] RequestConfiguration update skipped: $e');
     }
 
-    // Meta Audience Network and InMobi adapters sync consent/ATT
-    // natively via the GMA SDK & UMP; instantiate markers to retain adapter bindings.
+    // Liftoff Monetize (Vungle) exposes explicit GDPR/CCPA consent flags in Dart.
+    try {
+      final liftoff = GmaMediationLiftoffmonetize();
+      await liftoff.setGDPRStatus(true, '1.0');
+      await liftoff.setCCPAStatus(true);
+    } catch (e) {
+      debugPrint('[AdService] Liftoff consent configuration skipped: $e');
+    }
+
+    // AppLovin exposes explicit user consent and CCPA DoNotSell flags in Dart.
+    try {
+      final applovin = GmaMediationApplovin();
+      final hasConsent = !Platform.isIOS || isIosTrackingAuthorized;
+      await applovin.setHasUserConsent(hasConsent);
+      await applovin.setDoNotSell(false);
+    } catch (e) {
+      debugPrint('[AdService] AppLovin consent configuration skipped: $e');
+    }
+
+    // Meta Audience Network, InMobi, Mintegral, Pangle, and Moloco adapters sync
+    // consent/ATT natively via the GMA SDK & UMP; reference classes to retain bindings.
     debugPrint(
       '[AdService] Mediation adapters bound: '
-      '$GmaMediationMeta, $GmaMediationInMobi',
+      '$GmaMediationMeta, $GmaMediationInMobi, $GmaMediationLiftoffmonetize, '
+      '$GmaMediationMintegral, $GmaMediationPangle, $GmaMediationMoloco, '
+      '$GmaMediationApplovin',
     );
   }
 

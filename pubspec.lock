@@ -200,6 +200,14 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
+  gma_mediation_applovin:
+    dependency: "direct main"
+    description:
+      name: gma_mediation_applovin
+      sha256: "4840c0c5a1c4656b155644fa28e929508ba6adcf273d42f8de05147e575de69f"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.7.0"
   gma_mediation_inmobi:
     dependency: "direct main"
     description:
@@ -208,6 +216,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.4.1"
+  gma_mediation_liftoffmonetize:
+    dependency: "direct main"
+    description:
+      name: gma_mediation_liftoffmonetize
+      sha256: "6ba667d43396467cbe0c040b3c4ed0f9823f43e6d6ace52638287fb37b17f38d"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.6.0"
   gma_mediation_meta:
     dependency: "direct main"
     description:
@@ -216,6 +232,30 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.7.2"
+  gma_mediation_mintegral:
+    dependency: "direct main"
+    description:
+      name: gma_mediation_mintegral
+      sha256: "5205b05093262843c7e6f0a30e52a7097162b0909aa6808b400960394e8f5dee"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.2.0"
+  gma_mediation_moloco:
+    dependency: "direct main"
+    description:
+      name: gma_mediation_moloco
+      sha256: ba14463759cd4fc3630281118751f05b048feb4b930224e5a98548e6131bfa34
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.9.0"
+  gma_mediation_pangle:
+    dependency: "direct main"
+    description:
+      name: gma_mediation_pangle
+      sha256: dcaf9b07430e73ee4ffbcbc5ccb6c37916f7c1ab32e37d2b6177405b340c63fe
+      url: "https://pub.dev"
+    source: hosted
+    version: "4.3.1"
   google_mobile_ads:
     dependency: "direct main"
     description:

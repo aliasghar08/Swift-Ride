@@ -135,7 +135,7 @@ class _AdBannerWidgetState extends State<AdBannerWidget>
       _bannerAd = BannerAd(
         adUnitId: unitId,
         size: size,
-        request: const AdRequest(),
+        request: AdService.instance.buildAdRequest(),
         listener: BannerAdListener(
           onAdLoaded: (ad) {
             debugPrint('[AdBannerWidget] Banner ad loaded successfully (${ad.responseInfo?.responseId}). Rendering widget.');
@@ -215,7 +215,7 @@ class _AdBannerWidgetState extends State<AdBannerWidget>
       nextAd = BannerAd(
         adUnitId: unitId,
         size: size,
-        request: const AdRequest(),
+        request: AdService.instance.buildAdRequest(),
         listener: BannerAdListener(
           onAdLoaded: (ad) {
             debugPrint('[AdBannerWidget] Rotated banner ad loaded successfully (${ad.responseInfo?.responseId}).');

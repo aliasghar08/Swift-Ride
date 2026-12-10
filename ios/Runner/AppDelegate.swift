@@ -527,12 +527,11 @@ import Network
     let center = NotificationCenter.default
     let handleActive: (Notification) -> Void = { [weak self] _ in
       guard let self = self else { return }
-      guard !self.attRequestedOnce else {
+      if ATTrackingManager.trackingAuthorizationStatus != .notDetermined {
         self.clearAttObservers()
         return
       }
-      if self.hasActiveKeyWindow() {
-        self.clearAttObservers()
+      if self.hasActiveKeyWindow() && !self.attRequestInFlight {
         self.requestTrackingIfNeeded(completion: nil)
       }
     }
@@ -562,6 +561,12 @@ import Network
     if current != .notDetermined {
       let statusStr = Self.attStatusString(current)
       NSLog("[ATT] status=%ld (%@)", current.rawValue, statusStr)
+      clearAttObservers()
+      let callbacks = attPendingCompletions
+      attPendingCompletions.removeAll()
+      for cb in callbacks {
+        cb(statusStr)
+      }
       completion?(statusStr)
       return
     }
@@ -577,12 +582,10 @@ import Network
       guard let self = self else { return }
       guard !self.attRequestInFlight else { return }
       self.attRequestInFlight = true
-      self.attRequestedOnce = true
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
         guard let self = self else { return }
         guard UIApplication.shared.applicationState == .active, self.hasActiveKeyWindow() else {
           self.attRequestInFlight = false
-          self.attRequestedOnce = false
           self.registerAttLifecycleObservers()
           return
         }
@@ -592,6 +595,13 @@ import Network
             let statusStr = Self.attStatusString(status)
             guard let self = self else { return }
             self.attRequestInFlight = false
+            if status == .notDetermined {
+              // Competing system alert was active; keep observer alive to retry on next becomeActive
+              self.attRequestedOnce = false
+              self.registerAttLifecycleObservers()
+              return
+            }
+            self.attRequestedOnce = true
             self.clearAttObservers()
             let callbacks = self.attPendingCompletions
             self.attPendingCompletions.removeAll()

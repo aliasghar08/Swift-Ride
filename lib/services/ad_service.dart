@@ -208,6 +208,45 @@ class AdService {
     'com.dartnexuslab.swiftride/att',
   );
 
+  Future<String>? _attFuture;
+
+  bool get isIosTrackingAuthorized => _lastAttStatus == 'authorized';
+
+  AdRequest buildAdRequest() {
+    try {
+      if (!kIsWeb && Platform.isIOS) {
+        return AdRequest(nonPersonalizedAds: !isIosTrackingAuthorized);
+      }
+    } catch (_) {}
+    return const AdRequest();
+  }
+
+  /// Ensures iOS ATT has resolved (or timed out safely) before competing
+  /// system permission prompts like Location are presented.
+  Future<String> ensureIosAttCompleted() async {
+    if (kIsWeb || NativeStorageService.isTestEnvironment) {
+      return 'test_bypass';
+    }
+    try {
+      if (!Platform.isIOS) return 'not_ios';
+    } catch (_) {
+      return 'not_ios';
+    }
+    if (_lastAttStatus != null &&
+        _lastAttStatus != 'notDetermined' &&
+        _lastAttStatus != 'unknown') {
+      return _lastAttStatus!;
+    }
+    _attFuture ??= requestIosTrackingAuthorization();
+    try {
+      return await _attFuture!;
+    } finally {
+      if (_lastAttStatus == 'notDetermined' || _lastAttStatus == 'unknown') {
+        _attFuture = null;
+      }
+    }
+  }
+
   /// Requests iOS AppTrackingTransparency authorization via native channel
   /// strictly before AdMob initialization. Bypasses cleanly in tests and non-iOS.
   Future<String> requestIosTrackingAuthorization() async {
@@ -355,8 +394,8 @@ class AdService {
     try {
       if (!Platform.isAndroid && !Platform.isIOS) return;
       if (Platform.isIOS) {
-        final attStatus = await requestIosTrackingAuthorization();
-        debugPrint('[AdService] iOS ATT resolved before MobileAds.initialize(): $attStatus');
+        final attStatus = await ensureIosAttCompleted();
+        debugPrint('[AdService] iOS ATT resolved before MobileAds.initialize(): $attStatus (nonPersonalizedAds=${!isIosTrackingAuthorized})');
       }
       debugPrint('[AdService] Configuring mediation consent & starting MobileAds initialization...');
       await _configureMediationConsent();
@@ -406,7 +445,7 @@ class AdService {
       prewarmAd = BannerAd(
         adUnitId: unitId,
         size: size,
-        request: const AdRequest(),
+        request: buildAdRequest(),
         listener: BannerAdListener(
           onAdLoaded: (ad) {
             debugPrint('[AdService] Pre-warmed banner ad loaded successfully (${ad.responseInfo?.responseId}).');
@@ -461,7 +500,7 @@ class AdService {
       late final NativeAd prewarmAd;
       prewarmAd = NativeAd(
         adUnitId: nativeAdUnitId,
-        request: const AdRequest(),
+        request: buildAdRequest(),
         nativeAdOptions: defaultNativeAdOptions,
         nativeTemplateStyle: buildNativeTemplateStyle(
           templateType: TemplateType.small,

@@ -111,7 +111,7 @@ class _NativeAdCardWidgetState extends State<NativeAdCardWidget> {
 
       _nativeAd = NativeAd(
         adUnitId: unitId,
-        request: const AdRequest(),
+        request: AdService.instance.buildAdRequest(),
         nativeAdOptions: AdService.defaultNativeAdOptions,
         nativeTemplateStyle: AdService.buildNativeTemplateStyle(
           templateType: widget.templateType,

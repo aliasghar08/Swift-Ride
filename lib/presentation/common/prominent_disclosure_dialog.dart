@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../core/provider/custom_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/location_provider.dart';
+import '../../services/ad_service.dart';
 import '../../services/native/native_storage_service.dart';
 
 /// Google Play "Prominent Disclosure & Consent" dialog.
@@ -209,6 +211,10 @@ class PermissionDisclosures {
     BuildContext context, {
     bool asDriver = false,
   }) async {
+    if (!kIsWeb && Platform.isIOS) {
+      await AdService.instance.ensureIosAttCompleted();
+      if (!context.mounted) return false;
+    }
     final loc = CustomChangeNotifierProvider.read<LocationProvider>(context);
     final status = await loc.permissionStatus();
     if (status == true) return true;

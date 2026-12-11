@@ -1,6 +1,5 @@
 import 'dart:io' show Platform;
 import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -8,6 +7,7 @@ import '../../core/provider/custom_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/location_provider.dart';
 import '../../services/ad_service.dart';
+import '../../services/native/native_push_service.dart';
 import '../../services/native/native_storage_service.dart';
 
 /// Google Play "Prominent Disclosure & Consent" dialog.
@@ -299,11 +299,9 @@ class PermissionDisclosures {
   /// the location flow. Shown at most once; later enabling is via Settings.
   static Future<bool> ensureNotifications(BuildContext context) async {
     if (kIsWeb || Firebase.apps.isEmpty) return false;
-    final messaging = FirebaseMessaging.instance;
+    final push = NativePushService.instance;
     try {
-      final settings = await messaging.getNotificationSettings();
-      if (settings.authorizationStatus == AuthorizationStatus.authorized ||
-          settings.authorizationStatus == AuthorizationStatus.provisional) {
+      if (await push.hasPermission()) {
         return true;
       }
     } catch (_) {}
@@ -320,17 +318,7 @@ class PermissionDisclosures {
       title: 'Stay Updated on Your Ride',
       message: notificationsMessage,
       onContinue: () async {
-        try {
-          final s = await messaging.requestPermission(
-            alert: true,
-            badge: true,
-            sound: true,
-          );
-          return s.authorizationStatus == AuthorizationStatus.authorized ||
-              s.authorizationStatus == AuthorizationStatus.provisional;
-        } catch (_) {
-          return false;
-        }
+        return push.requestPermission();
       },
     );
   }

@@ -457,5 +457,65 @@ void main() {
       expect(scopedBlueArea.isCityLocked, isTrue);
       expect(scopedBlueArea.targetCity, 'Islamabad');
     });
+
+    test('Bounded forward geocode parser resolves unindexed ROOFTOP / RANGE_INTERPOLATED house numbers in currentCity', () {
+      final service = MapService();
+      final parsed = service.parseForwardGeocodeResults(
+        {
+          'results': [
+            {
+              'place_id': 'geo_house_19',
+              'formatted_address': 'House 19, Usmania Road, Jhang, Pakistan',
+              'geometry': {
+                'location_type': 'RANGE_INTERPOLATED',
+                'location': {'lat': 31.2740, 'lng': 72.3300},
+              },
+            },
+            {
+              'place_id': 'geo_far_away',
+              'formatted_address': 'House 19, Usmania Road, Lahore, Pakistan',
+              'geometry': {
+                'location_type': 'ROOFTOP',
+                'location': {'lat': 31.5204, 'lng': 74.3587},
+              },
+            },
+          ],
+        },
+        near: const LatLng(31.2785, 72.3317),
+      );
+
+      expect(parsed.length, 1);
+      expect(parsed.first.placeId, 'geo_house_19');
+      expect(parsed.first.mainText, 'House 19');
+      expect(parsed.first.secondaryText, 'Usmania Road, Jhang');
+      expect(parsed.first.coordinates, isNotNull);
+    });
+
+    test('Preserves house/plot search detection and macro currentArea scoping alongside display formatter', () {
+      for (final query in ['Plot 757 A', '757 A', 'House 14', 'H.No 14']) {
+        final scoped = MapService.buildScopedSearchQuery(
+          query,
+          currentCity: 'Jhang',
+          currentArea: 'Satellite Town',
+        );
+        expect(scoped.isHouseOrPlotQuery, isTrue, reason: 'Failed for $query');
+        expect(scoped.rawQuery, query);
+      }
+
+      // Searching Block Y while standing in Satellite Town must keep macro area only
+      final scopedBlockY = MapService.buildScopedSearchQuery(
+        'House 8 Block Y',
+        currentCity: 'Jhang',
+        currentArea: 'Satellite Town',
+      );
+      expect(scopedBlockY.isHouseOrPlotQuery, isTrue);
+      expect(scopedBlockY.rawQuery, 'House 8 Block Y');
+      expect(scopedBlockY.scopedQuery.contains('A Block'), isFalse);
+
+      expect(
+        MapService.formatAddressForDisplay('House 14, Street 4, Block Y, Satellite Town, Jhang'),
+        'House 14, Street 4, Y Block, Satellite Town, Jhang',
+      );
+    });
   });
 }

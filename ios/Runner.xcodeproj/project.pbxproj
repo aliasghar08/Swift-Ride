@@ -24,6 +24,7 @@
 		A110000C2ED2DC5600515810 /* IosMapPoiService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A110000B2ED2DC5600515810 /* IosMapPoiService.swift */; };
 		A11000132ED2DC5600515810 /* IosMediaService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000122ED2DC5600515810 /* IosMediaService.swift */; };
 		A11000152ED2DC5600515810 /* IosAuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000142ED2DC5600515810 /* IosAuthService.swift */; };
+		A11000172ED2DC5600515810 /* IosPushService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000162ED2DC5600515810 /* IosPushService.swift */; };
 		A11000112ED2DC5600515810 /* IosGeocodingHarnessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000102ED2DC5600515810 /* IosGeocodingHarnessTests.swift */; };
 		C4391E54D71FBB2FA57F48E8 /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BEB21FE30A6CADC4E423128D /* Pods_Runner.framework */; };
 		D874B798A980E40D284BD417 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 15302F93BC5BF4278801DA75 /* GoogleService-Info.plist */; };
@@ -81,6 +82,7 @@
 		A110000B2ED2DC5600515810 /* IosMapPoiService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IosMapPoiService.swift; sourceTree = "<group>"; };
 		A11000122ED2DC5600515810 /* IosMediaService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IosMediaService.swift; sourceTree = "<group>"; };
 		A11000142ED2DC5600515810 /* IosAuthService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IosAuthService.swift; sourceTree = "<group>"; };
+		A11000162ED2DC5600515810 /* IosPushService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IosPushService.swift; sourceTree = "<group>"; };
 		A11000102ED2DC5600515810 /* IosGeocodingHarnessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosGeocodingHarnessTests.swift; sourceTree = "<group>"; };
 		BEB21FE30A6CADC4E423128D /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		DD8EA650DA6588171CD9C89D /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -169,6 +171,7 @@
 				A110000B2ED2DC5600515810 /* IosMapPoiService.swift */,
 				A11000122ED2DC5600515810 /* IosMediaService.swift */,
 				A11000142ED2DC5600515810 /* IosAuthService.swift */,
+				A11000162ED2DC5600515810 /* IosPushService.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -439,6 +442,7 @@
 				A110000C2ED2DC5600515810 /* IosMapPoiService.swift in Sources */,
 				A11000132ED2DC5600515810 /* IosMediaService.swift in Sources */,
 				A11000152ED2DC5600515810 /* IosAuthService.swift in Sources */,
+				A11000172ED2DC5600515810 /* IosPushService.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);

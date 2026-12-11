@@ -55,6 +55,7 @@ class RideChatService {
         .doc(rideId)
         .collection('messages')
         .orderBy('createdAt', descending: false)
+        .limitToLast(100)
         .snapshots()
         .map((snap) => snap.docs
             .map((doc) => ChatMessageModel.fromMap(doc.data(), doc.id))

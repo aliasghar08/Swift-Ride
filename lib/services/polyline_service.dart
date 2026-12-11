@@ -1,4 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'native_map_service.dart';
+
+List<LatLng> _decodePolylineIsolate(String encoded) =>
+    PolylineService.decodePolyline(encoded);
 
 /// In-house zero-dependency Google Polyline Algorithm implementation.
 /// Encodes and decodes coordinates to/from Google's encoded polyline format.
@@ -39,6 +43,16 @@ class PolylineService {
     }
 
     return poly;
+  }
+
+  /// Decodes an encoded polyline string, offloading to a background isolate via
+  /// [compute] when [encoded] exceeds 600 characters (~300+ vertices) so
+  /// budget quad-core CPUs never drop frames during route previews.
+  static Future<List<LatLng>> decodePolylineAsync(String encoded) {
+    if (encoded.length <= 600) {
+      return Future.value(decodePolyline(encoded));
+    }
+    return compute(_decodePolylineIsolate, encoded);
   }
 
   /// Encodes a list of [LatLng] points into a compressed polyline string.

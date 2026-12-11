@@ -574,6 +574,7 @@ class FirestoreRideService {
         .where('rideId', isEqualTo: rideId)
         .where('status', isEqualTo: 'PENDING')
         .orderBy('counterFare', descending: false)
+        .limit(25)
         .snapshots()
         .map((querySnap) {
       final offers = <RideOffer>[];
@@ -874,6 +875,7 @@ class FirestoreRideService {
     return fs
         .collection(AppConstants.demandHotspotsCollection)
         .where('expiresAt', isGreaterThan: Timestamp.now())
+        .limit(30)
         .snapshots()
         .map((snap) {
           final list = <DemandHotspot>[];

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'dart:io';
 import '../../services/native/native_media_service.dart';
+import '../../core/services/runtime_device_profiler.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/models/chat_message_model.dart';
 import '../../services/ride_chat_service.dart';
@@ -447,6 +448,24 @@ class _RideChatSheetState extends State<RideChatSheet> {
                                   child: Image.network(
                                     msg.mediaUrl!,
                                     fit: BoxFit.cover,
+                                    cacheWidth: (240 *
+                                            MediaQuery.devicePixelRatioOf(context).clamp(
+                                              1.0,
+                                              RuntimeDeviceProfiler.instance.tier ==
+                                                      DevicePerformanceTier.survival
+                                                  ? 1.5
+                                                  : 2.0,
+                                            ))
+                                        .round(),
+                                    cacheHeight: (200 *
+                                            MediaQuery.devicePixelRatioOf(context).clamp(
+                                              1.0,
+                                              RuntimeDeviceProfiler.instance.tier ==
+                                                      DevicePerformanceTier.survival
+                                                  ? 1.5
+                                                  : 2.0,
+                                            ))
+                                        .round(),
                                     loadingBuilder: (ctx, child, progress) {
                                       if (progress == null) return child;
                                       return Container(

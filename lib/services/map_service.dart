@@ -774,6 +774,199 @@ class MapService {
     return cleaned.trim();
   }
 
+  /// Pure presentation-layer formatter that arranges any resolved address into strict
+  /// 5-slot international hierarchical order right before display:
+  /// `[Plot/House], [Street], [<Id> Block], [Area], [City]`.
+  /// Does not alter upstream search detection, GeoGuard, or `LocationProvider.currentArea`.
+  static String formatAddressForDisplay(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty ||
+        trimmed.startsWith('Location (') ||
+        trimmed.startsWith('Pinned Spot') ||
+        trimmed == 'Pinned Location' ||
+        trimmed == 'Current Location' ||
+        trimmed.startsWith('Coordinates:')) {
+      return trimmed;
+    }
+
+    var cleaned = cleanSublocalityRepetitions(trimmed)
+        .replaceAll(RegExp(r'\b\d{5}\b'), '')
+        .replaceAll(RegExp(r',\s*Pakistan$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'^\s*Pakistan\s*,?', caseSensitive: false), '')
+        .trim();
+
+    final rawParts = cleaned
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) =>
+            e.isNotEmpty &&
+            e.toLowerCase() != 'unnamed road' &&
+            e.toLowerCase() != 'block' &&
+            e.toLowerCase() != 'pakistan')
+        .toList();
+
+    if (rawParts.isEmpty) return trimmed;
+
+    String slot1Plot = '';
+    String slot2Street = '';
+    String slot3Block = '';
+    final List<String> areaParts = [];
+    String slot5City = '';
+    bool hasNearPrefix = false;
+
+    final plusCodeRx = RegExp(r'^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4}$', caseSensitive: false);
+    final explicitPlotRx = RegExp(r'^(Plot|House|H\.?\s*No\.?|Flat|Shop|Unit|Apt|Apartment|Suite)\s+(.+)$', caseSensitive: false);
+    final barePlotRx = RegExp(r'^(?!\d{5}$)\d{1,4}(?:[-/][A-Za-z0-9]{1,3}|[A-Za-z]|\s+[A-Za-z])?$');
+    final streetRx = RegExp(r'\b(road|rd|street|st|gali|lane|ln|avenue|ave|belt|boulevard|blvd|chowk|bazar|bazaar|kucha|path|way|drive|dr|highway|expressway)\b|^(?:street|st|gali|lane)\s+\d+', caseSensitive: false);
+    final mergedAreaBlockEndRx = RegExp(r'^(.*?)\s+(?:Block[-\s]+([A-Za-z0-9]{1,3})|([A-Za-z0-9]{1,3})[-\s]+Block)$', caseSensitive: false);
+    final mergedBlockAreaStartRx = RegExp(r'^(?:Block[-\s]+([A-Za-z0-9]{1,3})|([A-Za-z0-9]{1,3})[-\s]+Block)\s+(.+)$', caseSensitive: false);
+    final standaloneBlockRx = RegExp(r'^(?:Block[-\s]+([A-Za-z0-9]{1,3})|([A-Za-z0-9]{1,3})[-\s]+Block)$', caseSensitive: false);
+    final phaseSectorRx = RegExp(r'^(?:Phase|Sector)\s+[A-Za-z0-9-]+$', caseSensitive: false);
+    final knownMacroAreas = {'satellite town', 'civil lines', 'police lines', 'jhang sadar', 'jhang city', 'model town', 'gulberg', 'johar town', 'dha', 'bahria town'};
+
+    String formatBlockId(String id) {
+      final up = id.trim().toUpperCase();
+      return '$up Block';
+    }
+
+    for (int i = 0; i < rawParts.length; i++) {
+      var part = rawParts[i];
+
+      if (i == 0 && RegExp(r'^Near\s+', caseSensitive: false).hasMatch(part)) {
+        hasNearPrefix = true;
+        part = part.replaceFirst(RegExp(r'^Near\s+', caseSensitive: false), '').trim();
+      }
+
+      // Check city at end or known Pakistani city
+      final lower = part.toLowerCase();
+      if (i == rawParts.length - 1 && CoordinateParser.pakistanCities.containsKey(lower)) {
+        slot5City = toTitleCase(part);
+        continue;
+      }
+
+      // Check standalone block
+      final sbMatch = standaloneBlockRx.firstMatch(part);
+      if (sbMatch != null) {
+        final id = sbMatch.group(1) ?? sbMatch.group(2) ?? '';
+        if (id.isNotEmpty && slot3Block.isEmpty) {
+          slot3Block = formatBlockId(id);
+        }
+        continue;
+      }
+
+      // Check Phase / Sector
+      if (phaseSectorRx.hasMatch(part) && slot3Block.isEmpty) {
+        slot3Block = toTitleCase(part);
+        continue;
+      }
+
+      // Check merged "[Area] Block [X]" or "[Area] [X] Block"
+      final mbEnd = mergedAreaBlockEndRx.firstMatch(part);
+      if (mbEnd != null) {
+        final areaPart = (mbEnd.group(1) ?? '').trim();
+        final id = mbEnd.group(2) ?? mbEnd.group(3) ?? '';
+        if (id.isNotEmpty && slot3Block.isEmpty) {
+          slot3Block = formatBlockId(id);
+        }
+        if (areaPart.isNotEmpty &&
+            areaPart.toLowerCase() != slot5City.toLowerCase() &&
+            !areaParts.any((a) => a.toLowerCase() == areaPart.toLowerCase())) {
+          areaParts.add(toTitleCase(areaPart));
+        }
+        continue;
+      }
+
+      // Check merged "Block [X] [Area]" or "[X] Block [Area]"
+      final mbStart = mergedBlockAreaStartRx.firstMatch(part);
+      if (mbStart != null) {
+        final id = mbStart.group(1) ?? mbStart.group(2) ?? '';
+        final areaPart = (mbStart.group(3) ?? '').trim();
+        if (id.isNotEmpty && slot3Block.isEmpty) {
+          slot3Block = formatBlockId(id);
+        }
+        if (areaPart.isNotEmpty &&
+            areaPart.toLowerCase() != slot5City.toLowerCase() &&
+            !areaParts.any((a) => a.toLowerCase() == areaPart.toLowerCase())) {
+          areaParts.add(toTitleCase(areaPart));
+        }
+        continue;
+      }
+
+      // Check Slot 1: Explicit Plot/House/Flat/Shop/Unit or bare plot number or Plus Code
+      final expMatch = explicitPlotRx.firstMatch(part);
+      if (expMatch != null && slot1Plot.isEmpty) {
+        var prefix = expMatch.group(1)!.toLowerCase();
+        if (prefix.startsWith('h')) {
+          prefix = 'House';
+        } else if (prefix.startsWith('plot')) {
+          prefix = 'Plot';
+        } else {
+          prefix = toTitleCase(prefix);
+        }
+        slot1Plot = '$prefix ${expMatch.group(2)!.trim()}';
+        continue;
+      }
+      if (i == 0 && barePlotRx.hasMatch(part) && slot1Plot.isEmpty) {
+        slot1Plot = 'Plot $part';
+        continue;
+      }
+      if (plusCodeRx.hasMatch(part) && slot1Plot.isEmpty) {
+        slot1Plot = part.toUpperCase();
+        continue;
+      }
+
+      // Check Slot 2: Street
+      if (streetRx.hasMatch(part) && slot2Street.isEmpty) {
+        slot2Street = toTitleCase(part);
+        continue;
+      }
+
+      // Remaining: if first slot is empty, >=3 parts, and not a known macro area, treat as POI/premise
+      if (slot1Plot.isEmpty &&
+          i == 0 &&
+          rawParts.length >= 3 &&
+          !knownMacroAreas.contains(lower)) {
+        slot1Plot = toTitleCase(part);
+        continue;
+      }
+
+      // Otherwise treat as Area / Neighborhood (Slot 4)
+      final titled = toTitleCase(part);
+      if (!areaParts.any((a) => a.toLowerCase() == titled.toLowerCase()) &&
+          titled.toLowerCase() != slot5City.toLowerCase()) {
+        areaParts.add(titled);
+      }
+    }
+
+    // Deduplicate single trailing block letter in Slot 1 when Slot 3 has the same block letter
+    if (slot1Plot.isNotEmpty && slot3Block.isNotEmpty) {
+      final blockIdMatch = RegExp(r'^([A-Za-z])\s+Block$', caseSensitive: false).firstMatch(slot3Block);
+      if (blockIdMatch != null) {
+        final blockLetter = blockIdMatch.group(1)!.toUpperCase();
+        final dupLetterMatch = RegExp(r'^((?:Plot|House|Flat|Shop|Unit)\s+\d{1,4})\s+([A-Za-z])$', caseSensitive: false).firstMatch(slot1Plot);
+        if (dupLetterMatch != null && dupLetterMatch.group(2)!.toUpperCase() == blockLetter) {
+          slot1Plot = dupLetterMatch.group(1)!;
+        }
+      }
+    }
+
+    if (hasNearPrefix && slot1Plot.isNotEmpty) {
+      slot1Plot = 'Near $slot1Plot';
+    }
+
+    final slot4Area = areaParts.join(', ');
+    final ordered = <String>[
+      if (slot1Plot.isNotEmpty) slot1Plot,
+      if (slot2Street.isNotEmpty) slot2Street,
+      if (slot3Block.isNotEmpty) slot3Block,
+      if (slot4Area.isNotEmpty) slot4Area,
+      if (slot5City.isNotEmpty) slot5City,
+    ];
+
+    if (ordered.isEmpty) return trimmed;
+    return ordered.join(', ');
+  }
+
   /// Safely stores an address in cache only if it is not a bare single-word city or placeholder.
   static void _cacheIfGranular(String cacheKey, String address) {
     final trimmed = address.trim();
@@ -927,7 +1120,9 @@ class MapService {
 
     if (streetNumber.isNotEmpty) {
       final cleanNumber = streetNumber.trim();
-      final isPureNum = RegExp(r'^\d+\s*[A-Za-z]?(-[A-Za-z0-9]+)?$').hasMatch(cleanNumber);
+      final isPureNum = RegExp(
+        r'^(?!\d{5}$)\d{1,4}(?:[-/][A-Za-z0-9]{1,3}|[A-Za-z]|\s+[A-Za-z])?$',
+      ).hasMatch(cleanNumber);
       final hasPrefix = RegExp(
         r'^(plot|house|shop|flat|suite|unit|street|st|block|sector)\b',
         caseSensitive: false,
@@ -1426,6 +1621,11 @@ class MapService {
       _buildPreciseAddressFromPlacesPlace(place, userLat: userLat, userLng: userLng);
 
   Future<String> reverseGeocode(double lat, double lng) async {
+    final resolved = await _reverseGeocodeInternal(lat, lng);
+    return formatAddressForDisplay(resolved);
+  }
+
+  Future<String> _reverseGeocodeInternal(double lat, double lng) async {
     // 5 decimal places (~1.1m precision) ensures adjacent plots/houses do not collide in cache
     final cacheKey = '${lat.toStringAsFixed(5)},${lng.toStringAsFixed(5)}';
     final cached = _reverseGeocodeCache[cacheKey];
@@ -1671,7 +1871,7 @@ class MapService {
         if (detailed != null && detailed.formattedAddress.isNotEmpty) {
           final sanitized = sanitizeAddressWithGeoGuard(lat, lng, detailed.formattedAddress);
           return NativeGeocodedAddress(
-            formattedAddress: sanitized,
+            formattedAddress: formatAddressForDisplay(sanitized),
             title: detailed.title,
             subtitle: detailed.subtitle,
             plotNumber: detailed.plotNumber,
@@ -2341,6 +2541,19 @@ class MapService {
       allCandidates.addAll(list);
     }
 
+    // Bounded Forward Geocoding fallback for unindexed house + street queries
+    // (e.g., "House 19 Usmania Road" or "Plot 812 Block A") when Places API
+    // yields fewer than 2 local matches.
+    if (scoped.isHouseOrPlotQuery && allCandidates.length < 2) {
+      final interpolated = await _forwardGeocodeAddress(
+        address: scoped.scopedQuery,
+        near: near,
+      );
+      if (interpolated.isNotEmpty) {
+        allCandidates.addAll(interpolated);
+      }
+    }
+
     // If direct client API failed or yielded nothing, call backend callable fallback
     if (allCandidates.isEmpty) {
       try {
@@ -2544,6 +2757,100 @@ class MapService {
       client?.close();
     }
     return const [];
+  }
+
+  /// Bounded forward Geocoding API lookup (`geocode/json`) for unindexed
+  /// Pakistani house/plot + street queries that Places Autocomplete/SearchText miss.
+  Future<List<PlaceSuggestion>> _forwardGeocodeAddress({
+    required String address,
+    LatLng? near,
+  }) async {
+    final cleanAddress = address.trim();
+    if (cleanAddress.isEmpty) return const [];
+
+    HttpClient? client;
+    try {
+      client = HttpClient();
+      client.connectionTimeout = const Duration(milliseconds: 2500);
+      final apiKey = googleMapsApiKey;
+      final boundsParam = near != null
+          ? '&bounds=${(near.latitude - 0.15).toStringAsFixed(4)},${(near.longitude - 0.15).toStringAsFixed(4)}|${(near.latitude + 0.15).toStringAsFixed(4)},${(near.longitude + 0.15).toStringAsFixed(4)}'
+          : '';
+      final url = Uri.parse(
+        'https://maps.googleapis.com/maps/api/geocode/json'
+        '?address=${Uri.encodeComponent(cleanAddress)}'
+        '&components=country:PK$boundsParam&key=$apiKey',
+      );
+      final req = await client.getUrl(url).timeout(const Duration(milliseconds: 2500));
+      if (Platform.isIOS) {
+        req.headers.set('X-Ios-Bundle-Identifier', 'com.dartnexuslab.swiftride');
+      } else if (Platform.isAndroid) {
+        req.headers.set('X-Android-Package', 'com.dartnexuslab.swiftride');
+      }
+
+      final resp = await req.close().timeout(const Duration(milliseconds: 2500));
+      if (resp.statusCode == 200) {
+        final body = await resp.transform(utf8.decoder).join();
+        final data = jsonDecode(body);
+        if (data is Map<String, dynamic>) {
+          return parseForwardGeocodeResults(data, near: near);
+        }
+      }
+    } catch (e) {
+      debugPrint('[MapService] forwardGeocodeAddress error: $e');
+    } finally {
+      client?.close();
+    }
+    return const [];
+  }
+
+  /// Parses `geocode/json` results, accepting `ROOFTOP` or `RANGE_INTERPOLATED`
+  /// street-address matches within the 45 km GeoGuard radius.
+  @visibleForTesting
+  List<PlaceSuggestion> parseForwardGeocodeResults(
+    Map<String, dynamic> data, {
+    LatLng? near,
+  }) {
+    final results = data['results'];
+    if (results is! List) return const [];
+
+    final out = <PlaceSuggestion>[];
+    for (final raw in results.take(3)) {
+      if (raw is! Map<String, dynamic>) continue;
+      final geometry = raw['geometry'] as Map<String, dynamic>?;
+      final locType = (geometry?['location_type'] as String?) ?? '';
+      if (locType != 'ROOFTOP' && locType != 'RANGE_INTERPOLATED') continue;
+
+      final loc = geometry?['location'] as Map<String, dynamic>?;
+      final lat = (loc?['lat'] as num?)?.toDouble();
+      final lng = (loc?['lng'] as num?)?.toDouble();
+      if (lat == null || lng == null) continue;
+
+      if (near != null &&
+          DistanceCalculator.haversineDistance(near.latitude, near.longitude, lat, lng) > 45.0) {
+        continue;
+      }
+
+      final formatted = cleanSublocalityRepetitions(
+        ((raw['formatted_address'] as String?) ?? '')
+            .replaceAll(RegExp(r',\s*Pakistan$', caseSensitive: false), '')
+            .trim(),
+      );
+      if (formatted.isEmpty) continue;
+
+      final parts = formatted.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+      final mainText = parts.isNotEmpty ? parts.first : formatted;
+      final secondary = parts.length > 1 ? parts.sublist(1).join(', ') : '';
+      final placeId = (raw['place_id'] as String?) ?? 'geo_${lat}_$lng';
+
+      out.add(PlaceSuggestion(
+        placeId: placeId,
+        mainText: mainText,
+        secondaryText: secondary,
+        coordinates: LatLng(lat, lng),
+      ));
+    }
+    return out;
   }
 
   Future<List<PlaceSuggestion>> _callPlacesSearchTextApi({
@@ -2810,7 +3117,7 @@ class MapService {
         for (var i = 0; i < rawRoutes.length; i++) {
           final r = rawRoutes[i] as Map<String, dynamic>;
           final poly = (r['geometry'] as String?) ?? '';
-          final points = poly.isNotEmpty ? decodePolyline(poly) : <LatLng>[];
+          final points = poly.isNotEmpty ? await PolylineService.decodePolylineAsync(poly) : <LatLng>[];
           if (points.length < 2) continue;
 
           final distMeters = (r['distance'] as num?)?.toDouble() ?? 0.0;
@@ -3134,7 +3441,7 @@ class MapService {
           if (item is Map) {
             final encoded = (item['encodedPolyline'] as String?) ?? '';
             final points = encoded.isNotEmpty
-                ? decodePolyline(encoded)
+                ? await PolylineService.decodePolylineAsync(encoded)
                 : <LatLng>[];
             if (points.length >= 2) {
               routes.add(RouteOption.fromJson(item, points));
@@ -3246,7 +3553,7 @@ class MapService {
       for (var i = 0; i < rawRoutes.length; i++) {
         final r = rawRoutes[i] as Map<String, dynamic>;
         final poly = r['polyline']?['encodedPolyline'] as String? ?? '';
-        final points = poly.isNotEmpty ? decodePolyline(poly) : <LatLng>[];
+        final points = poly.isNotEmpty ? await PolylineService.decodePolylineAsync(poly) : <LatLng>[];
         if (points.length < 2) continue;
 
         final distMeters = (r['distanceMeters'] as num?)?.toDouble() ?? 0.0;

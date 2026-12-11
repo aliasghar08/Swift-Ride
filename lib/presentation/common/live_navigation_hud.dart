@@ -162,7 +162,8 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
           top: 0,
           left: 0,
           right: 0,
-          child: SafeArea(
+          child: RepaintBoundary(
+            child: SafeArea(
             bottom: false,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -220,6 +221,7 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
               ),
             ),
           ),
+        ),
         ),
 
         // 2. Floating Action Controls (Re-center, 3D/2D, Traffic Layer)
@@ -453,8 +455,9 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
                       ),
                     )
                   else
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    RepaintBoundary(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
                         color: const Color(0xFF0B1120),
                         borderRadius: BorderRadius.circular(12),
@@ -498,6 +501,7 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
                             ),
                           ),
                         ],
+                      ),
                       ),
                     ),
                   const SizedBox(height: 6),

@@ -633,9 +633,31 @@ class NativeMapController {
 
   Future<void> moveCamera(dynamic update) => animateCamera(update);
 
+  @visibleForTesting
+  static List<Marker> filterMarkersForTier(
+    Set<Marker> markers, {
+    required bool isSurvival,
+  }) {
+    if (!isSurvival) return markers.toList();
+    int driverMarkerCount = 0;
+    return markers.where((m) {
+      final id = m.markerId.value.toLowerCase();
+      if (id.startsWith('driver_') || id.contains('nearby_driver')) {
+        driverMarkerCount++;
+        return driverMarkerCount <= 8;
+      }
+      return true;
+    }).toList();
+  }
+
   Future<void> setMarkers(Set<Marker> markers) async {
     try {
-      final list = markers.map((m) {
+      final isSurvival =
+          RuntimeDeviceProfiler.instance.tier == DevicePerformanceTier.survival;
+      final filteredMarkers =
+          filterMarkersForTier(markers, isSurvival: isSurvival);
+
+      final list = filteredMarkers.map((m) {
         return {
           'id': m.markerId.value,
           'latitude': m.position.latitude,
@@ -672,18 +694,21 @@ class NativeMapController {
   Future<void> setPolylines(Set<Polyline> polylines) async {
     try {
       final maxPts = RuntimeDeviceProfiler.instance.maxPolylinePoints;
-      final list = polylines.map((p) {
-        final decimated = PolylineSimplifier.decimate(p.points, maxPts);
-        return Polyline(
-          polylineId: p.polylineId,
-          points: decimated,
-          color: p.color,
-          width: p.width,
-          geodesic: p.geodesic,
-          patterns: p.patterns,
-          zIndex: p.zIndex,
-        ).toJson();
-      }).toList();
+      final list = <Map<String, dynamic>>[];
+      for (final p in polylines) {
+        final decimated = await PolylineSimplifier.decimateAsync(p.points, maxPts);
+        list.add(
+          Polyline(
+            polylineId: p.polylineId,
+            points: decimated,
+            color: p.color,
+            width: p.width,
+            geodesic: p.geodesic,
+            patterns: p.patterns,
+            zIndex: p.zIndex,
+          ).toJson(),
+        );
+      }
       await _channel.invokeMethod('setPolylines', {'polylines': list});
     } catch (e) {
       debugPrint('[NativeMapController] setPolylines failed: $e');
@@ -752,7 +777,19 @@ class NativeMapController {
 /// Backwards compatibility alias
 typedef GoogleMapController = NativeMapController;
 
+List<LatLng> _decimatePolylineIsolate(({List<LatLng> points, int maxPoints}) args) =>
+    PolylineSimplifier.decimate(args.points, args.maxPoints);
+
 class PolylineSimplifier {
+  /// Offloads Douglas-Peucker decimation to a background isolate when the
+  /// polyline exceeds 300 points so low-end UI threads stay jank-free.
+  static Future<List<LatLng>> decimateAsync(List<LatLng> points, int maxPoints) {
+    if (points.length <= 300 || points.length <= maxPoints || maxPoints < 2) {
+      return Future.value(decimate(points, maxPoints));
+    }
+    return compute(_decimatePolylineIsolate, (points: points, maxPoints: maxPoints));
+  }
+
   /// Simplifies a polyline to at most [maxPoints] vertices using Douglas-Peucker
   /// decimation (with iterative tolerance escalation if needed).
   static List<LatLng> decimate(List<LatLng> points, int maxPoints) {

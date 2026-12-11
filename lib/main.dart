@@ -15,7 +15,6 @@ import 'providers/ride_provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'firebase_options.dart';
 import 'providers/safety_provider.dart';
 import 'presentation/auth/phone_auth_screen.dart';
@@ -38,14 +37,6 @@ Future<void> main() async {
     debugPrint('[PlatformDispatcherError] $error');
     return true; // Handled, prevent hard crash
   };
-
-  if (!kIsWeb) {
-    try {
-      FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
-    } catch (fcmErr) {
-      debugPrint('[FCM] Background handler registration notice: $fcmErr');
-    }
-  }
 
   try {
     await Firebase.initializeApp(

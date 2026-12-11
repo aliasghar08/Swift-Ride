@@ -59,7 +59,7 @@ import '../../services/native/native_storage_service.dart';
 import '../../services/push_notification_service.dart';
 import '../../services/ride_chat_service.dart';
 import '../widgets/ride_chat_sheet.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
+import '../../services/native/native_push_service.dart';
 
 class DriverHomeScreen extends StatefulWidget {
   const DriverHomeScreen({super.key});
@@ -227,7 +227,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
       );
 
       // Sync FCM token
-      final token = await FirebaseMessaging.instance.getToken().catchError((_) => null);
+      final token = await NativePushService.instance.getToken();
       if (token != null) {
         await PushNotificationService.instance.syncTokenToFirestore(token);
       }

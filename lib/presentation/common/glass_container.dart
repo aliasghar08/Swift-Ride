@@ -46,6 +46,8 @@ class GlassContainer extends StatelessWidget {
       builder: (context, _) {
         // Bypass BackdropFilter when RuntimeDeviceProfiler disables blur (survival tier
         // or Android Mali GPU protection).
+        final isLowTier = profiler.tier == DevicePerformanceTier.survival ||
+            !profiler.enableBackdropBlur;
         final useBlur = blur > 0 && profiler.enableBackdropBlur;
         final effectiveBlur = blur.clamp(0.0, profiler.blurSigma);
         final effectiveBg = backgroundColor ??
@@ -60,8 +62,12 @@ class GlassContainer extends StatelessWidget {
             (resolvedIsDark
                 ? AppTheme.glassDarkBorder
                 : AppTheme.glassLightBorder);
-        final effectiveShadows = shadows ??
-            (resolvedIsDark ? AppTheme.darkElevation : AppTheme.premiumElevation);
+        // Strip blurred BoxShadow on survival/Mali-protected devices to avoid
+        // expensive offscreen saveLayer() passes.
+        final effectiveShadows = isLowTier
+            ? null
+            : (shadows ??
+                (resolvedIsDark ? AppTheme.darkElevation : AppTheme.premiumElevation));
 
         final innerContent = Container(
           padding: padding,
@@ -70,22 +76,24 @@ class GlassContainer extends StatelessWidget {
             borderRadius: BorderRadius.circular(borderRadius),
             border: Border.all(
               color: effectiveBorder,
-              width: 1.2,
+              width: isLowTier ? 1.0 : 1.2,
             ),
-            gradient: gradient ??
-                LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: resolvedIsDark
-                      ? [
-                          Colors.white.withValues(alpha: 0.05),
-                          Colors.white.withValues(alpha: 0.01),
-                        ]
-                      : [
-                          Colors.white.withValues(alpha: 0.65),
-                          Colors.white.withValues(alpha: 0.25),
-                        ],
-                ),
+            gradient: isLowTier
+                ? null
+                : (gradient ??
+                    LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: resolvedIsDark
+                          ? [
+                              Colors.white.withValues(alpha: 0.05),
+                              Colors.white.withValues(alpha: 0.01),
+                            ]
+                          : [
+                              Colors.white.withValues(alpha: 0.65),
+                              Colors.white.withValues(alpha: 0.25),
+                            ],
+                    )),
           ),
           child: child,
         );
@@ -98,18 +106,18 @@ class GlassContainer extends StatelessWidget {
             borderRadius: BorderRadius.circular(borderRadius),
             boxShadow: effectiveShadows,
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(borderRadius),
-            child: useBlur
-                ? BackdropFilter(
+          child: useBlur
+              ? ClipRRect(
+                  borderRadius: BorderRadius.circular(borderRadius),
+                  child: BackdropFilter(
                     filter: ImageFilter.blur(
                       sigmaX: effectiveBlur,
                       sigmaY: effectiveBlur,
                     ),
                     child: innerContent,
-                  )
-                : innerContent,
-          ),
+                  ),
+                )
+              : innerContent,
         );
       },
     );

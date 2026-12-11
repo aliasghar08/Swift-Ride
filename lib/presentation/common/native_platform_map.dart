@@ -91,6 +91,8 @@ class _NativePlatformMapState extends State<NativePlatformMap> with WidgetsBindi
         'showTraffic': widget.showTraffic,
         'enable3dBuildings':
             RuntimeDeviceProfiler.instance.enable3dMapBuildings,
+        'isSurvivalTier':
+            RuntimeDeviceProfiler.instance.tier == DevicePerformanceTier.survival,
         if (widget.mapStyle != null) 'mapStyle': widget.mapStyle,
       };
 
@@ -140,12 +142,28 @@ class _NativePlatformMapState extends State<NativePlatformMap> with WidgetsBindi
     widget.onMapCreated?.call(ctrl);
   }
 
+  DateTime? _lastMarkerSyncAt;
+
   @override
   void didUpdateWidget(NativePlatformMap oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (_controller != null) {
       if (!setEquals(oldWidget.markers, widget.markers)) {
-        _controller!.setMarkers(widget.markers);
+        final profiler = RuntimeDeviceProfiler.instance;
+        if (profiler.tier == DevicePerformanceTier.survival) {
+          final now = DateTime.now();
+          final hasCoreChange = _hasCoreMarkerChange(oldWidget.markers, widget.markers);
+          if (!hasCoreChange &&
+              _lastMarkerSyncAt != null &&
+              now.difference(_lastMarkerSyncAt!).inSeconds < 4) {
+            // Throttle nearby-driver radar updates to every 4s in survival tier.
+          } else {
+            _lastMarkerSyncAt = now;
+            _controller!.setMarkers(_capSurvivalMarkers(widget.markers));
+          }
+        } else {
+          _controller!.setMarkers(widget.markers);
+        }
       }
       if (!setEquals(oldWidget.polylines, widget.polylines)) {
         _controller!.setPolylines(widget.polylines);
@@ -153,12 +171,38 @@ class _NativePlatformMapState extends State<NativePlatformMap> with WidgetsBindi
     }
   }
 
+  static bool _isNearbyDriverMarker(Marker m) {
+    final id = m.markerId.value;
+    return id.startsWith('driver_') || id.startsWith('nearby_');
+  }
+
+  static bool _hasCoreMarkerChange(Set<Marker> prev, Set<Marker> next) {
+    final prevCore = prev.where((m) => !_isNearbyDriverMarker(m)).toSet();
+    final nextCore = next.where((m) => !_isNearbyDriverMarker(m)).toSet();
+    return !setEquals(prevCore, nextCore);
+  }
+
+  static Set<Marker> _capSurvivalMarkers(Set<Marker> markers) {
+    final core = <Marker>[];
+    final nearby = <Marker>[];
+    for (final m in markers) {
+      if (_isNearbyDriverMarker(m)) {
+        nearby.add(m);
+      } else {
+        core.add(m);
+      }
+    }
+    if (nearby.length <= 8) return markers;
+    return {...core, ...nearby.take(8)};
+  }
+
   @override
   Widget build(BuildContext context) {
     const viewType = 'com.swiftride.app/native_map_view';
 
+    Widget mapChild;
     if (defaultTargetPlatform == TargetPlatform.android) {
-      return PlatformViewLink(
+      mapChild = PlatformViewLink(
         viewType: viewType,
         surfaceFactory: (context, controller) {
           return AndroidViewSurface(
@@ -182,14 +226,16 @@ class _NativePlatformMapState extends State<NativePlatformMap> with WidgetsBindi
         },
       );
     } else if (defaultTargetPlatform == TargetPlatform.iOS) {
-      return UiKitView(
+      mapChild = UiKitView(
         viewType: viewType,
         creationParams: _creationParams,
         creationParamsCodec: const StandardMessageCodec(),
         onPlatformViewCreated: _onPlatformViewCreated,
       );
     } else {
-      return const Center(child: Text('Map View'));
+      mapChild = const Center(child: Text('Map View'));
     }
+
+    return RepaintBoundary(child: mapChild);
   }
 }

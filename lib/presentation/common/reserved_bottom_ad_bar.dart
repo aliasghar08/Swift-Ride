@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/provider/custom_provider.dart';
+import '../../core/services/runtime_device_profiler.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/driver_provider.dart';
@@ -55,10 +56,20 @@ class ReservedBottomAdBar extends StatelessWidget {
     // Reserved explicit height includes system safe area inset so banner is never clipped to < 50dp
     final totalHeight = barHeight + bottomInset;
 
-    return ValueListenableBuilder<int>(
-      valueListenable: AdService.instance.activeNativeAdSurfaces,
-      builder: (context, activeNativeCount, child) {
-        // Evaluate centralized bottom-banner policy (global default-ON, muted on Native-Ad surfaces)
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        AdService.instance.activeNativeAdSurfaces,
+        RuntimeDeviceProfiler.instance,
+      ]),
+      builder: (context, child) {
+        final profiler = RuntimeDeviceProfiler.instance;
+        final isCriticalMemory =
+            profiler.tier == DevicePerformanceTier.survival &&
+            profiler.hasMemoryPressure;
+        final activeNativeCount = AdService.instance.activeNativeAdSurfaces.value;
+
+        // Evaluate centralized bottom-banner policy (global default-ON, muted on Native-Ad surfaces
+        // or under critical survival-tier memory pressure to free Chromium WebView RAM)
         final policyAllows = AdVisibilityPolicy.shouldShowBannerAds(
           role: auth?.activeRole,
           tripStatus: rideProv?.currentRide?.status,
@@ -69,7 +80,7 @@ class ReservedBottomAdBar extends StatelessWidget {
           routeName: routeName,
         );
 
-        final shouldHide = isKeyboardOpen || !policyAllows;
+        final shouldHide = isKeyboardOpen || isCriticalMemory || !policyAllows;
 
         return SizedBox(
           height: shouldHide ? 0.0 : totalHeight,

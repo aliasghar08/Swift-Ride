@@ -459,9 +459,10 @@ class AndroidGeocodingService private constructor(private val appContext: Contex
             slots.add(titleCity)
         }
 
-        val fullFormatted = slots.joinToString(", ")
-        val subtitleSlots = slots.filter { it != titlePrimary }
-        val subtitle = subtitleSlots.joinToString(", ")
+        val fullFormatted = formatAddressForDisplay(slots.joinToString(", "))
+        val formattedParts = fullFormatted.split(", ").filter { it.isNotEmpty() }
+        val displayTitle = formattedParts.firstOrNull() ?: titlePrimary
+        val subtitle = if (formattedParts.size > 1) formattedParts.drop(1).joinToString(", ") else ""
 
         val latencyMs = System.currentTimeMillis() - startTime
         val providerName = when {
@@ -475,7 +476,7 @@ class AndroidGeocodingService private constructor(private val appContext: Contex
 
         GeocodedAddress(
             formattedAddress = fullFormatted,
-            title = titlePrimary,
+            title = displayTitle,
             subtitle = subtitle,
             plotNumber = cleanPlotNumberOnly(titlePrimary),
             street = if (titleStreet.isEmpty()) macroArea.street else titleStreet,
@@ -904,7 +905,7 @@ class AndroidGeocodingService private constructor(private val appContext: Contex
     }
 
     fun cleanPlotNumberOnly(primary: String): String {
-        val match = Regex("""\b\d{1,4}\s*[A-Za-z]?\b""").find(primary)
+        val match = Regex("""(?<!\d)\d{1,4}(?:[-/][A-Za-z0-9]{1,3}|[A-Za-z]|\s+[A-Za-z])?(?!\d)""").find(primary)
         return match?.value?.trim() ?: ""
     }
 
@@ -922,6 +923,182 @@ class AndroidGeocodingService private constructor(private val appContext: Contex
             }
         }
         return s.trim()
+    }
+
+    fun formatAddressForDisplay(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() ||
+            trimmed.startsWith("Location (") ||
+            trimmed.startsWith("Pinned Spot") ||
+            trimmed == "Pinned Location" ||
+            trimmed == "Current Location" ||
+            trimmed.startsWith("Coordinates:")
+        ) {
+            return trimmed
+        }
+
+        var cleaned = cleanSublocalityRepetitions(trimmed)
+            .replace(Regex("""\b\d{5}\b"""), "")
+            .replace(Regex(""",\s*Pakistan$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^\s*Pakistan\s*,?""", RegexOption.IGNORE_CASE), "")
+            .trim()
+
+        val rawParts = cleaned
+            .split(",")
+            .map { it.trim() }
+            .filter { part ->
+                val low = part.lowercase(Locale.US)
+                part.isNotEmpty() && low != "unnamed road" && low != "block" && low != "pakistan"
+            }
+
+        if (rawParts.isEmpty()) return trimmed
+
+        var slot1Plot = ""
+        var slot2Street = ""
+        var slot3Block = ""
+        val areaParts = mutableListOf<String>()
+        var slot5City = ""
+        var hasNearPrefix = false
+
+        val knownCities = setOf(
+            "karachi", "lahore", "faisalabad", "rawalpindi", "islamabad", "multan",
+            "peshawar", "quetta", "sialkot", "gujranwala", "sargodha", "jhang",
+            "bahawalpur", "sukkur", "sheikhupura", "gujrat", "mardan", "kasur",
+            "rahim yar khan", "sahiwal", "okara", "wah cantt", "dera ghazi khan",
+            "turbat", "muzaffarabad", "abbottabad", "mingora"
+        )
+        val knownMacroAreas = setOf(
+            "satellite town", "civil lines", "police lines", "jhang sadar",
+            "jhang city", "model town", "gulberg", "johar town", "dha", "bahria town"
+        )
+
+        val nearPrefixRx = Regex("""^Near\s+""", RegexOption.IGNORE_CASE)
+        val plusCodeRx = Regex("""^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4}$""", RegexOption.IGNORE_CASE)
+        val explicitPlotRx = Regex("""^(Plot|House|H\.?\s*No\.?|Flat|Shop|Unit|Apt|Apartment|Suite)\s+(.+)$""", RegexOption.IGNORE_CASE)
+        val barePlotRx = Regex("""^(?!\d{5}$)\d{1,4}(?:[-/][A-Za-z0-9]{1,3}|[A-Za-z]|\s+[A-Za-z])?$""")
+        val streetRx = Regex("""\b(road|rd|street|st|gali|lane|ln|avenue|ave|belt|boulevard|blvd|chowk|bazar|bazaar|kucha|path|way|drive|dr|highway|expressway)\b|^(?:street|st|gali|lane)\s+\d+""", RegexOption.IGNORE_CASE)
+        val mergedAreaBlockEndRx = Regex("""^(.*?)\s+(?:Block[-\s]+([A-Za-z0-9]{1,3})|([A-Za-z0-9]{1,3})[-\s]+Block)$""", RegexOption.IGNORE_CASE)
+        val mergedBlockAreaStartRx = Regex("""^(?:Block[-\s]+([A-Za-z0-9]{1,3})|([A-Za-z0-9]{1,3})[-\s]+Block)\s+(.+)$""", RegexOption.IGNORE_CASE)
+        val standaloneBlockRx = Regex("""^(?:Block[-\s]+([A-Za-z0-9]{1,3})|([A-Za-z0-9]{1,3})[-\s]+Block)$""", RegexOption.IGNORE_CASE)
+        val phaseSectorRx = Regex("""^(?:Phase|Sector)\s+[A-Za-z0-9-]+$""", RegexOption.IGNORE_CASE)
+
+        fun formatBlockId(id: String): String = "${id.trim().uppercase(Locale.US)} Block"
+
+        for (i in rawParts.indices) {
+            var part = rawParts[i]
+            if (i == 0 && nearPrefixRx.containsMatchIn(part)) {
+                hasNearPrefix = true
+                part = part.replaceFirst(nearPrefixRx, "").trim()
+            }
+
+            val lower = part.lowercase(Locale.US)
+            if (i == rawParts.lastIndex && knownCities.contains(lower)) {
+                slot5City = toTitleCase(part)
+                continue
+            }
+
+            val sbMatch = standaloneBlockRx.matchEntire(part)
+            if (sbMatch != null) {
+                val id = sbMatch.groupValues[1].ifEmpty { sbMatch.groupValues[2] }
+                if (id.isNotEmpty() && slot3Block.isEmpty()) {
+                    slot3Block = formatBlockId(id)
+                }
+                continue
+            }
+
+            if (phaseSectorRx.matches(part) && slot3Block.isEmpty()) {
+                slot3Block = toTitleCase(part)
+                continue
+            }
+
+            val mbEnd = mergedAreaBlockEndRx.matchEntire(part)
+            if (mbEnd != null) {
+                val areaPart = mbEnd.groupValues[1].trim()
+                val id = mbEnd.groupValues[2].ifEmpty { mbEnd.groupValues[3] }
+                if (id.isNotEmpty() && slot3Block.isEmpty()) {
+                    slot3Block = formatBlockId(id)
+                }
+                if (areaPart.isNotEmpty() &&
+                    !areaPart.equals(slot5City, ignoreCase = true) &&
+                    areaParts.none { it.equals(areaPart, ignoreCase = true) }
+                ) {
+                    areaParts.add(toTitleCase(areaPart))
+                }
+                continue
+            }
+
+            val mbStart = mergedBlockAreaStartRx.matchEntire(part)
+            if (mbStart != null) {
+                val id = mbStart.groupValues[1].ifEmpty { mbStart.groupValues[2] }
+                val areaPart = mbStart.groupValues[3].trim()
+                if (id.isNotEmpty() && slot3Block.isEmpty()) {
+                    slot3Block = formatBlockId(id)
+                }
+                if (areaPart.isNotEmpty() &&
+                    !areaPart.equals(slot5City, ignoreCase = true) &&
+                    areaParts.none { it.equals(areaPart, ignoreCase = true) }
+                ) {
+                    areaParts.add(toTitleCase(areaPart))
+                }
+                continue
+            }
+
+            val expMatch = explicitPlotRx.matchEntire(part)
+            if (expMatch != null && slot1Plot.isEmpty()) {
+                val rawPrefix = expMatch.groupValues[1].lowercase(Locale.US)
+                val prefix = when {
+                    rawPrefix.startsWith("h") -> "House"
+                    rawPrefix.startsWith("plot") -> "Plot"
+                    else -> toTitleCase(rawPrefix)
+                }
+                slot1Plot = "$prefix ${expMatch.groupValues[2].trim()}"
+                continue
+            }
+
+            if (i == 0 && barePlotRx.matches(part) && slot1Plot.isEmpty()) {
+                slot1Plot = "Plot $part"
+                continue
+            }
+
+            if (plusCodeRx.matches(part) && slot1Plot.isEmpty()) {
+                slot1Plot = part.uppercase(Locale.US)
+                continue
+            }
+
+            if (streetRx.containsMatchIn(part) && slot2Street.isEmpty()) {
+                slot2Street = toTitleCase(part)
+                continue
+            }
+
+            if (slot1Plot.isEmpty() && i == 0 && rawParts.size >= 3 && !knownMacroAreas.contains(lower)) {
+                slot1Plot = toTitleCase(part)
+                continue
+            }
+
+            val titled = toTitleCase(part)
+            if (areaParts.none { it.equals(titled, ignoreCase = true) } &&
+                !titled.equals(slot5City, ignoreCase = true)
+            ) {
+                areaParts.add(titled)
+            }
+        }
+
+        if (slot1Plot.isNotEmpty() && slot3Block.isNotEmpty()) {
+            val bMatch = Regex("""^([A-Za-z])\s+Block$""", RegexOption.IGNORE_CASE).matchEntire(slot3Block)
+            val dMatch = Regex("""^((?:Plot|House|Flat|Shop|Unit)\s+\d{1,4})\s+([A-Za-z])$""", RegexOption.IGNORE_CASE).matchEntire(slot1Plot)
+            if (bMatch != null && dMatch != null &&
+                dMatch.groupValues[2].equals(bMatch.groupValues[1], ignoreCase = true)
+            ) {
+                slot1Plot = dMatch.groupValues[1]
+            }
+        }
+        if (hasNearPrefix && slot1Plot.isNotEmpty()) {
+            slot1Plot = "Near $slot1Plot"
+        }
+
+        val slot4Area = areaParts.joinToString(", ")
+        val ordered = listOf(slot1Plot, slot2Street, slot3Block, slot4Area, slot5City).filter { it.isNotEmpty() }
+        return if (ordered.isEmpty()) trimmed else ordered.joinToString(", ")
     }
 
     private fun cleanGmsSingleLine(line: String): String {

@@ -68,11 +68,16 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
 
     mapView.delegate = self
     let enable3dBuildings = params?["enable3dBuildings"] as? Bool ?? true
+    let isSurvivalTier = params?["isSurvivalTier"] as? Bool ?? false
     mapView.isBuildingsEnabled = enable3dBuildings
     mapView.isIndoorEnabled = enable3dBuildings
     mapView.isMyLocationEnabled = false
     mapView.settings.myLocationButton = false
     mapView.settings.compassButton = false
+    if isSurvivalTier {
+      mapView.settings.tiltGestures = false
+      mapView.settings.rotateGestures = false
+    }
     let showTraffic = params?["showTraffic"] as? Bool ?? true
     mapView.isTrafficEnabled = showTraffic
 

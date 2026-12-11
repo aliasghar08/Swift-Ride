@@ -13,7 +13,6 @@ dependencies:
   firebase_app_check: ^0.4.8
   firebase_auth: ^6.6.0
   cloud_firestore: ^6.1.0
-  firebase_messaging: ^16.7.0
   google_mobile_ads: ^9.2.0
   gma_mediation_meta: ^1.7.2
   gma_mediation_inmobi: ^2.4.1
@@ -30,8 +29,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  assets:
-    - assets/
 
   # Inter (SIL Open Font License 1.1) — see assets/fonts/LICENSE.txt.
   # Bundled as static instances so `fontWeight` maps deterministically instead of

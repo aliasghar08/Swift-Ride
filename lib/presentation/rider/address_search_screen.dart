@@ -292,10 +292,12 @@ class _AddressSearchScreenState extends State<AddressSearchScreen> {
 
     // Apply GeoGuard city sanity check so dirty metadata from distant cities (>45km away)
     // is quarantined and sanitized before returning the selected point.
-    final sanitizedAddress = MapService.sanitizeAddressWithGeoGuard(
-      finalCoords.latitude,
-      finalCoords.longitude,
-      address,
+    final sanitizedAddress = MapService.formatAddressForDisplay(
+      MapService.sanitizeAddressWithGeoGuard(
+        finalCoords.latitude,
+        finalCoords.longitude,
+        address,
+      ),
     );
 
     Navigator.of(context).pop(
@@ -1076,7 +1078,9 @@ class _AddressSearchScreenState extends State<AddressSearchScreen> {
                                       children: [
                                         Expanded(
                                           child: Text(
-                                            item.mainText,
+                                            item.mainText.contains(',')
+                                                ? MapService.formatAddressForDisplay(item.mainText)
+                                                : item.mainText,
                                             maxLines: 2,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
@@ -1120,7 +1124,7 @@ class _AddressSearchScreenState extends State<AddressSearchScreen> {
                                     ),
                                     subtitle: item.secondaryText.isNotEmpty
                                         ? Text(
-                                            item.secondaryText,
+                                            MapService.formatAddressForDisplay(item.secondaryText),
                                             maxLines: 2,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(

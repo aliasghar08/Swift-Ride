@@ -555,13 +555,30 @@ class RiderViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final realAddress = await _mapService.panReverseGeocode(lat, lng);
+      final panAddress = await _mapService.panReverseGeocode(lat, lng);
       if (_isDisposed || reqId != _geocodeRequestId) return;
+
+      var resolvedAddress = panAddress;
+      final needsRooftopUpgrade = resolvedAddress.isEmpty ||
+          resolvedAddress.startsWith('Near ') ||
+          RegExp(r'^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,5}')
+              .hasMatch(resolvedAddress);
+
+      if (needsRooftopUpgrade) {
+        final fullAddress = await _mapService.reverseGeocode(lat, lng);
+        if (_isDisposed || reqId != _geocodeRequestId) return;
+        if (fullAddress.isNotEmpty &&
+            !RegExp(r'^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,5}')
+                .hasMatch(fullAddress)) {
+          resolvedAddress = fullAddress;
+        }
+      }
+
       _tempPinLocation = LocationPoint(
         latitude: lat,
         longitude: lng,
-        address: realAddress.isNotEmpty
-            ? realAddress
+        address: resolvedAddress.isNotEmpty
+            ? resolvedAddress
             : CoordinateParser.formatOfflineGeotag(lat, lng),
       );
     } catch (e) {

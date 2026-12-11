@@ -1,16 +1,16 @@
 {
   "features": {
     "distance_km": {
-      "min": 1.0,
+      "min": 0.8,
       "max": 45.0
     },
     "duration_min": {
-      "min": 1.4,
-      "max": 247.7
+      "min": 1.7,
+      "max": 207.7
     },
     "congestion_ratio": {
       "min": 1.0,
-      "max": 2.4
+      "max": 2.6
     },
     "vehicle_tier": {
       "min": 0.0,
@@ -29,22 +29,22 @@
       "max": 4.0
     },
     "fuel_price": {
-      "min": 270.0,
-      "max": 399.99
+      "min": 250.0,
+      "max": 420.0
     }
   },
   "targets": {
     "target_fuel_liters": {
       "min": 0.03,
-      "max": 6.931
+      "max": 5.922
     },
     "target_maintenance_pkr": {
       "min": 2.0,
-      "max": 473.8
+      "max": 412.1
     },
     "target_fare_pkr": {
-      "min": 95.0,
-      "max": 4800.0
+      "min": 90.0,
+      "max": 4325.0
     }
   }
 }

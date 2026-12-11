@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
+import '../../core/services/runtime_device_profiler.dart';
 import '../../services/ad_service.dart';
 import '../../services/native/native_storage_service.dart';
 
@@ -40,8 +41,36 @@ class _AdBannerWidgetState extends State<AdBannerWidget>
   static const List<int> retryDelays = [2, 5, 15];
 
   @override
+  void initState() {
+    super.initState();
+    RuntimeDeviceProfiler.instance.addListener(_onMemoryPressureChanged);
+  }
+
+  void _onMemoryPressureChanged() {
+    final profiler = RuntimeDeviceProfiler.instance;
+    if (profiler.tier == DevicePerformanceTier.survival &&
+        profiler.hasMemoryPressure) {
+      _retryTimer?.cancel();
+      _refreshTimer?.cancel();
+      if (_bannerAd != null) {
+        _bannerAd?.dispose();
+        _bannerAd = null;
+        _isLoaded = false;
+        _isLoading = false;
+        debugPrint('[AdBannerWidget] Suspended BannerAd under survival memory pressure.');
+        if (mounted) setState(() {});
+      }
+    }
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final profiler = RuntimeDeviceProfiler.instance;
+    if (profiler.tier == DevicePerformanceTier.survival &&
+        profiler.hasMemoryPressure) {
+      return;
+    }
     final width = MediaQuery.sizeOf(context).width.truncate();
     if (width > 0 && width != _loadedWidth && !_isLoading && _bannerAd == null) {
       _initAndLoadBanner(width);
@@ -252,6 +281,7 @@ class _AdBannerWidgetState extends State<AdBannerWidget>
 
   @override
   void dispose() {
+    RuntimeDeviceProfiler.instance.removeListener(_onMemoryPressureChanged);
     _retryTimer?.cancel();
     _refreshTimer?.cancel();
     _bannerAd?.dispose();

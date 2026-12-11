@@ -7,6 +7,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/services/runtime_device_profiler.dart';
 import '../../core/utils/geohash_util.dart';
 import '../../core/utils/vehicle_validator.dart';
 import '../../domain/models/driver_profile_model.dart';
@@ -440,6 +441,7 @@ class FirestoreDriverService {
     return fs
         .collection(AppConstants.driversCollection)
         .where('isVerified', isEqualTo: false)
+        .limit(50)
         .snapshots()
         .map((snap) => snap.docs
             .map((doc) => _parseDriverProfile(doc.data(), doc.id))
@@ -501,6 +503,7 @@ class FirestoreDriverService {
     }
 
     return query
+        .limit(40)
         .snapshots()
         .map((querySnap) {
       var drivers =
@@ -517,6 +520,10 @@ class FirestoreDriverService {
                 centerLat, centerLng, a.latitude, a.longitude)
             .compareTo(GeohashUtil.distanceKm(
                 centerLat, centerLng, b.latitude, b.longitude)));
+      }
+      if (RuntimeDeviceProfiler.instance.tier == DevicePerformanceTier.survival &&
+          drivers.length > 8) {
+        drivers = drivers.take(8).toList();
       }
       return drivers;
     });

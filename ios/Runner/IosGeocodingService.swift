@@ -425,9 +425,10 @@ public actor IosGeocodingService {
             slots.append(titleCity)
         }
 
-        let fullFormatted = slots.joined(separator: ", ")
-        let subtitleSlots = slots.filter { $0 != titlePrimary }
-        let subtitle = subtitleSlots.joined(separator: ", ")
+        let fullFormatted = formatAddressForDisplay(slots.joined(separator: ", "))
+        let formattedParts = fullFormatted.components(separatedBy: ", ").filter { !$0.isEmpty }
+        let displayTitle = formattedParts.first ?? titlePrimary
+        let subtitle = formattedParts.count > 1 ? formattedParts.dropFirst().joined(separator: ", ") : ""
 
         let latencyMs = Int((CFAbsoluteTimeGetCurrent() - startTime) * 1000.0)
         let providerName: String
@@ -450,7 +451,7 @@ public actor IosGeocodingService {
 
         return GeocodedAddress(
             formattedAddress: fullFormatted,
-            title: titlePrimary,
+            title: displayTitle,
             subtitle: subtitle,
             plotNumber: cleanPlotNumberOnly(titlePrimary),
             street: titleStreet.isEmpty ? macroArea.street : titleStreet,
@@ -892,8 +893,11 @@ public actor IosGeocodingService {
     }
 
     nonisolated private func cleanPlotNumberOnly(_ primary: String) -> String {
-        if let match = primary.range(of: #"\b\d{1,4}\s*[A-Za-z]?\b"#, options: .regularExpression) {
-            return String(primary[match])
+        if let match = primary.range(
+            of: #"(?<!\d)\d{1,4}(?:[-/][A-Za-z0-9]{1,3}|[A-Za-z]|\s+[A-Za-z])?(?!\d)"#,
+            options: .regularExpression
+        ) {
+            return String(primary[match]).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return ""
     }
@@ -912,6 +916,180 @@ public actor IosGeocodingService {
             }
         }
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    nonisolated func formatAddressForDisplay(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty ||
+            trimmed.hasPrefix("Location (") ||
+            trimmed.hasPrefix("Pinned Spot") ||
+            trimmed == "Pinned Location" ||
+            trimmed == "Current Location" ||
+            trimmed.hasPrefix("Coordinates:") {
+            return trimmed
+        }
+
+        var cleaned = cleanSublocalityRepetitions(trimmed)
+        cleaned = cleaned.replacingOccurrences(of: #"\b\d{5}\b"#, with: "", options: .regularExpression)
+        cleaned = cleaned.replacingOccurrences(of: #",\s*Pakistan$"#, with: "", options: [.caseInsensitive, .regularExpression])
+        cleaned = cleaned.replacingOccurrences(of: #"^\s*Pakistan\s*,?"#, with: "", options: [.caseInsensitive, .regularExpression])
+        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let rawParts = cleaned
+            .components(separatedBy: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { part in
+                let low = part.lowercased()
+                return !part.isEmpty && low != "unnamed road" && low != "block" && low != "pakistan"
+            }
+
+        if rawParts.isEmpty { return trimmed }
+
+        var slot1Plot = ""
+        var slot2Street = ""
+        var slot3Block = ""
+        var areaParts: [String] = []
+        var slot5City = ""
+        var hasNearPrefix = false
+
+        let knownCities: Set<String> = [
+            "karachi", "lahore", "faisalabad", "rawalpindi", "islamabad", "multan",
+            "peshawar", "quetta", "sialkot", "gujranwala", "sargodha", "jhang",
+            "bahawalpur", "sukkur", "sheikhupura", "gujrat", "mardan", "kasur",
+            "rahim yar khan", "sahiwal", "okara", "wah cantt", "dera ghazi khan",
+            "turbat", "muzaffarabad", "abbottabad", "mingora"
+        ]
+        let knownMacroAreas: Set<String> = [
+            "satellite town", "civil lines", "police lines", "jhang sadar",
+            "jhang city", "model town", "gulberg", "johar town", "dha", "bahria town"
+        ]
+
+        func firstMatchGroups(_ text: String, _ pattern: String) -> [String]? {
+            guard let rx = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+            let ns = text as NSString
+            guard let m = rx.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return nil }
+            var groups: [String] = []
+            for idx in 0..<m.numberOfRanges {
+                let r = m.range(at: idx)
+                groups.append(r.location != NSNotFound ? ns.substring(with: r) : "")
+            }
+            return groups
+        }
+
+        func formatBlockId(_ id: String) -> String {
+            return "\(id.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()) Block"
+        }
+
+        for (i, originalPart) in rawParts.enumerated() {
+            var part = originalPart
+            if i == 0, let _ = part.range(of: #"^Near\s+"#, options: [.caseInsensitive, .regularExpression]) {
+                hasNearPrefix = true
+                part = part.replacingOccurrences(of: #"^Near\s+"#, with: "", options: [.caseInsensitive, .regularExpression]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+
+            let lower = part.lowercased()
+            if i == rawParts.count - 1 && knownCities.contains(lower) {
+                slot5City = toTitleCase(part)
+                continue
+            }
+
+            if let sb = firstMatchGroups(part, #"^(?:Block[-\s]+([A-Za-z0-9]{1,3})|([A-Za-z0-9]{1,3})[-\s]+Block)$"#) {
+                let id = !sb[1].isEmpty ? sb[1] : sb[2]
+                if !id.isEmpty && slot3Block.isEmpty {
+                    slot3Block = formatBlockId(id)
+                }
+                continue
+            }
+
+            if firstMatchGroups(part, #"^(?:Phase|Sector)\s+[A-Za-z0-9-]+$"#) != nil && slot3Block.isEmpty {
+                slot3Block = toTitleCase(part)
+                continue
+            }
+
+            if let mbEnd = firstMatchGroups(part, #"^(.*?)\s+(?:Block[-\s]+([A-Za-z0-9]{1,3})|([A-Za-z0-9]{1,3})[-\s]+Block)$"#) {
+                let areaPart = mbEnd[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                let id = !mbEnd[2].isEmpty ? mbEnd[2] : mbEnd[3]
+                if !id.isEmpty && slot3Block.isEmpty {
+                    slot3Block = formatBlockId(id)
+                }
+                if !areaPart.isEmpty &&
+                    areaPart.lowercased() != slot5City.lowercased() &&
+                    !areaParts.contains(where: { $0.caseInsensitiveCompare(areaPart) == .orderedSame }) {
+                    areaParts.append(toTitleCase(areaPart))
+                }
+                continue
+            }
+
+            if let mbStart = firstMatchGroups(part, #"^(?:Block[-\s]+([A-Za-z0-9]{1,3})|([A-Za-z0-9]{1,3})[-\s]+Block)\s+(.+)$"#) {
+                let id = !mbStart[1].isEmpty ? mbStart[1] : mbStart[2]
+                let areaPart = mbStart[3].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !id.isEmpty && slot3Block.isEmpty {
+                    slot3Block = formatBlockId(id)
+                }
+                if !areaPart.isEmpty &&
+                    areaPart.lowercased() != slot5City.lowercased() &&
+                    !areaParts.contains(where: { $0.caseInsensitiveCompare(areaPart) == .orderedSame }) {
+                    areaParts.append(toTitleCase(areaPart))
+                }
+                continue
+            }
+
+            if let exp = firstMatchGroups(part, #"^(Plot|House|H\.?\s*No\.?|Flat|Shop|Unit|Apt|Apartment|Suite)\s+(.+)$"#), slot1Plot.isEmpty {
+                let rawPrefix = exp[1].lowercased()
+                let prefix: String
+                if rawPrefix.hasPrefix("h") {
+                    prefix = "House"
+                } else if rawPrefix.hasPrefix("plot") {
+                    prefix = "Plot"
+                } else {
+                    prefix = toTitleCase(rawPrefix)
+                }
+                slot1Plot = "\(prefix) \(exp[2].trimmingCharacters(in: .whitespacesAndNewlines))"
+                continue
+            }
+
+            if i == 0 && firstMatchGroups(part, #"^(?!\d{5}$)\d{1,4}(?:[-/][A-Za-z0-9]{1,3}|[A-Za-z]|\s+[A-Za-z])?$"#) != nil && slot1Plot.isEmpty {
+                slot1Plot = "Plot \(part)"
+                continue
+            }
+
+            if firstMatchGroups(part, #"^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4}$"#) != nil && slot1Plot.isEmpty {
+                slot1Plot = part.uppercased()
+                continue
+            }
+
+            if firstMatchGroups(part, #"\b(road|rd|street|st|gali|lane|ln|avenue|ave|belt|boulevard|blvd|chowk|bazar|bazaar|kucha|path|way|drive|dr|highway|expressway)\b|^(?:street|st|gali|lane)\s+\d+"#) != nil && slot2Street.isEmpty {
+                slot2Street = toTitleCase(part)
+                continue
+            }
+
+            if slot1Plot.isEmpty && i == 0 && rawParts.count >= 3 && !knownMacroAreas.contains(lower) {
+                slot1Plot = toTitleCase(part)
+                continue
+            }
+
+            let titled = toTitleCase(part)
+            if !areaParts.contains(where: { $0.caseInsensitiveCompare(titled) == .orderedSame }) &&
+                titled.caseInsensitiveCompare(slot5City) != .orderedSame {
+                areaParts.append(titled)
+            }
+        }
+
+        if !slot1Plot.isEmpty && !slot3Block.isEmpty {
+            if let bMatch = firstMatchGroups(slot3Block, #"^([A-Za-z])\s+Block$"#),
+               let dMatch = firstMatchGroups(slot1Plot, #"^((?:Plot|House|Flat|Shop|Unit)\s+\d{1,4})\s+([A-Za-z])$"#) {
+                if dMatch[2].uppercased() == bMatch[1].uppercased() {
+                    slot1Plot = dMatch[1]
+                }
+            }
+        }
+        if hasNearPrefix && !slot1Plot.isEmpty {
+            slot1Plot = "Near \(slot1Plot)"
+        }
+
+        let slot4Area = areaParts.joined(separator: ", ")
+        let ordered = [slot1Plot, slot2Street, slot3Block, slot4Area, slot5City].filter { !$0.isEmpty }
+        return ordered.isEmpty ? trimmed : ordered.joined(separator: ", ")
     }
 
     nonisolated private func cleanGmsSingleLine(_ line: String) -> String {

@@ -273,65 +273,122 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
                                 child: Align(
                                   alignment: Alignment.topCenter,
                                   heightFactor: (1.0 - t).clamp(0.0, 1.0),
-                                  child: Opacity(
-                                    opacity: collapsedOpacity,
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(top: 6),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Semantics(
-                                                  liveRegion: widget
-                                                      .compactTitleLiveRegion,
-                                                  label: widget
-                                                      .compactTitleSemanticsLabel,
-                                                  child: Text(
-                                                    widget.compactTitle,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      color: c.textPrimary,
-                                                      fontWeight:
-                                                          FontWeight.w800,
-                                                      fontSize: 13.5,
+                                  child: collapsedOpacity >= 0.99
+                                      ? Padding(
+                                          padding: const EdgeInsets.only(top: 6),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    Semantics(
+                                                      liveRegion: widget
+                                                          .compactTitleLiveRegion,
+                                                      label: widget
+                                                          .compactTitleSemanticsLabel,
+                                                      child: Text(
+                                                        widget.compactTitle,
+                                                        maxLines: 1,
+                                                        overflow:
+                                                            TextOverflow.ellipsis,
+                                                        style: TextStyle(
+                                                          color: c.textPrimary,
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                          fontSize: 13.5,
+                                                        ),
+                                                      ),
                                                     ),
+                                                    if (widget.compactSubtitle !=
+                                                            null &&
+                                                        widget.compactSubtitle!
+                                                            .isNotEmpty) ...[
+                                                      const SizedBox(height: 1),
+                                                      Text(
+                                                        widget.compactSubtitle!,
+                                                        maxLines: 1,
+                                                        overflow:
+                                                            TextOverflow.ellipsis,
+                                                        style: TextStyle(
+                                                          color: c.textMuted,
+                                                          fontSize: 11,
+                                                          fontWeight:
+                                                              FontWeight.w500,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ],
+                                                ),
+                                              ),
+                                              if (widget.compactAction != null) ...[
+                                                const SizedBox(width: 10),
+                                                widget.compactAction!,
+                                              ],
+                                            ],
+                                          ),
+                                        )
+                                      : Opacity(
+                                          opacity: collapsedOpacity,
+                                          child: Padding(
+                                            padding: const EdgeInsets.only(top: 6),
+                                            child: Row(
+                                              children: [
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment.start,
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      Semantics(
+                                                        liveRegion: widget
+                                                            .compactTitleLiveRegion,
+                                                        label: widget
+                                                            .compactTitleSemanticsLabel,
+                                                        child: Text(
+                                                          widget.compactTitle,
+                                                          maxLines: 1,
+                                                          overflow:
+                                                              TextOverflow.ellipsis,
+                                                          style: TextStyle(
+                                                            color: c.textPrimary,
+                                                            fontWeight:
+                                                                FontWeight.w800,
+                                                            fontSize: 13.5,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      if (widget.compactSubtitle !=
+                                                              null &&
+                                                          widget.compactSubtitle!
+                                                              .isNotEmpty) ...[
+                                                        const SizedBox(height: 1),
+                                                        Text(
+                                                          widget.compactSubtitle!,
+                                                          maxLines: 1,
+                                                          overflow:
+                                                              TextOverflow.ellipsis,
+                                                          style: TextStyle(
+                                                            color: c.textMuted,
+                                                            fontSize: 11,
+                                                            fontWeight:
+                                                                FontWeight.w500,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ],
                                                   ),
                                                 ),
-                                                if (widget.compactSubtitle !=
-                                                        null &&
-                                                    widget.compactSubtitle!
-                                                        .isNotEmpty) ...[
-                                                  const SizedBox(height: 1),
-                                                  Text(
-                                                    widget.compactSubtitle!,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      color: c.textMuted,
-                                                      fontSize: 11,
-                                                      fontWeight:
-                                                          FontWeight.w500,
-                                                    ),
-                                                  ),
+                                                if (widget.compactAction != null) ...[
+                                                  const SizedBox(width: 10),
+                                                  widget.compactAction!,
                                                 ],
                                               ],
                                             ),
                                           ),
-                                          if (widget.compactAction != null) ...[
-                                            const SizedBox(width: 10),
-                                            widget.compactAction!,
-                                          ],
-                                        ],
-                                      ),
-                                    ),
-                                  ),
+                                        ),
                                 ),
                               ),
                           ],
@@ -344,24 +401,40 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
                         child: Align(
                           alignment: Alignment.topCenter,
                           heightFactor: t.clamp(0.0, 1.0),
-                          child: Opacity(
-                            opacity: t.clamp(0.0, 1.0),
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxHeight: effectiveMaxHeight - 52,
-                              ),
-                              child: SingleChildScrollView(
-                                physics: const BouncingScrollPhysics(),
-                                padding: EdgeInsets.fromLTRB(
-                                  widget.horizontalPadding,
-                                  0,
-                                  widget.horizontalPadding,
-                                  12,
+                          child: t >= 0.99
+                              ? ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxHeight: effectiveMaxHeight - 52,
+                                  ),
+                                  child: SingleChildScrollView(
+                                    physics: const BouncingScrollPhysics(),
+                                    padding: EdgeInsets.fromLTRB(
+                                      widget.horizontalPadding,
+                                      0,
+                                      widget.horizontalPadding,
+                                      12,
+                                    ),
+                                    child: widget.expandedChild,
+                                  ),
+                                )
+                              : Opacity(
+                                  opacity: t.clamp(0.0, 1.0),
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxHeight: effectiveMaxHeight - 52,
+                                    ),
+                                    child: SingleChildScrollView(
+                                      physics: const BouncingScrollPhysics(),
+                                      padding: EdgeInsets.fromLTRB(
+                                        widget.horizontalPadding,
+                                        0,
+                                        widget.horizontalPadding,
+                                        12,
+                                      ),
+                                      child: widget.expandedChild,
+                                    ),
+                                  ),
                                 ),
-                                child: widget.expandedChild,
-                              ),
-                            ),
-                          ),
                         ),
                       ),
                   ],

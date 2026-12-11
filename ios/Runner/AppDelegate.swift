@@ -6,6 +6,7 @@ import PassKit
 import UserNotifications
 import GoogleMaps
 import GoogleSignIn
+import FirebaseMessaging
 import AVFoundation
 import Speech
 import Network
@@ -24,6 +25,7 @@ import Network
   private var mapService: NativeMapService?
   private var mediaService: IosMediaService?
   private var authService: IosAuthService?
+  private var pushService: IosPushService?
   private var pendingReferralCode: String?
   private var referralMethodChannel: FlutterMethodChannel?
   private var deviceHealthStreamHandler: DeviceHealthStreamHandler?
@@ -92,7 +94,26 @@ import Network
     _ application: UIApplication,
     didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
   ) {
+    Messaging.messaging().apnsToken = deviceToken
     super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+  }
+
+  override func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    pushService?.handleForegroundNotification(notification.request.content.userInfo)
+    completionHandler([.banner, .sound, .badge])
+  }
+
+  override func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    pushService?.handleNotificationTap(response.notification.request.content.userInfo)
+    completionHandler()
   }
 
   override func applicationDidBecomeActive(_ application: UIApplication) {
@@ -427,6 +448,11 @@ import Network
     let authSvc = IosAuthService(rootViewController: nil)
     authSvc.attachChannel(binaryMessenger: binaryMessenger)
     self.authService = authSvc
+
+    let pushSvc = IosPushService()
+    pushSvc.captureLaunchNotification(launchOptions)
+    pushSvc.attachChannels(binaryMessenger: binaryMessenger)
+    self.pushService = pushSvc
   }
 
   private func startSpeechRecognition(result: @escaping FlutterResult) {

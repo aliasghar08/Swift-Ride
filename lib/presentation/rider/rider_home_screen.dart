@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/provider/custom_provider.dart';
+import '../../core/services/runtime_device_profiler.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../core/utils/currency_formatter.dart';
@@ -5137,32 +5138,33 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
     final c = AppColors.of(context);
     final isSelected = _viewModel.selectedRail == rail;
     final enabled = rail.isConfigured;
+    final profiler = RuntimeDeviceProfiler.instance;
+    final isLowTier = profiler.tier == DevicePerformanceTier.survival ||
+        !profiler.enableBackdropBlur;
 
     return StaggeredEntryWidget(
       index: index,
-      child: Opacity(
-        opacity: enabled ? 1.0 : 0.55,
-        child: Container(
-          margin: const EdgeInsets.only(bottom: 8),
-          decoration: BoxDecoration(
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? AppTheme.primaryBlue.withValues(alpha: enabled ? 0.08 : 0.04)
+              : c.surfaceRaised.withValues(alpha: enabled ? 1.0 : 0.55),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
             color: isSelected
-                ? AppTheme.primaryBlue.withValues(alpha: 0.08)
-                : c.surfaceRaised,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: isSelected
-                  ? AppTheme.primaryBlue.withValues(alpha: 0.4)
-                  : c.border,
-            ),
-            boxShadow: isSelected
-                ? AppTheme.glowShadow(
-                    AppTheme.primaryBlue,
-                    opacity: 0.1,
-                    blur: 8,
-                  )
-                : null,
+                ? AppTheme.primaryBlue.withValues(alpha: enabled ? 0.4 : 0.22)
+                : c.border.withValues(alpha: enabled ? 1.0 : 0.55),
           ),
-          child: ListTile(
+          boxShadow: isSelected && !isLowTier
+              ? AppTheme.glowShadow(
+                  AppTheme.primaryBlue,
+                  opacity: 0.1,
+                  blur: 8,
+                )
+              : null,
+        ),
+        child: ListTile(
             enabled: enabled,
             leading: Container(
               padding: const EdgeInsets.all(8),
@@ -5243,8 +5245,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   },
           ),
         ),
-      ),
-    );
+      );
   }
 
   Future<void> _standDownSos(RideProvider rideProv) async {

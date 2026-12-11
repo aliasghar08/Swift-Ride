@@ -92,4 +92,32 @@ final class IosGeocodingHarnessTests: XCTestCase {
         print("  ALL 4 BATCH COORDINATE ASSERTIONS PASSED WITH ZERO PHYSICAL IPHONE INTERRUPTIONS")
         print("==========================================================================================")
     }
+
+    func testFormatAddressForDisplayFiveSlotHierarchy() {
+        let svc = IosGeocodingService.shared
+        XCTAssertEqual(
+            svc.formatAddressForDisplay("Plot 757 A, Usmania Road, Satellite Town Block A, Jhang"),
+            "Plot 757, Usmania Road, A Block, Satellite Town, Jhang"
+        )
+        XCTAssertEqual(
+            svc.formatAddressForDisplay("Plot 763 A, Green Belt, Block A, Satellite Town, 35200, Jhang, Pakistan"),
+            "Plot 763, Green Belt, A Block, Satellite Town, Jhang"
+        )
+        XCTAssertEqual(
+            svc.formatAddressForDisplay("Plot 694 A, Sarwar Road, Satellite Town, Jhang"),
+            "Plot 694 A, Sarwar Road, Satellite Town, Jhang"
+        )
+        XCTAssertEqual(
+            svc.formatAddressForDisplay("Plot 4, Police Lines, Jhang Sadar, Jhang"),
+            "Plot 4, Police Lines, Jhang Sadar, Jhang"
+        )
+        XCTAssertEqual(
+            svc.formatAddressForDisplay("Plot 757/2, Green Belt, Satellite Town Block A, Jhang"),
+            "Plot 757/2, Green Belt, A Block, Satellite Town, Jhang"
+        )
+        XCTAssertEqual(
+            svc.formatAddressForDisplay("Plot 14-B, Circular Road, Block B, Satellite Town, Jhang"),
+            "Plot 14-B, Circular Road, B Block, Satellite Town, Jhang"
+        )
+    }
 }

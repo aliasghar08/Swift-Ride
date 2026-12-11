@@ -422,7 +422,27 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
                               alpha: 0.15,
                             ),
                             backgroundImage: user.photoUrl != null && user.photoUrl!.isNotEmpty
-                                ? NetworkImage(user.photoUrl!)
+                                ? ResizeImage(
+                                    NetworkImage(user.photoUrl!),
+                                    width: (layout.scale(48) *
+                                            MediaQuery.devicePixelRatioOf(context).clamp(
+                                              1.0,
+                                              RuntimeDeviceProfiler.instance.tier ==
+                                                      DevicePerformanceTier.survival
+                                                  ? 1.5
+                                                  : 2.0,
+                                            ))
+                                        .round(),
+                                    height: (layout.scale(48) *
+                                            MediaQuery.devicePixelRatioOf(context).clamp(
+                                              1.0,
+                                              RuntimeDeviceProfiler.instance.tier ==
+                                                      DevicePerformanceTier.survival
+                                                  ? 1.5
+                                                  : 2.0,
+                                            ))
+                                        .round(),
+                                  )
                                 : null,
                             child: user.photoUrl == null || user.photoUrl!.isEmpty
                                 ? Text(

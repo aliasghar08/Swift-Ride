@@ -114,6 +114,155 @@ String cleanSublocality(String raw) {
   return s;
 }
 
+String formatAddressForDisplay(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty ||
+      trimmed.startsWith('Location (') ||
+      trimmed.startsWith('Pinned Spot') ||
+      trimmed == 'Pinned Location' ||
+      trimmed == 'Current Location' ||
+      trimmed.startsWith('Coordinates:')) {
+    return trimmed;
+  }
+
+  var cleaned = cleanSublocality(trimmed)
+      .replaceAll(RegExp(r'\b\d{5}\b'), '')
+      .replaceAll(RegExp(r',\s*Pakistan$', caseSensitive: false), '')
+      .replaceAll(RegExp(r'^\s*Pakistan\s*,?', caseSensitive: false), '')
+      .trim();
+
+  final rawParts = cleaned
+      .split(',')
+      .map((e) => e.trim())
+      .where((e) =>
+          e.isNotEmpty &&
+          e.toLowerCase() != 'unnamed road' &&
+          e.toLowerCase() != 'block' &&
+          e.toLowerCase() != 'pakistan')
+      .toList();
+
+  if (rawParts.isEmpty) return trimmed;
+
+  String slot1Plot = '';
+  String slot2Street = '';
+  String slot3Block = '';
+  final List<String> areaParts = [];
+  String slot5City = '';
+  bool hasNearPrefix = false;
+
+  final plusCodeRx = RegExp(r'^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4}$', caseSensitive: false);
+  final explicitPlotRx = RegExp(r'^(Plot|House|H\.?\s*No\.?|Flat|Shop|Unit|Apt|Apartment|Suite)\s+(.+)$', caseSensitive: false);
+  final barePlotRx = RegExp(r'^(?!\d{5}$)\d{1,4}(?:[-/][A-Za-z0-9]{1,3}|[A-Za-z]|\s+[A-Za-z])?$');
+  final streetRx = RegExp(r'\b(road|rd|street|st|gali|lane|ln|avenue|ave|belt|boulevard|blvd|chowk|bazar|bazaar|kucha|path|way|drive|dr|highway|expressway)\b|^(?:street|st|gali|lane)\s+\d+', caseSensitive: false);
+  final mergedAreaBlockEndRx = RegExp(r'^(.*?)\s+(?:Block[-\s]+([A-Za-z0-9]{1,3})|([A-Za-z0-9]{1,3})[-\s]+Block)$', caseSensitive: false);
+  final mergedBlockAreaStartRx = RegExp(r'^(?:Block[-\s]+([A-Za-z0-9]{1,3})|([A-Za-z0-9]{1,3})[-\s]+Block)\s+(.+)$', caseSensitive: false);
+  final standaloneBlockRx = RegExp(r'^(?:Block[-\s]+([A-Za-z0-9]{1,3})|([A-Za-z0-9]{1,3})[-\s]+Block)$', caseSensitive: false);
+  final phaseSectorRx = RegExp(r'^(?:Phase|Sector)\s+[A-Za-z0-9-]+$', caseSensitive: false);
+  final knownMacroAreas = {'satellite town', 'civil lines', 'police lines', 'jhang sadar', 'jhang city', 'model town', 'gulberg', 'johar town', 'dha', 'bahria town'};
+
+  String formatBlockId(String id) => '${id.trim().toUpperCase()} Block';
+
+  for (int i = 0; i < rawParts.length; i++) {
+    var part = rawParts[i];
+    if (i == 0 && RegExp(r'^Near\s+', caseSensitive: false).hasMatch(part)) {
+      hasNearPrefix = true;
+      part = part.replaceFirst(RegExp(r'^Near\s+', caseSensitive: false), '').trim();
+    }
+    final lower = part.toLowerCase();
+    if (i == rawParts.length - 1 && pakistanCities.containsKey(lower)) {
+      slot5City = toTitleCase(part);
+      continue;
+    }
+    final sbMatch = standaloneBlockRx.firstMatch(part);
+    if (sbMatch != null) {
+      final id = sbMatch.group(1) ?? sbMatch.group(2) ?? '';
+      if (id.isNotEmpty && slot3Block.isEmpty) slot3Block = formatBlockId(id);
+      continue;
+    }
+    if (phaseSectorRx.hasMatch(part) && slot3Block.isEmpty) {
+      slot3Block = toTitleCase(part);
+      continue;
+    }
+    final mbEnd = mergedAreaBlockEndRx.firstMatch(part);
+    if (mbEnd != null) {
+      final areaPart = (mbEnd.group(1) ?? '').trim();
+      final id = mbEnd.group(2) ?? mbEnd.group(3) ?? '';
+      if (id.isNotEmpty && slot3Block.isEmpty) slot3Block = formatBlockId(id);
+      if (areaPart.isNotEmpty && areaPart.toLowerCase() != slot5City.toLowerCase() && !areaParts.any((a) => a.toLowerCase() == areaPart.toLowerCase())) {
+        areaParts.add(toTitleCase(areaPart));
+      }
+      continue;
+    }
+    final mbStart = mergedBlockAreaStartRx.firstMatch(part);
+    if (mbStart != null) {
+      final id = mbStart.group(1) ?? mbStart.group(2) ?? '';
+      final areaPart = (mbStart.group(3) ?? '').trim();
+      if (id.isNotEmpty && slot3Block.isEmpty) slot3Block = formatBlockId(id);
+      if (areaPart.isNotEmpty && areaPart.toLowerCase() != slot5City.toLowerCase() && !areaParts.any((a) => a.toLowerCase() == areaPart.toLowerCase())) {
+        areaParts.add(toTitleCase(areaPart));
+      }
+      continue;
+    }
+    final expMatch = explicitPlotRx.firstMatch(part);
+    if (expMatch != null && slot1Plot.isEmpty) {
+      var prefix = expMatch.group(1)!.toLowerCase();
+      if (prefix.startsWith('h')) {
+        prefix = 'House';
+      } else if (prefix.startsWith('plot')) {
+        prefix = 'Plot';
+      } else {
+        prefix = toTitleCase(prefix);
+      }
+      slot1Plot = '$prefix ${expMatch.group(2)!.trim()}';
+      continue;
+    }
+    if (i == 0 && barePlotRx.hasMatch(part) && slot1Plot.isEmpty) {
+      slot1Plot = 'Plot $part';
+      continue;
+    }
+    if (plusCodeRx.hasMatch(part) && slot1Plot.isEmpty) {
+      slot1Plot = part.toUpperCase();
+      continue;
+    }
+    if (streetRx.hasMatch(part) && slot2Street.isEmpty) {
+      slot2Street = toTitleCase(part);
+      continue;
+    }
+    if (slot1Plot.isEmpty && i == 0 && rawParts.length >= 3 && !knownMacroAreas.contains(lower)) {
+      slot1Plot = toTitleCase(part);
+      continue;
+    }
+    final titled = toTitleCase(part);
+    if (!areaParts.any((a) => a.toLowerCase() == titled.toLowerCase()) && titled.toLowerCase() != slot5City.toLowerCase()) {
+      areaParts.add(titled);
+    }
+  }
+
+  if (slot1Plot.isNotEmpty && slot3Block.isNotEmpty) {
+    final blockIdMatch = RegExp(r'^([A-Za-z])\s+Block$', caseSensitive: false).firstMatch(slot3Block);
+    if (blockIdMatch != null) {
+      final blockLetter = blockIdMatch.group(1)!.toUpperCase();
+      final dupLetterMatch = RegExp(r'^((?:Plot|House|Flat|Shop|Unit)\s+\d{1,4})\s+([A-Za-z])$', caseSensitive: false).firstMatch(slot1Plot);
+      if (dupLetterMatch != null && dupLetterMatch.group(2)!.toUpperCase() == blockLetter) {
+        slot1Plot = dupLetterMatch.group(1)!;
+      }
+    }
+  }
+  if (hasNearPrefix && slot1Plot.isNotEmpty) {
+    slot1Plot = 'Near $slot1Plot';
+  }
+
+  final slot4Area = areaParts.join(', ');
+  final ordered = <String>[
+    if (slot1Plot.isNotEmpty) slot1Plot,
+    if (slot2Street.isNotEmpty) slot2Street,
+    if (slot3Block.isNotEmpty) slot3Block,
+    if (slot4Area.isNotEmpty) slot4Area,
+    if (slot5City.isNotEmpty) slot5City,
+  ];
+  return ordered.isEmpty ? trimmed : ordered.join(', ');
+}
+
 /// Single low-latency fetch for Google Places API (New) with rankPreference: DISTANCE
 Future<Map<String, dynamic>?> queryPlacesNearbySingle(
   double lat,
@@ -587,7 +736,7 @@ void main(List<String> args) async {
       slots.add(titleCity);
     }
 
-    final fusedAddress = slots.join(', ');
+    final fusedAddress = formatAddressForDisplay(slots.join(', '));
     final winningProvider = (macroRooftop.isNotEmpty && primary == cleanPlot(macroRooftop))
         ? 'geocoding_rest_rooftop_fused'
         : ((placesHit != null && placesDist <= 35.0)

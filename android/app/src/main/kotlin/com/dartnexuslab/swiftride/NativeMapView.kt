@@ -47,6 +47,7 @@ class NativeMapView(
     private var googleMap: GoogleMap? = null
     private val markers = mutableMapOf<String, Marker>()
     private val markerHues = mutableMapOf<String, Float>()
+    private val markerIconCache = mutableMapOf<Float, BitmapDescriptor>()
     private val markerAnimators = mutableMapOf<String, ValueAnimator>()
     private val polylines = mutableMapOf<String, Polyline>()
 
@@ -56,9 +57,27 @@ class NativeMapView(
     private val isDark = args?.get("darkMode") as? Boolean ?: false
     private val showTraffic = args?.get("showTraffic") as? Boolean ?: true
     private val enable3dBuildings = args?.get("enable3dBuildings") as? Boolean ?: true
+    private val isSurvivalTier = args?.get("isSurvivalTier") as? Boolean ?: false
     private val mapStyleJson = args?.get("mapStyle") as? String
 
+    companion object {
+        private val activeViews = mutableListOf<java.lang.ref.WeakReference<NativeMapView>>()
+
+        fun notifyAllLowMemory() {
+            val iter = activeViews.iterator()
+            while (iter.hasNext()) {
+                val view = iter.next().get()
+                if (view == null) {
+                    iter.remove()
+                } else {
+                    view.handleLowMemory()
+                }
+            }
+        }
+    }
+
     init {
+        activeViews.add(java.lang.ref.WeakReference(this))
         channel.setMethodCallHandler(this)
         containerView.setBackgroundColor(if (isDark) Color.parseColor("#0D1321") else Color.parseColor("#E5E9F0"))
         // Defer heavy Google Play Services Chimera Dynamite MapView creation until after
@@ -107,6 +126,10 @@ class NativeMapView(
         map.uiSettings.isMyLocationButtonEnabled = false
         map.uiSettings.isMapToolbarEnabled = false
         map.uiSettings.isZoomControlsEnabled = false
+        if (isSurvivalTier) {
+            map.uiSettings.isTiltGesturesEnabled = false
+            map.uiSettings.isRotateGesturesEnabled = false
+        }
         try {
             map.isMyLocationEnabled = false
         } catch (_: SecurityException) {}
@@ -259,14 +282,20 @@ class NativeMapView(
                             }
                             val prevHue = markerHues[id]
                             if (prevHue != null && prevHue != colorHue) {
-                                existing.setIcon(BitmapDescriptorFactory.defaultMarker(colorHue))
+                                val cachedIcon = markerIconCache.getOrPut(colorHue) {
+                                    BitmapDescriptorFactory.defaultMarker(colorHue)
+                                }
+                                existing.setIcon(cachedIcon)
                                 markerHues[id] = colorHue
                             }
                         } else {
+                            val cachedIcon = markerIconCache.getOrPut(colorHue) {
+                                BitmapDescriptorFactory.defaultMarker(colorHue)
+                            }
                             val markerOptions = MarkerOptions()
                                 .position(newPosition)
                                 .title(title)
-                                .icon(BitmapDescriptorFactory.defaultMarker(colorHue))
+                                .icon(cachedIcon)
                                 .rotation(rotation)
                                 .zIndex(zIndex)
                                 .anchor(0.5f, 0.5f)
@@ -394,7 +423,7 @@ class NativeMapView(
             }
 
             "onLowMemory" -> {
-                try { mapViewInstance?.onLowMemory() } catch (_: Exception) {}
+                handleLowMemory()
                 result.success(true)
             }
 
@@ -402,8 +431,17 @@ class NativeMapView(
         }
     }
 
+    private fun handleLowMemory() {
+        try {
+            mapViewInstance?.onLowMemory()
+            markerIconCache.clear()
+        } catch (_: Exception) {}
+    }
+
     override fun dispose() {
         isDisposed = true
+        activeViews.removeAll { it.get() == null || it.get() === this }
+        markerIconCache.clear()
         channel.setMethodCallHandler(null)
         try {
             markers.values.forEach { it.remove() }

@@ -348,5 +348,91 @@ void main() {
       expect(formatted3, equals('Plot 757 A, Green Belt, Satellite Town Block A, Jhang'));
       expect(formatted3, isNot(contains('Plot 416')));
     });
+
+    test('Preserves fractional and hyphenated plot numbers (757/2, 14-B) while quarantining dirty city tags', () {
+      final service = MapService();
+
+      final fractionalResults = [
+        {
+          'types': ['street_address'],
+          'geometry': {
+            'location_type': 'ROOFTOP',
+            'location': {'lat': 31.26294, 'lng': 72.35241},
+          },
+          'formatted_address': '757/2, Green Belt, Satellite Town Block A, Sargodha, Pakistan',
+          'address_components': [
+            {'long_name': '757/2', 'types': ['street_number']},
+            {'long_name': 'Green Belt', 'types': ['route']},
+            {'long_name': 'Satellite Town Block A', 'types': ['sublocality_level_1']},
+            {'long_name': 'Sargodha', 'types': ['locality']},
+          ],
+        },
+      ];
+      final formattedFrac = service.buildPrecisePropertyAddressForTest(fractionalResults);
+      expect(formattedFrac, equals('Plot 757/2, Green Belt, Satellite Town Block A, Jhang'));
+
+      final hyphenResults = [
+        {
+          'types': ['street_address'],
+          'geometry': {
+            'location_type': 'ROOFTOP',
+            'location': {'lat': 31.26303, 'lng': 72.35172},
+          },
+          'formatted_address': '14-B, Circular Road, Faisalabad, Pakistan',
+          'address_components': [
+            {'long_name': '14-B', 'types': ['street_number']},
+            {'long_name': 'Circular Road', 'types': ['route']},
+            {'long_name': 'Faisalabad', 'types': ['locality']},
+          ],
+        },
+      ];
+      final formattedHyphen = service.buildPrecisePropertyAddressForTest(hyphenResults);
+      expect(formattedHyphen, equals('Plot 14-B, Circular Road, Jhang'));
+    });
+
+    test('formatAddressForDisplay orders into 5-slot hierarchy and deduplicates block letter', () {
+      expect(
+        MapService.formatAddressForDisplay(
+          'Plot 757 A, Usmania Road, Satellite Town Block A, Jhang',
+        ),
+        equals('Plot 757, Usmania Road, A Block, Satellite Town, Jhang'),
+      );
+      expect(
+        MapService.formatAddressForDisplay(
+          'Plot 763 A, Green Belt, Block A, Satellite Town, 35200, Jhang, Pakistan',
+        ),
+        equals('Plot 763, Green Belt, A Block, Satellite Town, Jhang'),
+      );
+      expect(
+        MapService.formatAddressForDisplay(
+          'Plot 694 A, Sarwar Road, Satellite Town, Jhang',
+        ),
+        equals('Plot 694 A, Sarwar Road, Satellite Town, Jhang'),
+      );
+      expect(
+        MapService.formatAddressForDisplay(
+          'Plot 4, Police Lines, Jhang Sadar, Jhang',
+        ),
+        equals('Plot 4, Police Lines, Jhang Sadar, Jhang'),
+      );
+      expect(
+        MapService.formatAddressForDisplay(
+          'Plot 757/2, Green Belt, Satellite Town Block A, Jhang',
+        ),
+        equals('Plot 757/2, Green Belt, A Block, Satellite Town, Jhang'),
+      );
+      expect(
+        MapService.formatAddressForDisplay(
+          'Plot 14-B, Circular Road, Block B, Satellite Town, Jhang',
+        ),
+        equals('Plot 14-B, Circular Road, B Block, Satellite Town, Jhang'),
+      );
+      expect(
+        NativeMapService.isGranularAddress(
+          'Plot 757, Usmania Road, A Block, Satellite Town, Jhang',
+        ),
+        isTrue,
+      );
+    });
   });
 }

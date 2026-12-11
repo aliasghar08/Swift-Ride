@@ -63,12 +63,16 @@ class MainActivity : FlutterFragmentActivity(), TextToSpeech.OnInitListener {
     private var nativeMapService: NativeMapService? = null
     private var nativeMediaHandler: NativeMediaHandler? = null
     private var nativeAuthHandler: NativeAuthHandler? = null
+    private var nativePushHandler: NativePushHandler? = null
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         nativeMediaHandler = NativeMediaHandler(this)
         nativeAuthHandler = NativeAuthHandler(this)
+        nativePushHandler = NativePushHandler(this).also {
+            it.handleIntent(intent, isColdStart = true)
+        }
         handleReferralIntent(intent)
         checkInstallReferrer()
     }
@@ -76,6 +80,7 @@ class MainActivity : FlutterFragmentActivity(), TextToSpeech.OnInitListener {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        nativePushHandler?.handleIntent(intent, isColdStart = false)
         handleReferralIntent(intent)
     }
 
@@ -146,6 +151,9 @@ class MainActivity : FlutterFragmentActivity(), TextToSpeech.OnInitListener {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (nativePushHandler?.handleRequestPermissionsResult(requestCode, grantResults) == true) {
+            return
+        }
         val handled = nativeLocationService?.handleRequestPermissionsResult(requestCode, grantResults) ?: false
         if (!handled) {
             NativeLocationService.handleRequestPermissionsResult(requestCode, grantResults)
@@ -585,9 +593,10 @@ class MainActivity : FlutterFragmentActivity(), TextToSpeech.OnInitListener {
             }
         )
 
-        // 12. Native OOM-safe Media Picker & Google Credential Manager Auth
+        // 12. Native OOM-safe Media Picker, Google Credential Manager Auth & Push
         nativeMediaHandler?.attachChannel(messenger)
         nativeAuthHandler?.attachChannel(messenger)
+        nativePushHandler?.attachChannels(messenger)
     }
 
     private fun buildDeviceHealthSnapshot(
@@ -687,6 +696,7 @@ class MainActivity : FlutterFragmentActivity(), TextToSpeech.OnInitListener {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            NativeMapView.notifyAllLowMemory()
             runOnUiThread {
                 deviceHealthEventSink?.success(
                     buildDeviceHealthSnapshot(event = "memory_pressure", trimLevel = level)

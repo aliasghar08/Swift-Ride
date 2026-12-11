@@ -106,14 +106,14 @@ export function buildPrecisePropertyAddress(results: GeocodeResult[]): {
   if (streetNumber) {
     const cleanNum = streetNumber.trim();
     const hasPrefix = /^(plot|house|flat|unit|shop)\b/i.test(cleanNum);
-    const formattedNumber = (!hasPrefix && /^\d+\s*[A-Za-z-]?$/i.test(cleanNum))
+    const formattedNumber = (!hasPrefix && /^(?!\d{5}\b)\d{1,4}(?:[-/][A-Za-z0-9]{1,3}|[A-Za-z]|\s+[A-Za-z])?$/i.test(cleanNum))
       ? `Plot ${cleanNum}`
       : cleanNum;
     addUniquePart(formattedNumber);
   }
   if (subpremise) {
     const cleanSub = subpremise.trim();
-    const isNum = /^\d+\s*[A-Za-z]?$/i.test(cleanSub);
+    const isNum = /^(?!\d{5}\b)\d{1,4}(?:[-/][A-Za-z0-9]{1,3}|[A-Za-z]|\s+[A-Za-z])?$/i.test(cleanSub);
     addUniquePart(isNum ? `Unit ${cleanSub}` : cleanSub);
   }
   if (premise) {
@@ -144,8 +144,11 @@ export function buildPrecisePropertyAddress(results: GeocodeResult[]): {
   }
   if (neighborhood) {
     const cleanNeighborhood = neighborhood
-      .replace(/Satellite Town Block A Satellite Town/gi, 'Satellite Town Block A')
-      .replace(/Satellite Block A Town/gi, 'Satellite Town Block A');
+      .replace(/Satellite Town\s+Block\s+([A-Za-z0-9]+)\s+Satellite Town/gi, 'Satellite Town Block $1')
+      .replace(/Satellite\s+Block\s+([A-Za-z0-9]+)\s+Town/gi, 'Satellite Town Block $1')
+      .replace(/\b([A-Za-z0-9]+)\s+Block\s+Block\s+\1\b/gi, 'Block $1')
+      .replace(/\bBlock\s+([A-Za-z0-9]+)\s+Block\s+\1\b/gi, 'Block $1')
+      .replace(/\b(?!Block\b)([A-Za-z\s]+?)\s+Block\s+(?!Block\b)([A-Za-z0-9]{1,3})\s+\1\b/gi, '$1 Block $2');
     addUniquePart(cleanNeighborhood);
   }
   if (locality) {

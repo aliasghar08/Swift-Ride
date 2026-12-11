@@ -23,6 +23,14 @@ subprojects {
 }
 subprojects {
     project.evaluationDependsOn(":app")
+    configurations.all {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "androidx.lifecycle") {
+                useVersion("2.9.4")
+                because("Keep androidx.lifecycle compatible with compileSdk 36 and AGP 9.1.0")
+            }
+        }
+    }
 }
 
 tasks.register<Delete>("clean") {

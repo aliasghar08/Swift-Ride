@@ -26,6 +26,7 @@ import Network
   private var mediaService: IosMediaService?
   private var authService: IosAuthService?
   private var pushService: IosPushService?
+  private var launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   private var pendingReferralCode: String?
   private var referralMethodChannel: FlutterMethodChannel?
   private var deviceHealthStreamHandler: DeviceHealthStreamHandler?
@@ -38,6 +39,7 @@ import Network
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    self.launchOptions = launchOptions
     if let apiKey = Bundle.main.object(forInfoDictionaryKey: "GMSApiKey") as? String, !apiKey.isEmpty {
       NSLog("[SwiftRide] Google Maps API Key initialized: %@...", String(apiKey.prefix(12)))
       GMSServices.provideAPIKey(apiKey)
@@ -450,7 +452,7 @@ import Network
     self.authService = authSvc
 
     let pushSvc = IosPushService()
-    pushSvc.captureLaunchNotification(launchOptions)
+    pushSvc.captureLaunchNotification(self.launchOptions)
     pushSvc.attachChannels(binaryMessenger: binaryMessenger)
     self.pushService = pushSvc
   }

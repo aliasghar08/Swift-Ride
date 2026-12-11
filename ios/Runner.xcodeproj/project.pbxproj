@@ -22,10 +22,10 @@
 		A11000072ED2DC5600515810 /* IosLocationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000082ED2DC5600515810 /* IosLocationService.swift */; };
 		A11000092ED2DC5600515810 /* IosGeocodingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A110000A2ED2DC5600515810 /* IosGeocodingService.swift */; };
 		A110000C2ED2DC5600515810 /* IosMapPoiService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A110000B2ED2DC5600515810 /* IosMapPoiService.swift */; };
+		A11000112ED2DC5600515810 /* IosGeocodingHarnessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000102ED2DC5600515810 /* IosGeocodingHarnessTests.swift */; };
 		A11000132ED2DC5600515810 /* IosMediaService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000122ED2DC5600515810 /* IosMediaService.swift */; };
 		A11000152ED2DC5600515810 /* IosAuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000142ED2DC5600515810 /* IosAuthService.swift */; };
 		A11000172ED2DC5600515810 /* IosPushService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000162ED2DC5600515810 /* IosPushService.swift */; };
-		A11000112ED2DC5600515810 /* IosGeocodingHarnessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000102ED2DC5600515810 /* IosGeocodingHarnessTests.swift */; };
 		C4391E54D71FBB2FA57F48E8 /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BEB21FE30A6CADC4E423128D /* Pods_Runner.framework */; };
 		D874B798A980E40D284BD417 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 15302F93BC5BF4278801DA75 /* GoogleService-Info.plist */; };
 /* End PBXBuildFile section */
@@ -80,10 +80,10 @@
 		A11000082ED2DC5600515810 /* IosLocationService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IosLocationService.swift; sourceTree = "<group>"; };
 		A110000A2ED2DC5600515810 /* IosGeocodingService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IosGeocodingService.swift; sourceTree = "<group>"; };
 		A110000B2ED2DC5600515810 /* IosMapPoiService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IosMapPoiService.swift; sourceTree = "<group>"; };
+		A11000102ED2DC5600515810 /* IosGeocodingHarnessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosGeocodingHarnessTests.swift; sourceTree = "<group>"; };
 		A11000122ED2DC5600515810 /* IosMediaService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IosMediaService.swift; sourceTree = "<group>"; };
 		A11000142ED2DC5600515810 /* IosAuthService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IosAuthService.swift; sourceTree = "<group>"; };
 		A11000162ED2DC5600515810 /* IosPushService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IosPushService.swift; sourceTree = "<group>"; };
-		A11000102ED2DC5600515810 /* IosGeocodingHarnessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosGeocodingHarnessTests.swift; sourceTree = "<group>"; };
 		BEB21FE30A6CADC4E423128D /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		DD8EA650DA6588171CD9C89D /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		E0D33EC224596F53B505160E /* Pods-RunnerTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release.xcconfig"; sourceTree = "<group>"; };
@@ -541,10 +541,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = PWQP27LSAK;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				ENABLE_BITCODE = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = Runner/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "MedDay Flow";
+				INFOPLIST_KEY_CFBundleDisplayName = "Swift Ride - City Mobility";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.travel";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -731,10 +731,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = PWQP27LSAK;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				ENABLE_BITCODE = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = Runner/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "MedDay Flow";
+				INFOPLIST_KEY_CFBundleDisplayName = "Swift Ride - City Mobility";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.travel";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -759,10 +759,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = PWQP27LSAK;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				ENABLE_BITCODE = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = Runner/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "MedDay Flow";
+				INFOPLIST_KEY_CFBundleDisplayName = "Swift Ride - City Mobility";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.travel";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

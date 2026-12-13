@@ -130,50 +130,53 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
     if (!mounted || driverProv == null) return;
     final hydratedCnic = driverProv.savedCnicNumber;
     if (!_editedCnicFields.contains('cnicNumber') &&
-        _cnicNumberController.text.trim().isEmpty &&
         hydratedCnic != null &&
         hydratedCnic.isNotEmpty) {
-      _cnicNumberController.text = CnicValidator.format(hydratedCnic);
+      final formatted = CnicValidator.format(hydratedCnic);
+      if (_cnicNumberController.text != formatted) {
+        _cnicNumberController.text = formatted;
+      }
     }
     final hydratedName = driverProv.savedCnicFullName;
     if (!_editedCnicFields.contains('fullName') &&
-        _cnicFullNameController.text.trim().isEmpty &&
         hydratedName != null &&
-        hydratedName.isNotEmpty) {
+        hydratedName.isNotEmpty &&
+        _cnicFullNameController.text != hydratedName) {
       _cnicFullNameController.text = hydratedName;
     }
     final hydratedFather = driverProv.savedCnicFatherName;
     if (!_editedCnicFields.contains('fatherName') &&
-        _cnicFatherNameController.text.trim().isEmpty &&
         hydratedFather != null &&
-        hydratedFather.isNotEmpty) {
+        hydratedFather.isNotEmpty &&
+        _cnicFatherNameController.text != hydratedFather) {
       _cnicFatherNameController.text = hydratedFather;
     }
     final hydratedDob = driverProv.savedCnicDob;
     if (!_editedCnicFields.contains('dob') &&
-        _cnicDobController.text.trim().isEmpty &&
         hydratedDob != null &&
-        hydratedDob.isNotEmpty) {
+        hydratedDob.isNotEmpty &&
+        _cnicDobController.text != hydratedDob) {
       _cnicDobController.text = hydratedDob;
     }
     final hydratedExpiry = driverProv.savedCnicExpiryDate;
     if (!_editedCnicFields.contains('expiryDate') &&
-        _cnicExpiryController.text.trim().isEmpty &&
         hydratedExpiry != null &&
-        hydratedExpiry.isNotEmpty) {
+        hydratedExpiry.isNotEmpty &&
+        _cnicExpiryController.text != hydratedExpiry) {
       _cnicExpiryController.text = hydratedExpiry;
     }
     final hydratedAddress = driverProv.savedCnicAddress;
     if (!_editedCnicFields.contains('address') &&
-        _cnicAddressController.text.trim().isEmpty &&
         hydratedAddress != null &&
-        hydratedAddress.isNotEmpty) {
+        hydratedAddress.isNotEmpty &&
+        _cnicAddressController.text != hydratedAddress) {
       _cnicAddressController.text = hydratedAddress;
     }
     final hydratedGender = driverProv.savedCnicGender;
     if (!_editedCnicFields.contains('gender') &&
         hydratedGender != null &&
-        (hydratedGender == 'male' || hydratedGender == 'female')) {
+        (hydratedGender == 'male' || hydratedGender == 'female') &&
+        _cnicGender != hydratedGender) {
       _cnicGender = hydratedGender;
     }
     final hydratedLic = driverProv.verifiedLicenseNumber;
@@ -425,7 +428,11 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
     ResponsiveLayoutHelper layout,
   ) {
     final driver = driverProv.driverProfile;
-    final status = driver.cnicStatus;
+    final isAnyCnicVerified =
+        driverProv.cnicFrontVerified ||
+        driverProv.cnicBackVerified ||
+        driver.cnicStatus == 'verified';
+    final status = isAnyCnicVerified ? 'verified' : driver.cnicStatus;
     final hasMismatch =
         _extractedCnicFront != null &&
         _extractedCnicBack != null &&
@@ -525,26 +532,45 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
               ),
             ],
             const SizedBox(height: 14),
+            _buildCnicFieldHeader(
+              'Full Name',
+              'fullName',
+              _cnicFullNameController.text,
+              c,
+              layout,
+            ),
             TextFormField(
               controller: _cnicFullNameController,
               onChanged: (_) => setState(() => _editedCnicFields.add('fullName')),
-              decoration: InputDecoration(
-                labelText: 'Full Name',
-                border: const OutlineInputBorder(),
-                suffixIcon: _cnicFieldStatusChip('fullName'),
+              decoration: const InputDecoration(
+                hintText: 'Full Name',
+                border: OutlineInputBorder(),
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
+            _buildCnicFieldHeader(
+              "Father's / Husband's Name",
+              'fatherName',
+              _cnicFatherNameController.text,
+              c,
+              layout,
+            ),
             TextFormField(
               controller: _cnicFatherNameController,
               onChanged: (_) => setState(() => _editedCnicFields.add('fatherName')),
-              decoration: InputDecoration(
-                labelText: "Father's / Husband's Name",
-                border: const OutlineInputBorder(),
-                suffixIcon: _cnicFieldStatusChip('fatherName'),
+              decoration: const InputDecoration(
+                hintText: "Father's / Husband's Name",
+                border: OutlineInputBorder(),
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
+            _buildCnicFieldHeader(
+              '13-Digit CNIC Number',
+              'cnicNumber',
+              _cnicNumberController.text,
+              c,
+              layout,
+            ),
             TextFormField(
               controller: _cnicNumberController,
               keyboardType: TextInputType.number,
@@ -552,15 +578,16 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
               autovalidateMode: AutovalidateMode.onUserInteraction,
               validator: CnicValidator.validate,
               onChanged: (_) => setState(() => _editedCnicFields.add('cnicNumber')),
-              decoration: InputDecoration(
-                labelText: '13-Digit CNIC Number',
+              decoration: const InputDecoration(
                 hintText: '33202-1234567-1',
-                border: const OutlineInputBorder(),
-                suffixIcon: _cnicFieldStatusChip('cnicNumber'),
+                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
                   'Gender',
@@ -570,7 +597,6 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                     color: c.textPrimary,
                   ),
                 ),
-                const SizedBox(width: 10),
                 ChoiceChip(
                   label: const Text('Male'),
                   selected: _cnicGender == 'male',
@@ -579,7 +605,6 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                     _editedCnicFields.add('gender');
                   }),
                 ),
-                const SizedBox(width: 8),
                 ChoiceChip(
                   label: const Text('Female'),
                   selected: _cnicGender == 'female',
@@ -588,52 +613,61 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                     _editedCnicFields.add('gender');
                   }),
                 ),
-                const Spacer(),
-                _cnicFieldStatusChip('gender'),
+                if ((driverProv.savedCnicGender ?? '').isNotEmpty ||
+                    _editedCnicFields.contains('gender'))
+                  _cnicFieldStatusChip('gender'),
               ],
             ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _cnicDobController,
-                    onChanged: (_) => setState(() => _editedCnicFields.add('dob')),
-                    decoration: InputDecoration(
-                      labelText: 'Date of Birth',
-                      hintText: 'YYYY-MM-DD',
-                      border: const OutlineInputBorder(),
-                      suffixIcon: _cnicFieldStatusChip('dob'),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextFormField(
-                    controller: _cnicExpiryController,
-                    onChanged: (_) =>
-                        setState(() => _editedCnicFields.add('expiryDate')),
-                    decoration: InputDecoration(
-                      labelText: 'Expiry Date',
-                      hintText: 'YYYY-MM-DD / Lifetime',
-                      border: const OutlineInputBorder(),
-                      suffixIcon: _cnicFieldStatusChip('expiryDate'),
-                    ),
-                  ),
-                ),
-              ],
+            const SizedBox(height: 12),
+            _buildCnicFieldHeader(
+              'Date of Birth',
+              'dob',
+              _cnicDobController.text,
+              c,
+              layout,
             ),
-            const SizedBox(height: 10),
+            TextFormField(
+              controller: _cnicDobController,
+              onChanged: (_) => setState(() => _editedCnicFields.add('dob')),
+              decoration: const InputDecoration(
+                hintText: 'YYYY-MM-DD',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            _buildCnicFieldHeader(
+              'Expiry Date',
+              'expiryDate',
+              _cnicExpiryController.text,
+              c,
+              layout,
+            ),
+            TextFormField(
+              controller: _cnicExpiryController,
+              onChanged: (_) =>
+                  setState(() => _editedCnicFields.add('expiryDate')),
+              decoration: const InputDecoration(
+                hintText: 'YYYY-MM-DD / Lifetime',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            _buildCnicFieldHeader(
+              'Address',
+              'address',
+              _cnicAddressController.text,
+              c,
+              layout,
+            ),
             TextFormField(
               controller: _cnicAddressController,
               maxLines: 3,
               minLines: 2,
               onChanged: (_) => setState(() => _editedCnicFields.add('address')),
-              decoration: InputDecoration(
-                labelText: 'Address',
+              decoration: const InputDecoration(
+                hintText: 'Present / Permanent Address',
                 alignLabelWithHint: true,
-                border: const OutlineInputBorder(),
-                suffixIcon: _cnicFieldStatusChip('address'),
+                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 14),
@@ -667,22 +701,48 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
     );
   }
 
+  Widget _buildCnicFieldHeader(
+    String label,
+    String fieldKey,
+    String currentValue,
+    dynamic c,
+    ResponsiveLayoutHelper layout,
+  ) {
+    final showBadge =
+        currentValue.trim().isNotEmpty || _editedCnicFields.contains(fieldKey);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: layout.fontSize(12.5),
+                fontWeight: FontWeight.w700,
+                color: c.textPrimary,
+              ),
+            ),
+          ),
+          if (showBadge) _cnicFieldStatusChip(fieldKey),
+        ],
+      ),
+    );
+  }
+
   Widget _cnicFieldStatusChip(String fieldKey) {
     final isEdited = _editedCnicFields.contains(fieldKey);
     final color = isEdited ? AppTheme.amberWarning : AppTheme.emeraldGreen;
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: Chip(
-        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        visualDensity: VisualDensity.compact,
-        backgroundColor: color.withValues(alpha: 0.16),
-        label: Text(
-          isEdited ? 'Edited' : 'AI Fetched',
-          style: TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.w700,
-            color: color,
-          ),
+    return Chip(
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.compact,
+      backgroundColor: color.withValues(alpha: 0.16),
+      label: Text(
+        isEdited ? 'Edited' : 'AI Fetched',
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: color,
         ),
       ),
     );
@@ -911,6 +971,14 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
         } else if (driverProv.lastErrorWasOffline) {
           setState(() => _isOnline = false);
           await _showOfflineErrorDialog(type, driverProv, auth);
+        } else if (driverProv.docError != null &&
+            driverProv.docError!.isNotEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(driverProv.docError!),
+              backgroundColor: AppTheme.sunsetCoral,
+            ),
+          );
         }
       }
     } catch (e) {
@@ -1148,12 +1216,16 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
             color: color,
           ),
           const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: color,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
             ),
           ),
         ],
@@ -1444,7 +1516,10 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
                               'Verified Captain Badge',
@@ -1454,7 +1529,6 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                                 color: c.textPrimary,
                               ),
                             ),
-                            const SizedBox(width: 6),
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 6,
@@ -2721,14 +2795,9 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
     String statusLabel;
     IconData statusIcon;
 
-    final isCnicCard = type == DriverDocumentType.cnicFront ||
-        type == DriverDocumentType.cnicBack;
-    final verifyingText =
-        isCnicCard ? 'Uploading & Fetching CNIC Details...' : 'Uploading & AI Checking...';
-
     if (isVerifying) {
       statusColor = AppTheme.primaryBlue;
-      statusLabel = verifyingText;
+      statusLabel = 'Verifying...';
       statusIcon = Icons.autorenew_rounded;
     } else {
       switch (savedDoc.status) {
@@ -2739,7 +2808,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
           break;
         case DocVerificationStatus.verifying:
           statusColor = AppTheme.primaryBlue;
-          statusLabel = verifyingText;
+          statusLabel = 'Verifying...';
           statusIcon = Icons.autorenew_rounded;
           break;
         case DocVerificationStatus.needsReview:
@@ -2810,20 +2879,25 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                   ],
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  savedDoc.isVerified && !isVerifying
-                      ? 'Verified & Saved'
-                      : statusLabel,
-                  style: TextStyle(
-                    color: statusColor,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
+              const SizedBox(width: 8),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    savedDoc.isVerified && !isVerifying
+                        ? 'Verified & Saved'
+                        : statusLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: statusColor,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),
@@ -3093,74 +3167,125 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
             ),
           ],
           const SizedBox(height: 14),
-          if (savedDoc.isVerified && !_unlockedDocs.contains(type))
-            Row(
+          if (savedDoc.isVerified && !_unlockedDocs.contains(type)) ...[
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
               children: [
-                const Icon(
-                  Icons.lock_outline_rounded,
-                  size: 16,
-                  color: AppTheme.emeraldGreen,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'Saved & locked on your profile',
-                    style: TextStyle(
-                      fontSize: layout.fontSize(12),
-                      fontWeight: FontWeight.w600,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.lock_outline_rounded,
+                      size: 16,
                       color: AppTheme.emeraldGreen,
                     ),
-                  ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'Saved & locked on your profile',
+                        style: TextStyle(
+                          fontSize: layout.fontSize(12),
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.emeraldGreen,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 TextButton(
                   onPressed: () => setState(() => _unlockedDocs.add(type)),
-                  child: const Text('Replace'),
+                  child: const Text('Replace Photo'),
                 ),
               ],
-            )
-          else
-            Row(
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: null,
+                icon: const Icon(
+                  Icons.verified_rounded,
+                  size: 18,
+                  color: AppTheme.emeraldGreen,
+                ),
+                label: const Text('Verified'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(double.infinity, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  disabledForegroundColor: AppTheme.emeraldGreen,
+                  disabledBackgroundColor: AppTheme.emeraldGreen.withValues(alpha: 0.14),
+                  side: BorderSide(
+                    color: AppTheme.emeraldGreen.withValues(alpha: 0.55),
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+            ),
+          ] else
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: isVerifying
-                        ? null
-                        : () => _pickImage(type, 'camera', driverProv, auth),
-                    icon: const Icon(Icons.camera_alt_outlined, size: 18),
-                    label: const Text('Camera'),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: isVerifying
+                            ? null
+                            : () => _pickImage(type, 'camera', driverProv, auth),
+                        icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                        label: const Text(
+                          'Camera',
+                          maxLines: 1,
+                          softWrap: false,
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: isVerifying
-                        ? null
-                        : () => _pickImage(type, 'gallery', driverProv, auth),
-                    icon: const Icon(Icons.photo_library_outlined, size: 18),
-                    label: const Text('Gallery'),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: isVerifying
+                            ? null
+                            : () => _pickImage(type, 'gallery', driverProv, auth),
+                        icon: const Icon(Icons.photo_library_outlined, size: 18),
+                        label: const Text(
+                          'Gallery',
+                          maxLines: 1,
+                          softWrap: false,
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
-                if (localFile != null && !savedDoc.isVerified) ...[
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 2,
+                if (localFile != null ||
+                    isVerifying ||
+                    savedDoc.status == DocVerificationStatus.verifying ||
+                    savedDoc.isRejected) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
                     child: ElevatedButton.icon(
-                      onPressed: isVerifying
+                      onPressed: (isVerifying || localFile == null)
                           ? null
                           : () => _verifyWithAi(type, driverProv, auth),
-                      icon: isVerifying
+                      icon: (isVerifying ||
+                              savedDoc.status == DocVerificationStatus.verifying)
                           ? const SizedBox(
                               width: 16,
                               height: 16,
@@ -3171,14 +3296,16 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                             )
                           : const Icon(Icons.auto_awesome, size: 18),
                       label: Text(
-                        isVerifying
-                            ? 'Analyzing...'
+                        (isVerifying ||
+                                savedDoc.status == DocVerificationStatus.verifying)
+                            ? 'Uploading & Verifying...'
                             : (savedDoc.isRejected ? 'Re-Verify' : 'Verify Now'),
                       ),
                       style: ElevatedButton.styleFrom(
+                        minimumSize: const Size(double.infinity, 48),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                         backgroundColor: AppTheme.primaryBlue,
                         foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 11),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
                         ),

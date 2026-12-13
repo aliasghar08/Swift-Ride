@@ -80,6 +80,52 @@ function cleanBase64Input(raw: string): string {
   return clean.replace(/\s/g, '');
 }
 
+/**
+ * Recursively strips `undefined` properties from plain objects/arrays so
+ * Firestore Admin SDK `.set()` / `.update()` never throws on optional fields.
+ */
+export function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const proto = Object.getPrototypeOf(value);
+    if (proto === Object.prototype || proto === null) {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (v !== undefined) {
+          out[k] = stripUndefined(v);
+        }
+      }
+      return out as T;
+    }
+  }
+  return value;
+}
+
+function toStructuredHttpsError(contextLabel: string, err: unknown): HttpsError {
+  if (err instanceof HttpsError) return err;
+  console.error(`[${contextLabel}] failure:`, err);
+  const msg = err instanceof Error ? err.message : String(err);
+  const code = (err as { code?: unknown })?.code;
+  if (code === 7 || msg.includes('PERMISSION_DENIED')) {
+    return new HttpsError(
+      'permission-denied',
+      'Backend service lacks Firestore permissions (roles/datastore.user). Please grant Cloud Datastore User to the Cloud Run service account.'
+    );
+  }
+  if (msg.includes('INVALID_ARGUMENT') || msg.includes('undefined')) {
+    return new HttpsError('invalid-argument', msg);
+  }
+  if (msg.includes('GEMINI_API_KEY') || msg.includes('API key')) {
+    return new HttpsError(
+      'failed-precondition',
+      'AI verification service is not configured. Please check GEMINI_API_KEY.'
+    );
+  }
+  return new HttpsError('unavailable', `Document verification temporarily unavailable: ${msg}`);
+}
+
 function buildExtractionPrompt(
   docType: CanonicalDocType,
   calibrationConfig?: Awaited<ReturnType<typeof loadCnicCalibrationConfig>>
@@ -569,7 +615,7 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
     downloadUrl && downloadUrl.trim().length > 0 ? downloadUrl.trim() : null;
 
   await docRef.set(
-    {
+    stripUndefined({
       documentType: firestoreDocId,
       docType,
       status,
@@ -586,7 +632,7 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       verifiedAt: status === 'VERIFIED' ? FieldValue.serverTimestamp() : null,
       updatedAt: FieldValue.serverTimestamp(),
       aiModel: AI_CONFIG.MODEL_NAME,
-    },
+    }),
     { merge: true }
   );
 
@@ -748,7 +794,7 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
   }
   if (isVerified) driverPatch.verifiedAt = FieldValue.serverTimestamp();
 
-  await driverRef.set(driverPatch, { merge: true });
+  await driverRef.set(stripUndefined(driverPatch), { merge: true });
 
   // Send high-priority FCM push notification when captain transitions to Verified
   if (isVerified && !wasAlreadyVerified) {
@@ -782,64 +828,68 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
 export const verifyDriverDocument = onCall(
   { region: APP_CONSTANTS.REGION, enforceAppCheck: false, timeoutSeconds: 60, memory: '512MiB' },
   async (request) => {
-    const caller = await assertAuthenticated(request);
-    const data = validateInput(VerifyDriverDocumentSchema, request.data);
-    const targetDriverId =
-      caller.role === 'admin' && data.driverId ? data.driverId : caller.uid;
+    try {
+      const caller = await assertAuthenticated(request);
+      const data = validateInput(VerifyDriverDocumentSchema, request.data);
+      const targetDriverId =
+        caller.role === 'admin' && data.driverId ? data.driverId : caller.uid;
 
-    const canonicalDocType = normalizeDocType(data.docType || data.documentType || 'cnic_front');
-    const submitted = data.submittedFields || data.expectedData || {};
+      const canonicalDocType = normalizeDocType(data.docType || data.documentType || 'cnic_front');
+      const submitted = data.submittedFields || data.expectedData || {};
 
-    if (submitted.vehiclePlate || submitted.plateNumber) {
-      const normalized = normalizePakistaniPlate(submitted.plateNumber || submitted.vehiclePlate);
-      if (!normalized) {
-        throw new HttpsError(
-          'invalid-argument',
-          'Vehicle registration plate does not match valid Pakistani registration format.'
-        );
+      if (submitted.vehiclePlate || submitted.plateNumber) {
+        const normalized = normalizePakistaniPlate(submitted.plateNumber || submitted.vehiclePlate);
+        if (!normalized) {
+          throw new HttpsError(
+            'invalid-argument',
+            'Vehicle registration plate does not match valid Pakistani registration format.'
+          );
+        }
       }
-    }
 
-    if (data.action === 'extract') {
-      logger.info({ driverId: targetDriverId, docType: canonicalDocType }, 'Running Gemini document field extraction');
-      const extraction = await runStructuredGeminiExtraction(
-        canonicalDocType,
-        data.imageBase64,
-        data.mimeType || 'image/jpeg'
-      );
+      if (data.action === 'extract') {
+        logger.info({ driverId: targetDriverId, docType: canonicalDocType }, 'Running Gemini document field extraction');
+        const extraction = await runStructuredGeminiExtraction(
+          canonicalDocType,
+          data.imageBase64,
+          data.mimeType || 'image/jpeg'
+        );
+        return {
+          success: true,
+          action: 'extract',
+          docType: canonicalDocType,
+          extractedFields: extraction.extractedFields,
+          fieldConfidence: extraction.fieldConfidence,
+          confidence: extraction.confidence,
+          isPhysicalCard: extraction.isPhysicalCard,
+          isExpired: extraction.isExpired,
+          qualityWarning: extraction.qualityWarning,
+        };
+      }
+
+      logger.info({ driverId: targetDriverId, docType: canonicalDocType }, 'Running authoritative document verification');
+      const { result, allDocumentsVerified, cnicStatus } = await verifyAndPersistDriverDocument({
+        driverId: targetDriverId,
+        docType: canonicalDocType,
+        imageBase64: data.imageBase64,
+        mimeType: data.mimeType || 'image/jpeg',
+        storagePath: data.storagePath,
+        downloadUrl: data.downloadUrl,
+        submittedFields: submitted,
+      });
+
       return {
         success: true,
-        action: 'extract',
+        action: 'verify',
+        documentType: toFirestoreDocId(canonicalDocType),
         docType: canonicalDocType,
-        extractedFields: extraction.extractedFields,
-        fieldConfidence: extraction.fieldConfidence,
-        confidence: extraction.confidence,
-        isPhysicalCard: extraction.isPhysicalCard,
-        isExpired: extraction.isExpired,
-        qualityWarning: extraction.qualityWarning,
+        cnicStatus,
+        result,
+        allDocumentsVerified,
       };
+    } catch (err: unknown) {
+      throw toStructuredHttpsError('verifyDriverDocument', err);
     }
-
-    logger.info({ driverId: targetDriverId, docType: canonicalDocType }, 'Running authoritative document verification');
-    const { result, allDocumentsVerified, cnicStatus } = await verifyAndPersistDriverDocument({
-      driverId: targetDriverId,
-      docType: canonicalDocType,
-      imageBase64: data.imageBase64,
-      mimeType: data.mimeType || 'image/jpeg',
-      storagePath: data.storagePath,
-      downloadUrl: data.downloadUrl,
-      submittedFields: submitted,
-    });
-
-    return {
-      success: true,
-      action: 'verify',
-      documentType: toFirestoreDocId(canonicalDocType),
-      docType: canonicalDocType,
-      cnicStatus,
-      result,
-      allDocumentsVerified,
-    };
   }
 );
 
@@ -862,7 +912,8 @@ const SaveEditedCnicDetailsSchema = z.object({
 export const saveEditedCnicDetails = onCall(
   { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
   async (request) => {
-    const caller = await assertAuthenticated(request);
+    try {
+      const caller = await assertAuthenticated(request);
     const data = validateInput(SaveEditedCnicDetailsSchema, request.data);
     const driverId = caller.uid;
 
@@ -965,7 +1016,7 @@ export const saveEditedCnicDetails = onCall(
     }
 
     const batch = db.batch();
-    batch.set(driverRef, driverPatch, { merge: true });
+    batch.set(driverRef, stripUndefined(driverPatch), { merge: true });
 
     if (frontSnap.exists || Object.keys(frontFieldsPatch).length > 0) {
       const frontUpdate: Record<string, unknown> = {
@@ -1021,10 +1072,13 @@ export const saveEditedCnicDetails = onCall(
       };
     }
 
-    return {
-      success: true,
-      requiresAdminReview: false,
-      message: 'CNIC details saved successfully.',
-    };
+      return {
+        success: true,
+        requiresAdminReview: false,
+        message: 'CNIC details saved successfully.',
+      };
+    } catch (err: unknown) {
+      throw toStructuredHttpsError('saveEditedCnicDetails', err);
+    }
   }
 );

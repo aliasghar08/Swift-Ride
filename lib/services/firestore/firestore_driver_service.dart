@@ -679,6 +679,12 @@ class FirestoreDriverService {
     String? resolvedPath = storagePath ??
         'drivers/$driverId/documents/${type.code.toLowerCase()}.jpg';
 
+    if (rawBytes != null && rawBytes.length > 900 * 1024) {
+      debugPrint(
+        '[FirestoreDriverService] Large document image (${(rawBytes.length / 1024).round()} KB); ensure picker downscales to max 1600px JPEG.',
+      );
+    }
+
     if (resolvedUrl == null && rawBytes != null) {
       final storage = FirebaseStorageService();
       if (type == DriverDocumentType.vehicleFront) {
@@ -829,13 +835,36 @@ class FirestoreDriverService {
       );
 
       final resultData = res['result'] as Map<String, dynamic>?;
+      final topExtracted = res['extractedFields'] as Map<String, dynamic>?;
       if (resultData != null) {
-        final doc = DriverDocumentModel.fromMap(resultData, type.code);
+        final mergedResult = Map<String, dynamic>.from(resultData);
+        final nestedExtracted =
+            mergedResult['extractedFields'] as Map<String, dynamic>?;
+        if ((nestedExtracted == null || nestedExtracted.isEmpty) &&
+            topExtracted != null &&
+            topExtracted.isNotEmpty) {
+          mergedResult['extractedFields'] = topExtracted;
+        }
+        final doc = DriverDocumentModel.fromMap(mergedResult, type.code);
         final effectiveDoc = (doc.downloadUrl == null && downloadUrl != null && downloadUrl.isNotEmpty)
             ? doc.copyWith(downloadUrl: downloadUrl)
             : doc;
         _memoryDriverDocuments.putIfAbsent(effectiveDriverId, () => {})[type.code] = effectiveDoc;
         return effectiveDoc;
+      }
+      if (topExtracted != null && topExtracted.isNotEmpty) {
+        final doc = DriverDocumentModel.fromMap(
+          <String, dynamic>{
+            'documentType': type.code,
+            'status': (res['status'] as String?) ?? 'VERIFIED',
+            'confidence': (res['confidence'] as num?) ?? 0.9,
+            'extractedFields': topExtracted,
+            if (downloadUrl != null && downloadUrl.isNotEmpty) 'downloadUrl': downloadUrl,
+          },
+          type.code,
+        );
+        _memoryDriverDocuments.putIfAbsent(effectiveDriverId, () => {})[type.code] = doc;
+        return doc;
       }
 
       throw Exception('Verification service returned an empty response.');

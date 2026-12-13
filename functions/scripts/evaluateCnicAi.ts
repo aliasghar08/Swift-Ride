@@ -11,6 +11,7 @@ import {
 } from '../src/modules/ai/cnicCalibration';
 import {
   detectImageMimeType,
+  evaluateCnicBackRulePath,
   parseJsonWithFenceStrip,
   runStructuredGeminiExtraction,
   tryEvaluateOnDeviceCnicFastPath,
@@ -328,6 +329,33 @@ async function main() {
   });
   if (lowConfFallback !== null) {
     failures.push('[FALLBACK] Expected low-confidence on-device OCR (<0.85) to fall back to Vertex AI');
+  }
+
+  // Verify Urdu Tesseract fast path and $0 cnic_back rule path
+  const urduFrontPass = tryEvaluateOnDeviceCnicFastPath('cnic_front', true, {
+    onDeviceConfidence: 0.90,
+    hasNadraMarkers: true,
+    hasUrduScript: true,
+    ocrEngine: 'mlkit_plus_tesseract_urd',
+    detectedSide: 'front',
+    cnicNumber: '33202-4819273-5',
+    fullName: 'طارق محمود',
+    isLifetime: true,
+  });
+  if (!urduFrontPass || urduFrontPass.extractedFields.ocrEngine !== 'mlkit_plus_tesseract_urd') {
+    failures.push('[URDU_FAST_PATH] Expected >=0.85 Urdu Tesseract CNIC Front to pass via $0 fast path');
+  }
+  const backRuleRes = evaluateCnicBackRulePath({
+    onDeviceConfidence: 0.88,
+    hasNadraMarkers: true,
+    hasUrduScript: true,
+    ocrEngine: 'mlkit_plus_tesseract_urd',
+    detectedSide: 'back',
+    cnicNumber: '33202-4819273-5',
+    presentAddress: 'مکان ۱۸ گلی ۴ سیٹلائٹ ٹاؤن جھنگ',
+  });
+  if (backRuleRes.detectedSide !== 'back' || backRuleRes.extractedFields.hasUrduScript !== true) {
+    failures.push('[CNIC_BACK_RULE] Expected $0 CNIC_BACK_RULE_VERIFIED to preserve Urdu script and back side');
   }
 
   // Verify calibrated prompt handles glossy polycarbonate SNIC surfaces and all 4 rotations

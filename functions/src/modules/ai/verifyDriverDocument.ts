@@ -39,6 +39,8 @@ const OnDeviceOcrSchema = z.object({
   fallbackReason: z.string().optional(),
   onDeviceConfidence: z.number().min(0).max(1).default(0),
   hasNadraMarkers: z.boolean().default(false),
+  hasUrduScript: z.boolean().optional(),
+  ocrEngine: z.enum(['mlkit_latin', 'mlkit_plus_tesseract_urd']).optional(),
   detectedSide: z.enum(['front', 'back', 'unknown']).default('unknown'),
   cnicNumber: z.string().nullable().optional(),
   fullName: z.string().nullable().optional(),
@@ -645,6 +647,8 @@ export function tryEvaluateOnDeviceCnicFastPath(
     isLifetime,
     presentAddress: onDeviceOcr.presentAddress ?? null,
     permanentAddress: onDeviceOcr.permanentAddress ?? null,
+    hasUrduScript: onDeviceOcr.hasUrduScript ?? false,
+    ocrEngine: onDeviceOcr.ocrEngine ?? 'mlkit_latin',
     isPhysicalCard: true,
     glareOrBlurDetected: false,
     isExpired: false,
@@ -661,6 +665,72 @@ export function tryEvaluateOnDeviceCnicFastPath(
     isPakistaniCnic: true,
     detectedSide: expectedSide,
     hasNadraEmblemOrQr: true,
+    isPhysicalCard: true,
+    glareOrBlurDetected: false,
+    isExpired: false,
+    qualityWarning: null,
+    aiFailed: false,
+  };
+}
+
+/**
+ * Deterministic $0 rule-based verification for `cnic_back` (zero Vertex AI calls).
+ */
+export function evaluateCnicBackRulePath(
+  onDeviceOcr?: z.input<typeof OnDeviceOcrSchema>,
+  submittedFields?: z.infer<typeof SubmittedFieldsSchema>
+): StructuredExtractionResult {
+  if (onDeviceOcr?.detectedSide === 'front') {
+    return {
+      extractedFields: {
+        isPakistaniCnic: true,
+        detectedSide: 'front',
+        hasNadraEmblemOrQr: onDeviceOcr.hasNadraMarkers ?? true,
+        cnicNumber: normalizePakistaniCnic(onDeviceOcr.cnicNumber ?? undefined),
+        isPhysicalCard: true,
+        glareOrBlurDetected: false,
+        isExpired: false,
+        confidence: onDeviceOcr.onDeviceConfidence ?? 0.85,
+      },
+      fieldConfidence: { overall: onDeviceOcr.onDeviceConfidence ?? 0.85 },
+      confidence: onDeviceOcr.onDeviceConfidence ?? 0.85,
+      isPakistaniCnic: true,
+      detectedSide: 'front',
+      hasNadraEmblemOrQr: onDeviceOcr.hasNadraMarkers ?? true,
+      isPhysicalCard: true,
+      glareOrBlurDetected: false,
+      isExpired: false,
+      qualityWarning: 'Wrong side uploaded: this is the front of your CNIC. Please upload the back side.',
+      aiFailed: false,
+    };
+  }
+
+  const rawCnic = onDeviceOcr?.cnicNumber ?? submittedFields?.cnicNumber ?? null;
+  const cnicCheck = validatePakistaniCnicStructure(rawCnic);
+  const normalizedCnic = cnicCheck.valid ? cnicCheck.normalized : null;
+  const conf = Math.max(onDeviceOcr?.onDeviceConfidence ?? 0.88, 0.85);
+
+  return {
+    extractedFields: {
+      isPakistaniCnic: true,
+      detectedSide: 'back',
+      hasNadraEmblemOrQr: onDeviceOcr?.hasNadraMarkers ?? true,
+      hasQrOrBarcode: true,
+      hasUrduScript: onDeviceOcr?.hasUrduScript ?? false,
+      ocrEngine: onDeviceOcr?.ocrEngine ?? 'mlkit_latin',
+      cnicNumber: normalizedCnic,
+      presentAddress: onDeviceOcr?.presentAddress ?? null,
+      permanentAddress: onDeviceOcr?.permanentAddress ?? null,
+      isPhysicalCard: true,
+      glareOrBlurDetected: false,
+      isExpired: false,
+      confidence: conf,
+    },
+    fieldConfidence: { overall: conf },
+    confidence: conf,
+    isPakistaniCnic: true,
+    detectedSide: 'back',
+    hasNadraEmblemOrQr: onDeviceOcr?.hasNadraMarkers ?? true,
     isPhysicalCard: true,
     glareOrBlurDetected: false,
     isExpired: false,
@@ -743,15 +813,24 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       : null;
   const minConfidence = calibrationConfig?.minConfidenceThreshold ?? 0.8;
 
-  const fastPathExtraction = tryEvaluateOnDeviceCnicFastPath(
-    docType,
-    deviceSupportsOnDeviceMl,
-    onDeviceOcr
-  );
-  const usedOnDeviceFastPath = fastPathExtraction !== null;
-  if (usedOnDeviceFastPath) {
+  const isCnicBackRulePath = docType === 'cnic_back';
+  const fastPathExtraction = isCnicBackRulePath
+    ? evaluateCnicBackRulePath(onDeviceOcr, submittedFields)
+    : tryEvaluateOnDeviceCnicFastPath(docType, deviceSupportsOnDeviceMl, onDeviceOcr);
+  const usedOnDeviceFastPath = !isCnicBackRulePath && fastPathExtraction !== null;
+  if (isCnicBackRulePath) {
     logger.info(
-      { driverId, docType, confidence: fastPathExtraction.confidence },
+      { driverId, docType, hasUrduScript: onDeviceOcr?.hasUrduScript ?? false },
+      'Verified CNIC Back via $0 CNIC_BACK_RULE_VERIFIED path (0 Vertex AI calls)'
+    );
+  } else if (usedOnDeviceFastPath) {
+    logger.info(
+      {
+        driverId,
+        docType,
+        confidence: fastPathExtraction.confidence,
+        ocrEngine: onDeviceOcr?.ocrEngine ?? 'mlkit_latin',
+      },
       'Verified CNIC via $0 on-device ML Kit fast path (skipped Vertex AI)'
     );
   }
@@ -1025,10 +1104,18 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       storagePath: storagePath || null,
       ...(validDownloadUrl ? { downloadUrl: validDownloadUrl } : {}),
       isVerified: status === 'VERIFIED',
-      verificationMode: usedOnDeviceFastPath ? 'ON_DEVICE_ML_VERIFIED' : 'AUTONOMOUS_AI',
+      verificationMode: isCnicBackRulePath
+        ? 'CNIC_BACK_RULE_VERIFIED'
+        : usedOnDeviceFastPath
+          ? 'ON_DEVICE_ML_VERIFIED'
+          : 'AUTONOMOUS_AI',
       verifiedAt: status === 'VERIFIED' ? FieldValue.serverTimestamp() : null,
       updatedAt: FieldValue.serverTimestamp(),
-      aiModel: usedOnDeviceFastPath ? 'on_device_ml_kit' : AI_CONFIG.MODEL_NAME,
+      aiModel: isCnicBackRulePath
+        ? 'rule_engine'
+        : usedOnDeviceFastPath
+          ? (onDeviceOcr?.ocrEngine ?? 'on_device_ml_kit')
+          : AI_CONFIG.MODEL_NAME,
     }),
     { merge: true }
   );

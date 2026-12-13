@@ -4,9 +4,19 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image/image.dart' as img;
+import 'package:tesseract_ocr/ocr_engine_config.dart';
+import 'package:tesseract_ocr/tesseract_ocr.dart';
 
-/// Injectable text-recognition runner returning recognized text lines for an image path.
+import '../../core/services/runtime_device_profiler.dart';
+
+/// Injectable text-recognition runner returning recognized Latin text lines for an image path.
 typedef TextRecognizerRunner = Future<List<String>> Function(String filePath);
+
+/// Injectable Urdu OCR runner returning raw Urdu text for an image path.
+typedef UrduOcrRunner = Future<String> Function(String imagePath);
+
+/// Injectable capability checker for `>= 4 GB` RAM Urdu OCR gating in tests.
+typedef UrduCapabilityChecker = Future<bool> Function();
 
 /// Structured output from on-device Pakistani NADRA CNIC OCR.
 class OnDeviceCnicOcrResult {
@@ -14,6 +24,8 @@ class OnDeviceCnicOcrResult {
   final String? fallbackReason;
   final double onDeviceConfidence;
   final bool hasNadraMarkers;
+  final bool hasUrduScript;
+  final String ocrEngine; // 'mlkit_latin' | 'mlkit_plus_tesseract_urd'
   final String detectedSide; // 'front' | 'back' | 'unknown'
   final String? cnicNumber;
   final String? fullName;
@@ -32,6 +44,8 @@ class OnDeviceCnicOcrResult {
     this.fallbackReason,
     this.onDeviceConfidence = 0.0,
     this.hasNadraMarkers = false,
+    this.hasUrduScript = false,
+    this.ocrEngine = 'mlkit_latin',
     this.detectedSide = 'unknown',
     this.cnicNumber,
     this.fullName,
@@ -51,6 +65,8 @@ class OnDeviceCnicOcrResult {
         if (fallbackReason != null) 'fallbackReason': fallbackReason,
         'onDeviceConfidence': onDeviceConfidence,
         'hasNadraMarkers': hasNadraMarkers,
+        'hasUrduScript': hasUrduScript,
+        'ocrEngine': ocrEngine,
         'detectedSide': detectedSide,
         if (cnicNumber != null) 'cnicNumber': cnicNumber,
         if (fullName != null) 'fullName': fullName,
@@ -65,35 +81,43 @@ class OnDeviceCnicOcrResult {
       };
 }
 
-/// Device-aware on-device Pakistani NADRA CNIC OCR using Google ML Kit.
-///
-/// Handles clear Smart NICs locally ($0 Cloud LLM cost) and gracefully
-/// reports `deviceSupported: false` on unsupported devices / platforms
-/// so the caller falls back to Vertex AI automatically.
+/// Device-aware on-device Pakistani NADRA CNIC OCR using Google ML Kit (Latin)
+/// plus >= 4 GB RAM-gated Tesseract Urdu OCR (`urd.traineddata`).
 class OnDeviceCnicOcrService {
   OnDeviceCnicOcrService._();
 
   static final OnDeviceCnicOcrService instance = OnDeviceCnicOcrService._();
 
   bool? _deviceSupportsOnDeviceMl;
+  bool? _urduSupported;
   TextRecognizerRunner? _testRunner;
+  UrduOcrRunner? _urduOcrRunner;
+  UrduCapabilityChecker? _urduCapabilityChecker;
   bool? _testPlatformSupportedOverride;
 
   @visibleForTesting
   void setRunnerForTesting(
     TextRecognizerRunner? runner, {
     bool? deviceSupportedOverride,
+    UrduOcrRunner? urduOcrRunner,
+    UrduCapabilityChecker? urduCapabilityChecker,
   }) {
     _testRunner = runner;
     _testPlatformSupportedOverride = deviceSupportedOverride;
     _deviceSupportsOnDeviceMl = deviceSupportedOverride;
+    _urduOcrRunner = urduOcrRunner;
+    _urduCapabilityChecker = urduCapabilityChecker;
+    _urduSupported = null;
   }
 
   @visibleForTesting
   void resetForTesting() {
     _testRunner = null;
+    _urduOcrRunner = null;
+    _urduCapabilityChecker = null;
     _testPlatformSupportedOverride = null;
     _deviceSupportsOnDeviceMl = null;
+    _urduSupported = null;
   }
 
   Future<bool> isDeviceSupported() async {
@@ -113,6 +137,27 @@ class OnDeviceCnicOcrService {
       return false;
     }
     _deviceSupportsOnDeviceMl = true;
+    return true;
+  }
+
+  /// Gates heavy Urdu LSTM OCR to Balanced & Ultra tier devices (>= 4 GB RAM).
+  Future<bool> isUrduOnDeviceCapable() async {
+    if (_urduSupported == false) return false;
+    if (_urduCapabilityChecker != null) {
+      return await _urduCapabilityChecker!();
+    }
+    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) {
+      return false;
+    }
+    final profiler = RuntimeDeviceProfiler.instance;
+    if (profiler.tier == DevicePerformanceTier.survival) {
+      return false;
+    }
+    final ram = profiler.snapshot.totalRamBytes;
+    // Balanced & Ultra tiers correspond to >= 3 GiB physical (~4 GB advertised RAM).
+    if (ram > 0 && ram < 3221225472) {
+      return false;
+    }
     return true;
   }
 
@@ -141,7 +186,43 @@ class OnDeviceCnicOcrService {
             expectedSide: expectedSide,
           );
           if (rotatedParsed.onDeviceConfidence > parsed.onDeviceConfidence) {
+            lines = rotatedLines;
             parsed = rotatedParsed;
+          }
+        }
+      }
+
+      final latinCompleteFront = expectedSide == 'front' &&
+          parsed.cnicNumber != null &&
+          parsed.fullName != null &&
+          parsed.fullName!.trim().isNotEmpty;
+
+      // Run Urdu Tesseract on >= 4 GB RAM devices when:
+      // - CNIC Front missed fullName, fatherName, or cnicNumber (Urdu-only laminated cards)
+      // - CNIC Back (to detect Urdu address script locally at $0 cost)
+      final shouldTryUrdu =
+          expectedSide == 'back' ||
+          (!latinCompleteFront &&
+              (parsed.cnicNumber == null ||
+                  parsed.fullName == null ||
+                  parsed.fatherName == null));
+
+      if (shouldTryUrdu && await isUrduOnDeviceCapable()) {
+        final urduText = await _runUrduTesseract(imagePath);
+        if (urduText.trim().isNotEmpty) {
+          final urduLines = urduText
+              .split(RegExp(r'[\r\n]+'))
+              .map((l) => l.trim())
+              .where((l) => l.isNotEmpty)
+              .toList();
+          final merged = parseRecognizedLines(
+            <String>[...lines, ...urduLines],
+            expectedSide: expectedSide,
+            ocrEngine: 'mlkit_plus_tesseract_urd',
+          );
+          if (merged.onDeviceConfidence >= parsed.onDeviceConfidence ||
+              merged.hasUrduScript) {
+            parsed = merged;
           }
         }
       }
@@ -165,6 +246,34 @@ class OnDeviceCnicOcrService {
         deviceSupported: _deviceSupportsOnDeviceMl ?? true,
         fallbackReason: 'ocr_error',
       );
+    }
+  }
+
+  Future<String> _runUrduTesseract(String imagePath) async {
+    try {
+      if (_urduOcrRunner != null) {
+        return await _urduOcrRunner!(imagePath);
+      }
+      return await TesseractOcr.extractText(
+        imagePath,
+        config: const OCRConfig(
+          language: 'urd',
+          engine: OCREngine.tesseract,
+          options: <String, dynamic>{
+            TesseractConfig.pageSegMode: PageSegmentationMode.singleBlock,
+            TesseractConfig.preserveInterwordSpaces: '1',
+          },
+        ),
+      );
+    } on MissingPluginException {
+      _urduSupported = false;
+      return '';
+    } on PlatformException {
+      _urduSupported = false;
+      return '';
+    } catch (e) {
+      debugPrint('[OnDeviceCnicOcrService] Urdu OCR skipped: $e');
+      return '';
     }
   }
 
@@ -209,40 +318,90 @@ class OnDeviceCnicOcrService {
     }
   }
 
-  /// Parses raw OCR text lines from a Pakistani NADRA CNIC into structured fields.
+  /// Normalizes Extended Arabic-Indic (`۰–۹`) and Arabic-Indic (`٠–٩`) numerals to ASCII `0–9`.
+  static String normalizeUrduDigits(String raw) {
+    const extArabic = '۰۱۲۳۴۵۶۷۸۹';
+    const arabic = '٠١٢٣٤٥٦٧٨٩';
+    final buf = StringBuffer();
+    for (final rune in raw.runes) {
+      final ch = String.fromCharCode(rune);
+      final extIdx = extArabic.indexOf(ch);
+      if (extIdx >= 0) {
+        buf.write(extIdx);
+        continue;
+      }
+      final arIdx = arabic.indexOf(ch);
+      if (arIdx >= 0) {
+        buf.write(arIdx);
+        continue;
+      }
+      buf.write(ch);
+    }
+    return buf.toString();
+  }
+
+  /// Parses raw OCR text lines from a Pakistani NADRA CNIC into structured fields
+  /// (supports both English Smart NICs and Urdu-only laminated CNICs).
   @visibleForTesting
   static OnDeviceCnicOcrResult parseRecognizedLines(
     List<String> lines, {
     String expectedSide = 'front',
+    String ocrEngine = 'mlkit_latin',
   }) {
     final normalizedLines = lines
-        .map((l) => _normalizeDigits(l).trim())
+        .map((l) => normalizeUrduDigits(l).trim())
         .where((l) => l.isNotEmpty)
         .toList();
     final joined = normalizedLines.join('\n');
     final upper = joined.toUpperCase();
 
+    final hasUrduScript = RegExp(r'[\u0600-\u06FF]{3,}').hasMatch(joined);
+    final hasUrduNadraKeywords = _countMatches(joined, const [
+          'نام',
+          'ولدیت',
+          'شوہر کا نام',
+          'شناختی کارڈ',
+          'تاریخ پیدائش',
+          'تاریخ اجرا',
+          'تاریخ تنسیخ',
+          'تاحیات',
+          'پاکستان',
+          'موجودہ پتہ',
+          'مستقل پتہ',
+        ]) >
+        0;
+
     final hasNadraMarkers = upper.contains('PAKISTAN') ||
         upper.contains('NATIONAL IDENTITY CARD') ||
         upper.contains('ISLAMIC REPUBLIC') ||
-        upper.contains('NADRA');
+        upper.contains('NADRA') ||
+        hasUrduNadraKeywords;
 
     final frontScore = _countMatches(upper, const [
-      'NAME',
-      'FATHER',
-      'HUSBAND',
-      'DATE OF BIRTH',
-      'IDENTITY NUMBER',
-      'GENDER',
-      'COUNTRY OF STAY',
-    ]);
+          'NAME',
+          'FATHER',
+          'HUSBAND',
+          'DATE OF BIRTH',
+          'IDENTITY NUMBER',
+          'GENDER',
+          'COUNTRY OF STAY',
+        ]) +
+        _countMatches(joined, const [
+          'نام',
+          'ولدیت',
+          'شوہر کا نام',
+          'تاریخ پیدائش',
+          'تاریخ تنسیخ',
+          'شناختی کارڈ',
+        ]);
     final backScore = _countMatches(upper, const [
-      'PRESENT ADDRESS',
-      'PERMANENT ADDRESS',
-      'REGISTRAR',
-      'FAMILY NO',
-      'SERIAL NO',
-    ]);
+          'PRESENT ADDRESS',
+          'PERMANENT ADDRESS',
+          'REGISTRAR',
+          'FAMILY NO',
+          'SERIAL NO',
+        ]) +
+        _countMatches(joined, const ['موجودہ پتہ', 'مستقل پتہ']);
 
     String detectedSide = 'unknown';
     if (frontScore > backScore && frontScore > 0) {
@@ -259,7 +418,7 @@ class OnDeviceCnicOcrService {
     String? dateOfBirth;
     String? issueDate;
     String? expiryDate;
-    bool isLifetime = upper.contains('LIFETIME');
+    bool isLifetime = upper.contains('LIFETIME') || joined.contains('تاحیات');
     String? presentAddress;
     String? permanentAddress;
 
@@ -268,58 +427,76 @@ class OnDeviceCnicOcrService {
       final lUpper = line.toUpperCase();
 
       if (fullName == null &&
-          lUpper.contains('NAME') &&
-          !lUpper.contains('FATHER') &&
-          !lUpper.contains('HUSBAND')) {
-        fullName = _extractValueAfterLabel(normalizedLines, i, 'NAME');
-      } else if (fatherName == null &&
-          (lUpper.contains('FATHER') || lUpper.contains('HUSBAND'))) {
-        fatherName = _extractValueAfterLabel(
+          ((lUpper.contains('NAME') &&
+                  !lUpper.contains('FATHER') &&
+                  !lUpper.contains('HUSBAND')) ||
+              (line.contains('نام') &&
+                  !line.contains('ولدیت') &&
+                  !line.contains('شوہر')))) {
+        fullName = _extractValueAfterLabel(
           normalizedLines,
           i,
-          lUpper.contains('FATHER') ? 'FATHER NAME' : 'HUSBAND NAME',
+          line.contains('نام') ? 'نام' : 'NAME',
         );
-      } else if (gender == null && lUpper.contains('GENDER')) {
+      } else if (fatherName == null &&
+          (lUpper.contains('FATHER') ||
+              lUpper.contains('HUSBAND') ||
+              line.contains('ولدیت') ||
+              line.contains('شوہر کا نام'))) {
+        final lbl = line.contains('شوہر کا نام')
+            ? 'شوہر کا نام'
+            : (line.contains('ولدیت')
+                ? 'ولدیت'
+                : (lUpper.contains('FATHER') ? 'FATHER NAME' : 'HUSBAND NAME'));
+        fatherName = _extractValueAfterLabel(normalizedLines, i, lbl);
+      } else if (gender == null &&
+          (lUpper.contains('GENDER') || line.contains('جنس'))) {
         final val = _extractValueAfterLabel(normalizedLines, i, 'GENDER') ?? line;
         final vUpper = val.toUpperCase();
-        if (RegExp(r'\bF\b|FEMALE').hasMatch(vUpper)) {
+        if (RegExp(r'\bF\b|FEMALE').hasMatch(vUpper) || val.contains('عورت')) {
           gender = 'female';
-        } else if (RegExp(r'\bM\b|MALE').hasMatch(vUpper)) {
+        } else if (RegExp(r'\bM\b|MALE').hasMatch(vUpper) || val.contains('مرد')) {
           gender = 'male';
         }
       } else if (dateOfBirth == null &&
-          (lUpper.contains('DATE OF BIRTH') || lUpper.contains('DOB'))) {
+          (lUpper.contains('DATE OF BIRTH') ||
+              lUpper.contains('DOB') ||
+              line.contains('تاریخ پیدائش'))) {
         final candidate =
             _extractValueAfterLabel(normalizedLines, i, 'DATE OF BIRTH') ?? line;
         dateOfBirth = _parseIsoDate(candidate);
-      } else if (issueDate == null && lUpper.contains('DATE OF ISSUE')) {
+      } else if (issueDate == null &&
+          (lUpper.contains('DATE OF ISSUE') || line.contains('تاریخ اجرا'))) {
         final candidate =
             _extractValueAfterLabel(normalizedLines, i, 'DATE OF ISSUE') ?? line;
         issueDate = _parseIsoDate(candidate);
-      } else if (expiryDate == null && lUpper.contains('DATE OF EXPIRY')) {
+      } else if (expiryDate == null &&
+          (lUpper.contains('DATE OF EXPIRY') || line.contains('تاریخ تنسیخ'))) {
         final candidate =
             _extractValueAfterLabel(normalizedLines, i, 'DATE OF EXPIRY') ?? line;
-        if (candidate.toUpperCase().contains('LIFETIME')) {
+        if (candidate.toUpperCase().contains('LIFETIME') ||
+            candidate.contains('تاحیات')) {
           isLifetime = true;
         } else {
           expiryDate = _parseIsoDate(candidate);
         }
-      } else if (presentAddress == null && lUpper.contains('PRESENT ADDRESS')) {
+      } else if (presentAddress == null &&
+          (lUpper.contains('PRESENT ADDRESS') || line.contains('موجودہ پتہ'))) {
         presentAddress = _extractValueAfterLabel(
           normalizedLines,
           i,
-          'PRESENT ADDRESS',
+          line.contains('موجودہ پتہ') ? 'موجودہ پتہ' : 'PRESENT ADDRESS',
         );
-      } else if (permanentAddress == null && lUpper.contains('PERMANENT ADDRESS')) {
+      } else if (permanentAddress == null &&
+          (lUpper.contains('PERMANENT ADDRESS') || line.contains('مستقل پتہ'))) {
         permanentAddress = _extractValueAfterLabel(
           normalizedLines,
           i,
-          'PERMANENT ADDRESS',
+          line.contains('مستقل پتہ') ? 'مستقل پتہ' : 'PERMANENT ADDRESS',
         );
       }
     }
 
-    // Fallback: derive gender from 13th CNIC digit parity if not explicitly parsed
     if (gender == null && cnicNumber != null) {
       final lastDigit = int.tryParse(cnicNumber[cnicNumber.length - 1]);
       if (lastDigit != null) {
@@ -327,19 +504,21 @@ class OnDeviceCnicOcrService {
       }
     }
 
-    // Compute confidence score (0.0 - 1.0)
     double conf = 0.0;
     if (hasNadraMarkers) conf += 0.30;
     if (cnicNumber != null) conf += 0.35;
     if (detectedSide == expectedSide) conf += 0.15;
 
     if (expectedSide == 'front') {
-      if (fullName != null && fullName.length >= 3) conf += 0.08;
-      if (fatherName != null && fatherName.length >= 3) conf += 0.06;
+      if (fullName != null && fullName.length >= 2) conf += 0.08;
+      if (fatherName != null && fatherName.length >= 2) conf += 0.06;
       if (expiryDate != null || isLifetime || dateOfBirth != null) conf += 0.06;
     } else if (expectedSide == 'back') {
-      if (presentAddress != null && presentAddress.length >= 6) conf += 0.10;
-      if (permanentAddress != null && permanentAddress.length >= 6) conf += 0.10;
+      if (presentAddress != null && presentAddress.length >= 4) conf += 0.10;
+      if (permanentAddress != null && permanentAddress.length >= 4) conf += 0.10;
+      if (hasUrduScript && presentAddress == null && permanentAddress == null) {
+        conf += 0.10;
+      }
     }
 
     conf = conf.clamp(0.0, 1.0);
@@ -348,6 +527,8 @@ class OnDeviceCnicOcrService {
       deviceSupported: true,
       onDeviceConfidence: double.parse(conf.toStringAsFixed(3)),
       hasNadraMarkers: hasNadraMarkers,
+      hasUrduScript: hasUrduScript,
+      ocrEngine: ocrEngine,
       detectedSide: detectedSide,
       cnicNumber: cnicNumber,
       fullName: fullName,
@@ -369,27 +550,6 @@ class OnDeviceCnicOcrService {
       if (haystack.contains(n)) count++;
     }
     return count;
-  }
-
-  static String _normalizeDigits(String raw) {
-    const extArabic = '۰۱۲۳۴۵۶۷۸۹';
-    const arabic = '٠١٢٣٤٥٦٧٨٩';
-    final buf = StringBuffer();
-    for (final rune in raw.runes) {
-      final ch = String.fromCharCode(rune);
-      final extIdx = extArabic.indexOf(ch);
-      if (extIdx >= 0) {
-        buf.write(extIdx);
-        continue;
-      }
-      final arIdx = arabic.indexOf(ch);
-      if (arIdx >= 0) {
-        buf.write(arIdx);
-        continue;
-      }
-      buf.write(ch);
-    }
-    return buf.toString();
   }
 
   static String? _extractCnicNumber(String text) {
@@ -430,9 +590,12 @@ class OnDeviceCnicOcrService {
       final afterColon = line.substring(colonIdx + 1).trim();
       if (afterColon.isNotEmpty) return afterColon;
     }
-    final labelIdx = line.toUpperCase().indexOf(label);
+    final labelIdx = line.toUpperCase().indexOf(label.toUpperCase());
     if (labelIdx >= 0) {
-      final tail = line.substring(labelIdx + label.length).replaceAll(':', '').trim();
+      final tail = line
+          .substring(labelIdx + label.length)
+          .replaceAll(':', '')
+          .trim();
       if (tail.isNotEmpty) return tail;
     }
     if (idx + 1 < lines.length) {

@@ -983,5 +983,81 @@ void main() {
       expect(unsupportedRes.deviceSupported, isFalse);
       expect(unsupportedRes.fallbackReason, equals('device_unsupported'));
     });
+
+    test('>=4GB device extracts Urdu-only laminated CNIC Front and CNIC Back Urdu script locally', () async {
+      final ocr = OnDeviceCnicOcrService.instance;
+      addTearDown(ocr.resetForTesting);
+
+      // Case 1: >=4GB capable device with Urdu-only laminated CNIC Front
+      ocr.setRunnerForTesting(
+        (_) async => ['PAKISTAN'], // Latin misses name/CNIC
+        deviceSupportedOverride: true,
+        urduCapabilityChecker: () async => true,
+        urduOcrRunner: (_) async => '''
+پاکستان
+نام: طارق محمود
+ولدیت: محمد یوسف
+شناختی کارڈ نمبر: ۳۳۲۰۲-۴۸۱۹۲۷۳-۵
+تاریخ تنسیخ: تاحیات
+''',
+      );
+
+      final urduFront = await ocr.analyze('/tmp/urdu_front.jpg', expectedSide: 'front');
+      expect(urduFront.deviceSupported, isTrue);
+      expect(urduFront.ocrEngine, equals('mlkit_plus_tesseract_urd'));
+      expect(urduFront.hasUrduScript, isTrue);
+      expect(urduFront.hasNadraMarkers, isTrue);
+      expect(urduFront.detectedSide, equals('front'));
+      expect(urduFront.cnicNumber, equals('33202-4819273-5'));
+      expect(urduFront.fullName, equals('طارق محمود'));
+      expect(urduFront.fatherName, equals('محمد یوسف'));
+      expect(urduFront.isLifetime, isTrue);
+      expect(urduFront.onDeviceConfidence, greaterThanOrEqualTo(0.85));
+
+      // Case 2: <4GB Survival device skips Urdu Tesseract cleanly without crashing
+      var urduInvoked = false;
+      ocr.setRunnerForTesting(
+        (_) async => ['PAKISTAN'],
+        deviceSupportedOverride: true,
+        urduCapabilityChecker: () async => false,
+        urduOcrRunner: (_) async {
+          urduInvoked = true;
+          return 'نام: طارق محمود';
+        },
+      );
+
+      final survivalRes = await ocr.analyze('/tmp/urdu_front.jpg', expectedSide: 'front');
+      expect(urduInvoked, isFalse);
+      expect(survivalRes.ocrEngine, equals('mlkit_latin'));
+      expect(survivalRes.onDeviceConfidence, lessThan(0.85));
+
+      // MissingPluginException in Tesseract falls back cleanly
+      ocr.setRunnerForTesting(
+        (_) async => ['PAKISTAN'],
+        deviceSupportedOverride: true,
+        urduCapabilityChecker: () async => true,
+        urduOcrRunner: (_) async => throw MissingPluginException('No Tesseract'),
+      );
+      final missingTesseractRes = await ocr.analyze('/tmp/urdu_front.jpg', expectedSide: 'front');
+      expect(missingTesseractRes.ocrEngine, equals('mlkit_latin'));
+      expect(missingTesseractRes.onDeviceConfidence, lessThan(0.85));
+
+      // Case 3: CNIC Back detects Urdu address script locally (0 Gemini calls)
+      ocr.setRunnerForTesting(
+        (_) async => ['ISLAMIC REPUBLIC OF PAKISTAN'],
+        deviceSupportedOverride: true,
+        urduCapabilityChecker: () async => true,
+        urduOcrRunner: (_) async => '''
+موجودہ پتہ: مکان ۱۸ گلی ۴ سیٹلائٹ ٹاؤن جھنگ
+مستقل پتہ: محلہ سول لائنز جھنگ پنجاب
+۳۳۲۰۲-۴۸۱۹۲۷۳-۵
+''',
+      );
+      final backRes = await ocr.analyze('/tmp/urdu_back.jpg', expectedSide: 'back');
+      expect(backRes.hasUrduScript, isTrue);
+      expect(backRes.detectedSide, equals('back'));
+      expect(backRes.cnicNumber, equals('33202-4819273-5'));
+      expect(backRes.presentAddress, contains('مکان 18'));
+    });
   });
 }

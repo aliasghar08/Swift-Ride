@@ -3,7 +3,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { db } from '../../config/firebase';
 import { APP_CONSTANTS } from '../../config/constants';
-import { AI_CONFIG, getGeminiClient, logger } from '../../config/ai';
+import { AI_CONFIG, getGeminiClient, logger, resolveCnicModelName } from '../../config/ai';
 import { assertAuthenticated } from '../../middleware/auth';
 import { validateInput } from '../../middleware/validation';
 import { z } from 'zod';
@@ -78,6 +78,52 @@ function cleanBase64Input(raw: string): string {
     clean = clean.split(';base64,')[1];
   }
   return clean.replace(/\s/g, '');
+}
+
+/**
+ * Inspects magic bytes of base64 image data so Android gallery/media picker
+ * files (`swiftride_media_*`) never fail Gemini Vision with a mismatched MIME.
+ */
+export function detectImageMimeType(cleanBase64: string, fallbackMime?: string): string {
+  try {
+    const header = Buffer.from(cleanBase64.slice(0, 32), 'base64');
+    if (header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) {
+      return 'image/jpeg';
+    }
+    if (
+      header.length >= 4 &&
+      header[0] === 0x89 &&
+      header[1] === 0x50 &&
+      header[2] === 0x4e &&
+      header[3] === 0x47
+    ) {
+      return 'image/png';
+    }
+    if (
+      header.length >= 12 &&
+      header.toString('ascii', 0, 4) === 'RIFF' &&
+      header.toString('ascii', 8, 12) === 'WEBP'
+    ) {
+      return 'image/webp';
+    }
+  } catch (_) {
+    // Ignore decode errors and use fallback
+  }
+  if (fallbackMime && fallbackMime.startsWith('image/')) {
+    return fallbackMime;
+  }
+  return 'image/jpeg';
+}
+
+/**
+ * Strips optional markdown code fences (` ```json ... ``` `) before JSON.parse.
+ */
+export function parseJsonWithFenceStrip(rawText: string): Record<string, unknown> {
+  let cleaned = rawText.trim();
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  }
+  return JSON.parse(cleaned) as Record<string, unknown>;
 }
 
 /**
@@ -186,37 +232,164 @@ export async function runStructuredGeminiExtraction(
   isExpired: boolean;
   qualityWarning: string | null;
   aiFailed: boolean;
+  aiErrorDetail?: string;
 }> {
   const cleanBase64 = cleanBase64Input(imageBase64);
+  const decodedBytes = Buffer.from(cleanBase64, 'base64').length;
+  if (decodedBytes < 2048) {
+    throw new HttpsError(
+      'invalid-argument',
+      'Uploaded image is empty or corrupt (< 2 KB). Please capture a clear photo.'
+    );
+  }
+
+  const resolvedMime = detectImageMimeType(cleanBase64, mimeType);
+  const primaryModelName = resolveCnicModelName();
+
+  // Optional custom trained CNIC detector pre-check hook (4000ms AbortController timeout, fail-open)
+  let detectedRotationDeg = 0;
+  if (
+    AI_CONFIG.CNIC_DETECTOR_URL &&
+    (docType === 'cnic_front' || docType === 'cnic_back')
+  ) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      const resp = await fetch(`${AI_CONFIG.CNIC_DETECTOR_URL.replace(/\/$/, '')}/predict`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: cleanBase64,
+          mimeType: resolvedMime,
+          docType,
+        }),
+        signal: controller.signal,
+      });
+
+      if (resp.ok) {
+        const det = (await resp.json()) as {
+          accepted?: boolean;
+          isCnic?: boolean;
+          predictedClass?: string;
+          confidence?: number;
+          detectedRotationDeg?: number;
+          isBlurry?: boolean;
+          isSpoof?: boolean;
+          sideMatch?: boolean;
+          rejectionReason?: string | null;
+        };
+        if (typeof det.detectedRotationDeg === 'number') {
+          detectedRotationDeg = det.detectedRotationDeg;
+        }
+        const detConf = typeof det.confidence === 'number' ? det.confidence : 0;
+        const rejectNonCnic = det.predictedClass === 'non_cnic' || det.isCnic === false;
+        const rejectWrongSide =
+          (docType === 'cnic_front' && det.predictedClass === 'cnic_back') ||
+          (docType === 'cnic_back' && det.predictedClass === 'cnic_front') ||
+          det.sideMatch === false;
+        const rejectSpoof = (det.isSpoof === true || det.predictedClass === 'screen_spoof') && detConf >= 0.8;
+        const rejectBlur = det.isBlurry === true;
+
+        if (det.accepted === false || rejectNonCnic || rejectWrongSide || rejectSpoof || rejectBlur) {
+          return {
+            extractedFields: {},
+            fieldConfidence: {},
+            confidence: detConf || 0.25,
+            isPakistaniCnic: !rejectNonCnic,
+            detectedSide:
+              det.predictedClass === 'cnic_front'
+                ? 'front'
+                : det.predictedClass === 'cnic_back'
+                  ? 'back'
+                  : 'unknown',
+            hasNadraEmblemOrQr: false,
+            isPhysicalCard: !rejectSpoof,
+            glareOrBlurDetected: rejectBlur,
+            isExpired: false,
+            qualityWarning:
+              det.rejectionReason ||
+              'CNIC card detector flagged this photo. Please retake a clear photo of your original card.',
+            aiFailed: false,
+          };
+        }
+      }
+    } catch (detErr: unknown) {
+      const detMsg = detErr instanceof Error ? detErr.message : String(detErr);
+      logger.warn({ err: detMsg, docType }, 'Custom CNIC_DETECTOR_URL pre-check failed open to Gemini Vision');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   try {
     const calibrationConfig =
       docType === 'cnic_front' || docType === 'cnic_back'
         ? await loadCnicCalibrationConfig()
         : undefined;
     const client = getGeminiClient();
-    const model = client.getGenerativeModel({
-      model: AI_CONFIG.MODEL_NAME,
-      systemInstruction:
-        'You are an expert Pakistani document verification and OCR engine for SwiftRide. Return only schema-compliant JSON.',
-      generationConfig: {
-        maxOutputTokens: 1024,
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-        responseSchema: DOCUMENT_RESPONSE_SCHEMAS[docType],
-      },
-    });
+    const rotationHint =
+      detectedRotationDeg !== 0
+        ? `\nNOTE: Card pre-detector indicates this photo is rotated ${detectedRotationDeg} degrees clockwise. Mentally rotate it upright before reading.`
+        : '';
+    const prompt = `${buildExtractionPrompt(docType, calibrationConfig)}${rotationHint}`;
+    const systemInstruction =
+      'You are an expert Pakistani document verification and OCR engine for SwiftRide. Return only schema-compliant JSON.';
 
-    const response = await model.generateContent([
-      buildExtractionPrompt(docType, calibrationConfig),
-      {
-        inlineData: {
-          data: cleanBase64,
-          mimeType: mimeType || 'image/jpeg',
+    let parsed: Record<string, unknown>;
+    try {
+      // Attempt 1: strict responseSchema
+      const model = client.getGenerativeModel({
+        model: primaryModelName,
+        systemInstruction,
+        generationConfig: {
+          maxOutputTokens: 1024,
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+          responseSchema: DOCUMENT_RESPONSE_SCHEMAS[docType],
         },
-      },
-    ]);
+      });
+      const response = await model.generateContent([
+        prompt,
+        { inlineData: { data: cleanBase64, mimeType: resolvedMime } },
+      ]);
+      parsed = parseJsonWithFenceStrip(response.response.text());
+    } catch (attempt1Err: unknown) {
+      const a1Msg = attempt1Err instanceof Error ? attempt1Err.message : String(attempt1Err);
+      const a1Status = (attempt1Err as { status?: unknown })?.status;
+      logger.warn(
+        { err: a1Msg, status: a1Status, model: primaryModelName, mimeType: resolvedMime, docType },
+        'Gemini Attempt 1 (responseSchema) failed; retrying without responseSchema'
+      );
 
-    const parsed = JSON.parse(response.response.text().trim()) as Record<string, unknown>;
+      // Attempt 2: schema-free JSON retry (and fallback model if primary model unsupported/404)
+      const shouldUseFallbackModel =
+        a1Status === 404 ||
+        a1Msg.includes('not found') ||
+        a1Msg.includes('is not supported') ||
+        a1Msg.includes('models/');
+      const retryModelName = shouldUseFallbackModel
+        ? AI_CONFIG.FALLBACK_MODEL_NAME
+        : primaryModelName;
+      const schemaProps = Object.keys(
+        (DOCUMENT_RESPONSE_SCHEMAS[docType] as { properties?: Record<string, unknown> })
+          .properties || {}
+      ).join(', ');
+
+      const fallbackModel = client.getGenerativeModel({
+        model: retryModelName,
+        systemInstruction,
+        generationConfig: {
+          maxOutputTokens: 1024,
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+        },
+      });
+      const fallbackResponse = await fallbackModel.generateContent([
+        `${prompt}\n\nReturn valid JSON containing these exact keys: ${schemaProps}`,
+        { inlineData: { data: cleanBase64, mimeType: resolvedMime } },
+      ]);
+      parsed = parseJsonWithFenceStrip(fallbackResponse.response.text());
+    }
 
     // Deterministic server-side normalization
     const rawCnic = typeof parsed.cnicNumber === 'string' ? parsed.cnicNumber : null;
@@ -288,19 +461,32 @@ export async function runStructuredGeminiExtraction(
     };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
-    logger.warn({ err: message, docType }, 'Structured Gemini extraction failed');
+    const status = (err as { status?: unknown })?.status;
+    logger.error(
+      {
+        err: message,
+        status,
+        mimeType: resolvedMime,
+        base64Length: cleanBase64.length,
+        docType,
+        model: primaryModelName,
+      },
+      'Structured Gemini extraction failed on both attempts'
+    );
+    const shortReason = message.length > 140 ? `${message.slice(0, 140)}...` : message;
     return {
       extractedFields: {},
       fieldConfidence: {},
-      confidence: cleanBase64.length > 500 ? 0.5 : 0.2,
+      confidence: 0.0,
       isPakistaniCnic: true,
       detectedSide: 'unknown',
       hasNadraEmblemOrQr: false,
       isPhysicalCard: true,
       glareOrBlurDetected: false,
       isExpired: false,
-      qualityWarning: 'Automated extraction temporarily unavailable. Please enter or review fields manually.',
+      qualityWarning: `AI scan error (${status ?? 'API'}): ${shortReason}`,
       aiFailed: true,
+      aiErrorDetail: `${status ? `HTTP ${status}: ` : ''}${shortReason}`,
     };
   }
 }
@@ -390,7 +576,11 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
 
   if (extraction.aiFailed) {
     status = 'REJECTED';
-    issues.push('Automated AI scan could not process this image. Please retake a clear photo and re-scan.');
+    issues.push(
+      extraction.aiErrorDetail
+        ? `AI scan failed (${extraction.aiErrorDetail}). Please check configuration or retake photo.`
+        : 'Automated AI scan could not process this image. Please retake a clear photo and re-scan.'
+    );
   } else {
     if ((docType === 'cnic_front' || docType === 'cnic_back') && !extraction.isPakistaniCnic) {
       status = 'REJECTED';
@@ -826,7 +1016,13 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
 }
 
 export const verifyDriverDocument = onCall(
-  { region: APP_CONSTANTS.REGION, enforceAppCheck: false, timeoutSeconds: 60, memory: '512MiB' },
+  {
+    region: APP_CONSTANTS.REGION,
+    enforceAppCheck: false,
+    timeoutSeconds: 60,
+    memory: '512MiB',
+    secrets: ['GEMINI_API_KEY'],
+  },
   async (request) => {
     try {
       const caller = await assertAuthenticated(request);

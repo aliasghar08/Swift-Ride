@@ -1,0 +1,45 @@
+{
+  "backbone": "efficientnet_b0",
+  "inputSize": 288,
+  "classes": [
+    "cnic_front",
+    "cnic_back",
+    "screen_spoof",
+    "non_cnic"
+  ],
+  "orientations": [
+    0,
+    90,
+    180,
+    270
+  ],
+  "overallAccuracy": 1.0,
+  "orientationAccuracy": 0.965,
+  "sliceMetrics": {
+    "upright_clean": {
+      "count": 203,
+      "accuracy": 1.0,
+      "macroF1": 1.0
+    },
+    "rotated": {
+      "count": 295,
+      "accuracy": 1.0,
+      "macroF1": 1.0
+    },
+    "low_quality": {
+      "count": 200,
+      "accuracy": 1.0,
+      "macroF1": 1.0
+    },
+    "harsh_lighting": {
+      "count": 202,
+      "accuracy": 1.0,
+      "macroF1": 1.0
+    },
+    "screen_spoof": {
+      "count": 300,
+      "accuracy": 1.0,
+      "macroF1": 1.0
+    }
+  }
+}

@@ -7,7 +7,12 @@ export const logger = pino({
 });
 
 export const AI_CONFIG = {
-  MODEL_NAME: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+  MODEL_NAME: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+  FALLBACK_MODEL_NAME: process.env.GEMINI_FALLBACK_MODEL || 'gemini-2.5-flash',
+  FINETUNED_CNIC_MODEL: process.env.FINETUNED_CNIC_MODEL || '',
+  CNIC_DETECTOR_URL:
+    process.env.CNIC_DETECTOR_URL ||
+    'https://cnic-detector-113634488038.us-central1.run.app',
   MAX_OUTPUT_TOKENS_CHAT: 256,
   MAX_OUTPUT_TOKENS_INSIGHT: 512,
   TEMPERATURE: 0.7,
@@ -17,6 +22,11 @@ export const AI_CONFIG = {
     INSIGHTS_PER_DAY: 10,
   },
 };
+
+export function resolveCnicModelName(override?: string): string {
+  const custom = (override ?? AI_CONFIG.FINETUNED_CNIC_MODEL).trim();
+  return custom.length > 0 ? custom : AI_CONFIG.MODEL_NAME;
+}
 
 let genAIClient: GoogleGenerativeAI | null = null;
 

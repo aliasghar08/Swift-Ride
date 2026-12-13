@@ -16,6 +16,7 @@ export const onDriverDocumentUploaded = onObjectFinalized(
     region: APP_CONSTANTS.REGION,
     memory: '512MiB',
     timeoutSeconds: 120,
+    secrets: ['GEMINI_API_KEY'],
   },
   async (event) => {
     const objectPath = event.data.name;

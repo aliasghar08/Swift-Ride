@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+*.csv
+archived_client/
+output/
+generate_*.py
+prepare_*.py
+train_*.py
+retrain_*.py

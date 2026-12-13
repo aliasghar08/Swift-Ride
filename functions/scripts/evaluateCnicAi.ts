@@ -1,9 +1,14 @@
+import { resolveCnicModelName } from '../src/config/ai';
 import {
   isExpiredDate,
   normalizePakistaniCnic,
   normalizeUrduDigits,
   validatePakistaniCnicStructure,
 } from '../src/modules/ai/documentSchemas';
+import {
+  detectImageMimeType,
+  parseJsonWithFenceStrip,
+} from '../src/modules/ai/verifyDriverDocument';
 
 interface CnicEvalVector {
   name: string;
@@ -261,6 +266,31 @@ function main() {
       fn++;
       failures.push(`[FN] ${v.name}: predicted REJECTED, expected VERIFIED`);
     }
+  }
+
+  // Unit checks for MIME sniffing, schema-fallback JSON fence stripping, and FINETUNED_CNIC_MODEL override
+  const jpegB64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]).toString('base64');
+  const pngB64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]).toString('base64');
+  const webpB64 = Buffer.from('RIFF\x00\x00\x00\x00WEBP', 'binary').toString('base64');
+  if (detectImageMimeType(jpegB64, 'image/png') !== 'image/jpeg') {
+    failures.push('[MIME] Failed to sniff JPEG magic bytes');
+  }
+  if (detectImageMimeType(pngB64, 'image/jpeg') !== 'image/png') {
+    failures.push('[MIME] Failed to sniff PNG magic bytes');
+  }
+  if (detectImageMimeType(webpB64, 'image/jpeg') !== 'image/webp') {
+    failures.push('[MIME] Failed to sniff WebP magic bytes');
+  }
+
+  const fenced = '```json\n{"cnicNumber":"35202-1234567-1","confidence":0.95}\n```';
+  const parsedFenced = parseJsonWithFenceStrip(fenced);
+  if (parsedFenced.cnicNumber !== '35202-1234567-1') {
+    failures.push('[FENCE] Failed to parse fenced JSON response');
+  }
+
+  if (resolveCnicModelName('projects/123/locations/us-central1/models/custom-cnic') !==
+      'projects/123/locations/us-central1/models/custom-cnic') {
+    failures.push('[MODEL] FINETUNED_CNIC_MODEL override was not respected');
   }
 
   const precision = tp + fp > 0 ? tp / (tp + fp) : 0;

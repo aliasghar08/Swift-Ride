@@ -57,14 +57,68 @@ const DUMMY_CNICS = new Set([
   '99999-9999999-9',
 ]);
 
+export interface NadraCnicValidationResult {
+  valid: boolean;
+  normalized: string | null;
+  gender: 'male' | 'female' | null;
+  provinceCode: string | null;
+  reason?: string;
+}
+
+const NADRA_CNIC_REGEX = /^[1-7][0-9]{4}-[0-9]{7}-[0-9]$/;
+
+const URDU_DIGITS_MAP: Record<string, string> = {
+  '۰': '0',
+  '۱': '1',
+  '۲': '2',
+  '۳': '3',
+  '۴': '4',
+  '۵': '5',
+  '۶': '6',
+  '۷': '7',
+  '۸': '8',
+  '۹': '9',
+  '٠': '0',
+  '١': '1',
+  '٢': '2',
+  '٣': '3',
+  '٤': '4',
+  '٥': '5',
+  '٦': '6',
+  '٧': '7',
+  '٨': '8',
+  '٩': '9',
+};
+
 /**
- * Normalizes a Pakistani 13-digit CNIC into `XXXXX-XXXXXXX-X`, fixing common
- * OCR character slips and rejecting dummy/repeated numbers.
- * Returns `null` if invalid or dummy.
+ * Converts Extended Arabic-Indic (`۰–۹`) and Arabic-Indic (`٠–٩`) digits
+ * to standard ASCII digits `0–9`.
  */
-export function normalizePakistaniCnic(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const fixed = raw
+export function normalizeUrduDigits(raw: string): string {
+  return raw.replace(/[۰-۹٠-٩]/g, (ch) => URDU_DIGITS_MAP[ch] ?? ch);
+}
+
+/**
+ * Validates a Pakistani NADRA 13-digit CNIC structure:
+ * - Normalizes Urdu/Arabic-Indic digits (`۰–۹` / `٠–٩`) to ASCII `0–9`
+ * - Format `XXXXX-XXXXXXX-X` with province/region prefix `1`–`7`
+ * - Rejects dummy/repeated sequences
+ * - Derives gender from the 13th digit (odd = male, even = female)
+ */
+export function validatePakistaniCnicStructure(
+  raw: string | null | undefined
+): NadraCnicValidationResult {
+  if (!raw) {
+    return {
+      valid: false,
+      normalized: null,
+      gender: null,
+      provinceCode: null,
+      reason: 'CNIC number is empty.',
+    };
+  }
+
+  const fixed = normalizeUrduDigits(raw)
     .trim()
     .toUpperCase()
     .replace(/[OQ]/g, '0')
@@ -73,15 +127,56 @@ export function normalizePakistaniCnic(raw: string | null | undefined): string |
     .replace(/B/g, '8')
     .replace(/\D/g, '');
 
-  if (fixed.length !== 13) return null;
+  if (fixed.length !== 13) {
+    return {
+      valid: false,
+      normalized: null,
+      gender: null,
+      provinceCode: null,
+      reason: 'CNIC must contain exactly 13 digits.',
+    };
+  }
 
   const formatted = `${fixed.slice(0, 5)}-${fixed.slice(5, 12)}-${fixed.slice(12)}`;
-  if (DUMMY_CNICS.has(formatted)) return null;
+  if (DUMMY_CNICS.has(formatted) || /^(\d)\1{12}$/.test(fixed)) {
+    return {
+      valid: false,
+      normalized: null,
+      gender: null,
+      provinceCode: null,
+      reason: 'Dummy or repeated CNIC sequences are not allowed.',
+    };
+  }
 
-  // Reject all-identical digits (e.g. 22222-2222222-2)
-  if (/^(\d)\1{12}$/.test(fixed)) return null;
+  if (!NADRA_CNIC_REGEX.test(formatted)) {
+    return {
+      valid: false,
+      normalized: null,
+      gender: null,
+      provinceCode: fixed[0] || null,
+      reason: 'Invalid Pakistani NADRA province/territory code (must start with 1–7).',
+    };
+  }
 
-  return formatted;
+  const lastDigit = parseInt(fixed.slice(-1), 10);
+  const gender: 'male' | 'female' = lastDigit % 2 === 0 ? 'female' : 'male';
+
+  return {
+    valid: true,
+    normalized: formatted,
+    gender,
+    provinceCode: fixed[0],
+  };
+}
+
+/**
+ * Normalizes a Pakistani 13-digit CNIC into `XXXXX-XXXXXXX-X`, fixing common
+ * OCR character slips and rejecting dummy/repeated numbers and invalid province codes.
+ * Returns `null` if invalid or dummy.
+ */
+export function normalizePakistaniCnic(raw: string | null | undefined): string | null {
+  const res = validatePakistaniCnicStructure(raw);
+  return res.valid ? res.normalized : null;
 }
 
 const DUMMY_PLATES = new Set([
@@ -174,6 +269,10 @@ export const DOCUMENT_RESPONSE_SCHEMAS: Record<CanonicalDocType, ResponseSchema>
   cnic_front: {
     type: SchemaType.OBJECT,
     properties: {
+      isPakistaniCnic: { type: SchemaType.BOOLEAN },
+      detectedSide: { type: SchemaType.STRING },
+      cardGeneration: { type: SchemaType.STRING },
+      hasNadraEmblemOrQr: { type: SchemaType.BOOLEAN },
       cnicNumber: { type: SchemaType.STRING, nullable: true },
       fullName: { type: SchemaType.STRING, nullable: true },
       fatherName: { type: SchemaType.STRING, nullable: true },
@@ -197,6 +296,9 @@ export const DOCUMENT_RESPONSE_SCHEMAS: Record<CanonicalDocType, ResponseSchema>
       },
     },
     required: [
+      'isPakistaniCnic',
+      'detectedSide',
+      'hasNadraEmblemOrQr',
       'isLifetime',
       'isExpired',
       'isPhysicalCard',
@@ -208,15 +310,30 @@ export const DOCUMENT_RESPONSE_SCHEMAS: Record<CanonicalDocType, ResponseSchema>
   cnic_back: {
     type: SchemaType.OBJECT,
     properties: {
+      isPakistaniCnic: { type: SchemaType.BOOLEAN },
+      detectedSide: { type: SchemaType.STRING },
+      cardGeneration: { type: SchemaType.STRING },
+      hasNadraEmblemOrQr: { type: SchemaType.BOOLEAN },
       cnicNumber: { type: SchemaType.STRING, nullable: true },
       presentAddress: { type: SchemaType.STRING, nullable: true },
       permanentAddress: { type: SchemaType.STRING, nullable: true },
+      issueDate: { type: SchemaType.STRING, nullable: true },
+      expiryDate: { type: SchemaType.STRING, nullable: true },
+      isLifetime: { type: SchemaType.BOOLEAN },
       hasQrOrBarcode: { type: SchemaType.BOOLEAN },
       isPhysicalCard: { type: SchemaType.BOOLEAN },
       glareOrBlurDetected: { type: SchemaType.BOOLEAN },
       confidence: { type: SchemaType.NUMBER },
     },
-    required: ['hasQrOrBarcode', 'isPhysicalCard', 'glareOrBlurDetected', 'confidence'],
+    required: [
+      'isPakistaniCnic',
+      'detectedSide',
+      'hasNadraEmblemOrQr',
+      'hasQrOrBarcode',
+      'isPhysicalCard',
+      'glareOrBlurDetected',
+      'confidence',
+    ],
   },
   driving_license: {
     type: SchemaType.OBJECT,

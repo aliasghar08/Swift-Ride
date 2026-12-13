@@ -8,15 +8,16 @@ import { validateInput } from '../../middleware/validation';
 import { z } from 'zod';
 
 const RegisterUserSchema = z.object({
-  fullName: z.string().min(2).max(100),
-  phone: z.string().min(7).max(25),
+  fullName: z.string().min(1).max(100),
+  phone: z.string().max(25).optional().default(''),
   email: z.string().email().optional(),
   role: z.enum(['passenger', 'rider', 'driver', 'both']).default('passenger'),
+  authProvider: z.string().max(50).optional(),
   fcmToken: z.string().optional(),
 });
 
 export const registerUser = onCall(
-  { region: APP_CONSTANTS.REGION, enforceAppCheck: true },
+  { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
   async (request) => {
     const caller = await assertAuthenticated(request);
     const data = validateInput(RegisterUserSchema, request.data);
@@ -29,9 +30,14 @@ export const registerUser = onCall(
 
     // Guarantee phone number matches cryptographically verified SMS token if available
     const tokenPhone = request.auth?.token?.phone_number as string | undefined;
-    const finalPhone = tokenPhone || data.phone;
+    const finalPhone = tokenPhone || data.phone || '';
 
     if (!existing.exists) {
+      const initialProviders = [
+        ...(data.authProvider ? [data.authProvider] : []),
+        ...(finalPhone ? ['phone'] : []),
+      ];
+
       await userRef.set({
         phone: finalPhone,
         email: data.email || null,
@@ -40,6 +46,8 @@ export const registerUser = onCall(
         rating: 5.0,
         totalRides: 0,
         fcmTokens,
+        ...(data.authProvider ? { authProvider: data.authProvider } : {}),
+        ...(initialProviders.length > 0 ? { linkedProviders: initialProviders } : {}),
         createdAt: timestamp,
         updatedAt: timestamp,
         location: null,
@@ -52,11 +60,22 @@ export const registerUser = onCall(
         phone: finalPhone,
       });
     } else {
+      const existingData = existing.data() || {};
+      const preservedPhone = finalPhone || (existingData.phone as string) || '';
+      const providersToAdd = [
+        ...(data.authProvider ? [data.authProvider] : []),
+        ...(preservedPhone ? ['phone'] : []),
+      ];
+
       await userRef.update({
         fullName: data.fullName,
-        phone: finalPhone,
-        email: data.email || null,
+        phone: preservedPhone,
+        email: data.email || existingData.email || null,
         updatedAt: timestamp,
+        ...(data.authProvider ? { authProvider: data.authProvider } : {}),
+        ...(providersToAdd.length > 0
+          ? { linkedProviders: FieldValue.arrayUnion(...providersToAdd) }
+          : {}),
         ...(data.fcmToken
           ? { fcmTokens: FieldValue.arrayUnion(data.fcmToken) }
           : {}),
@@ -67,7 +86,7 @@ export const registerUser = onCall(
       await auth.setCustomUserClaims(caller.uid, {
         ...currentClaims,
         role: data.role,
-        phone: finalPhone,
+        phone: preservedPhone,
       });
     }
 
@@ -244,20 +263,27 @@ export const registerTrustedDevice = onCall(
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
 
-    const deviceRef = db
-      .collection(APP_CONSTANTS.COLLECTIONS.USERS)
-      .doc(caller.uid)
-      .collection('trustedDevices')
-      .doc(data.deviceId);
+    const userRef = db.collection(APP_CONSTANTS.COLLECTIONS.USERS).doc(caller.uid);
+    const deviceRef = userRef.collection('trustedDevices').doc(data.deviceId);
 
-    await deviceRef.set({
-      deviceId: data.deviceId,
-      tokenHash,
-      phoneNumber: tokenPhone,
-      platform: data.platform,
-      createdAt: FieldValue.serverTimestamp(),
-      lastUsedAt: FieldValue.serverTimestamp(),
-    });
+    await Promise.all([
+      userRef.set(
+        {
+          phone: tokenPhone,
+          linkedProviders: FieldValue.arrayUnion('phone'),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      ),
+      deviceRef.set({
+        deviceId: data.deviceId,
+        tokenHash,
+        phoneNumber: tokenPhone,
+        platform: data.platform,
+        createdAt: FieldValue.serverTimestamp(),
+        lastUsedAt: FieldValue.serverTimestamp(),
+      }),
+    ]);
 
     return {
       success: true,
@@ -629,5 +655,3 @@ export const signInDemoUser = onCall(
     };
   }
 );
-
-

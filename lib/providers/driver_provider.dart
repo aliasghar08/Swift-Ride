@@ -4,10 +4,10 @@ import 'package:flutter/foundation.dart';
 import '../domain/models/driver_profile_model.dart';
 import '../core/config/app_config.dart';
 import '../core/constants/app_constants.dart';
+import '../core/network/network_connectivity_service.dart';
 import '../domain/models/driver_document_model.dart';
 import '../domain/models/vehicle_info_model.dart';
 import '../services/driver_service.dart';
-import '../services/firebase_storage_service.dart';
 import '../services/firestore/firestore_driver_service.dart';
 import '../services/location_service.dart';
 
@@ -190,32 +190,114 @@ class DriverProvider extends ChangeNotifier {
   }
 
   // Document Verification Support
-  List<DriverDocumentModel> _documents = [];
+  final Map<String, DriverDocumentModel> _documentsByType = {};
+  final Map<String, DateTime> _sessionVerifiedAt = {};
   StreamSubscription<List<DriverDocumentModel>>? _documentsSub;
+  StreamSubscription<DriverProfile?>? _profileSub;
   bool _isUploadingDoc = false;
   bool _isTestDocumentsOverride = false;
   String? _docError;
+  bool _lastErrorWasOffline = false;
 
-  List<DriverDocumentModel> get documents => _documents;
+  List<DriverDocumentModel> get documents =>
+      List.unmodifiable(_documentsByType.values.toList());
+  Map<String, DriverDocumentModel> get documentsByType =>
+      Map.unmodifiable(_documentsByType);
   bool get isUploadingDoc => _isUploadingDoc;
   String? get docError => _docError;
+  bool get lastErrorWasOffline => _lastErrorWasOffline;
 
-  bool get cnicFrontVerified => _documents.any(
-        (d) => d.type == DriverDocumentType.cnicFront && d.isVerified,
-      );
+  DriverDocumentModel? get cnicFrontDoc =>
+      _documentsByType[DriverDocumentType.cnicFront.code];
+  DriverDocumentModel? get cnicBackDoc =>
+      _documentsByType[DriverDocumentType.cnicBack.code];
+  DriverDocumentModel? get drivingLicenseDoc =>
+      _documentsByType[DriverDocumentType.drivingLicense.code];
 
-  bool get cnicBackVerified => _documents.any(
-        (d) => d.type == DriverDocumentType.cnicBack && d.isVerified,
-      );
+  String? get savedCnicNumber {
+    final front = cnicFrontDoc?.extractedFields.idNumber?.trim();
+    if (front != null && front.isNotEmpty) return front;
+    final back = cnicBackDoc?.extractedFields.idNumber?.trim();
+    if (back != null && back.isNotEmpty) return back;
+    final prof = _driverProfile.cnicNumber?.trim();
+    return (prof != null && prof.isNotEmpty) ? prof : null;
+  }
+
+  String? get savedFullName {
+    final front = cnicFrontDoc?.extractedFields.fullName?.trim();
+    if (front != null && front.isNotEmpty) return front;
+    final prof = _driverProfile.cnicFullName?.trim();
+    return (prof != null && prof.isNotEmpty) ? prof : null;
+  }
+
+  String? get savedFatherName {
+    final front = cnicFrontDoc?.extractedFields.fatherName?.trim();
+    if (front != null && front.isNotEmpty) return front;
+    final prof = _driverProfile.cnicFatherName?.trim();
+    return (prof != null && prof.isNotEmpty) ? prof : null;
+  }
+
+  String? get savedExpiryDate {
+    final front = cnicFrontDoc?.extractedFields.expiryDate?.trim();
+    if (front != null && front.isNotEmpty) return front;
+    final back = cnicBackDoc?.extractedFields.expiryDate?.trim();
+    if (back != null && back.isNotEmpty) return back;
+    final prof = _driverProfile.cnicExpiryDate?.trim();
+    return (prof != null && prof.isNotEmpty) ? prof : null;
+  }
+
+  String? get savedCnicFullName => savedFullName;
+  String? get savedCnicFatherName => savedFatherName;
+
+  String? get savedCnicGender {
+    final front = cnicFrontDoc?.extractedFields.gender?.trim();
+    if (front != null && front.isNotEmpty) return front.toLowerCase();
+    final prof = _driverProfile.gender?.trim();
+    return (prof != null && prof.isNotEmpty) ? prof.toLowerCase() : null;
+  }
+
+  String? get savedCnicDob {
+    final front = cnicFrontDoc?.extractedFields.dateOfBirth?.trim();
+    if (front != null && front.isNotEmpty) return front;
+    final prof = _driverProfile.cnicDob?.trim();
+    return (prof != null && prof.isNotEmpty) ? prof : null;
+  }
+
+  String? get savedCnicExpiryDate {
+    if (cnicFrontDoc?.extractedFields.isLifetime == true ||
+        cnicBackDoc?.extractedFields.isLifetime == true) {
+      return 'Lifetime';
+    }
+    return savedExpiryDate;
+  }
+
+  String? get savedCnicAddress => savedAddress;
+
+  bool get hasAnyCnicData =>
+      cnicFrontDoc != null ||
+      cnicBackDoc != null ||
+      (savedCnicNumber?.isNotEmpty ?? false) ||
+      (savedCnicFullName?.isNotEmpty ?? false) ||
+      (savedCnicFatherName?.isNotEmpty ?? false) ||
+      (savedCnicAddress?.isNotEmpty ?? false);
+
+  String? get savedAddress {
+    final back = cnicBackDoc?.extractedFields.address?.trim();
+    if (back != null && back.isNotEmpty) return back;
+    final prof = _driverProfile.cnicAddress?.trim();
+    return (prof != null && prof.isNotEmpty) ? prof : null;
+  }
+
+  bool get cnicFrontVerified => cnicFrontDoc?.isVerified == true;
+
+  bool get cnicBackVerified => cnicBackDoc?.isVerified == true;
 
   bool get isCnicVerified =>
       (cnicFrontVerified && cnicBackVerified) ||
       _driverProfile.cnicStatus == 'verified';
 
   bool get isLicenseVerified =>
-      _documents.any(
-        (d) => d.type == DriverDocumentType.drivingLicense && d.isVerified,
-      ) ||
+      drivingLicenseDoc?.isVerified == true ||
       _driverProfile.licenseStatus == 'verified' ||
       _driverProfile.isVerified;
 
@@ -242,7 +324,7 @@ class DriverProvider extends ChangeNotifier {
                   kLicenseGraceMaxDays));
 
   String? get verifiedCnicNumber {
-    for (final d in _documents) {
+    for (final d in _documentsByType.values) {
       if ((d.type == DriverDocumentType.cnicFront ||
               d.type == DriverDocumentType.cnicBack) &&
           d.isVerified) {
@@ -255,11 +337,10 @@ class DriverProvider extends ChangeNotifier {
   }
 
   String? get verifiedLicenseNumber {
-    for (final d in _documents) {
-      if (d.type == DriverDocumentType.drivingLicense && d.isVerified) {
-        final raw = d.extractedFields.idNumber?.trim();
-        if (raw != null && raw.isNotEmpty) return raw;
-      }
+    final lic = drivingLicenseDoc;
+    if (lic != null && lic.isVerified) {
+      final raw = lic.extractedFields.idNumber?.trim();
+      if (raw != null && raw.isNotEmpty) return raw;
     }
     final prof = _driverProfile.licenseNumber.trim();
     return prof.isNotEmpty ? prof : null;
@@ -315,16 +396,108 @@ class DriverProvider extends ChangeNotifier {
     return true;
   }
 
+  bool _isWithinSessionProtectionWindow(String docCode, DriverDocumentModel? existing, DriverDocumentModel incoming) {
+    if (existing == null || !existing.isVerified) return false;
+    final verifiedAt = _sessionVerifiedAt[docCode];
+    if (verifiedAt == null) return false;
+    final withinWindow = DateTime.now().difference(verifiedAt) <= const Duration(seconds: 10);
+    if (!withinWindow) return false;
+
+    if (!incoming.isVerified) return true;
+    if (incoming.updatedAt != null &&
+        existing.updatedAt != null &&
+        incoming.updatedAt!.isBefore(existing.updatedAt!)) {
+      return true;
+    }
+    return false;
+  }
+
   void watchDocuments(String driverId) {
     if (driverId.isEmpty || _isTestDocumentsOverride) return;
     _documentsSub?.cancel();
     _documentsSub = _firestoreService.streamDriverDocuments(driverId).listen((docs) {
-      _documents = docs;
-      // If AI or admin verified documents, update local driver profile state
-      if (docs.any((d) => d.isVerified) && !_driverProfile.isVerified) {
-        if (hasPassedAiVerification) {
-          _driverProfile = _driverProfile.copyWith(isVerified: true);
+      final now = DateTime.now();
+      final incomingByCode = <String, DriverDocumentModel>{
+        for (final d in docs) d.type.code: d,
+      };
+
+      // Monotonic merge: preserve recently verified local models against stale/empty snapshots
+      final nextMap = <String, DriverDocumentModel>{};
+      for (final entry in incomingByCode.entries) {
+        final existing = _documentsByType[entry.key];
+        if (_isWithinSessionProtectionWindow(entry.key, existing, entry.value)) {
+          nextMap[entry.key] = existing!;
+        } else {
+          nextMap[entry.key] = entry.value;
         }
+      }
+
+      for (final entry in _documentsByType.entries) {
+        if (!nextMap.containsKey(entry.key) && entry.value.isVerified) {
+          final verifiedAt = _sessionVerifiedAt[entry.key];
+          if (verifiedAt != null &&
+              now.difference(verifiedAt) <= const Duration(seconds: 10)) {
+            nextMap[entry.key] = entry.value;
+          }
+        }
+      }
+
+      _documentsByType
+        ..clear()
+        ..addAll(nextMap);
+
+      if (_documentsByType.values.any((d) => d.isVerified) &&
+          !_driverProfile.isVerified &&
+          hasPassedAiVerification) {
+        _driverProfile = _driverProfile.copyWith(isVerified: true);
+      }
+      notifyListeners();
+    });
+
+    _profileSub?.cancel();
+    _profileSub = _firestoreService.streamDriverProfile(driverId).listen((profile) {
+      if (profile == null) return;
+      final hasRecentSessionVerify = _sessionVerifiedAt.values.any(
+        (t) => DateTime.now().difference(t) <= const Duration(seconds: 10),
+      );
+
+      if (hasRecentSessionVerify) {
+        _driverProfile = profile.copyWith(
+          isVerified: profile.isVerified || _driverProfile.isVerified,
+          cnicStatus: (profile.cnicStatus == 'verified' ||
+                  _driverProfile.cnicStatus == 'verified')
+              ? 'verified'
+              : profile.cnicStatus,
+          cnicNumber: (profile.cnicNumber != null && profile.cnicNumber!.isNotEmpty)
+              ? profile.cnicNumber
+              : _driverProfile.cnicNumber,
+          cnicFullName: (profile.cnicFullName != null && profile.cnicFullName!.isNotEmpty)
+              ? profile.cnicFullName
+              : _driverProfile.cnicFullName,
+          cnicFatherName: (profile.cnicFatherName != null && profile.cnicFatherName!.isNotEmpty)
+              ? profile.cnicFatherName
+              : _driverProfile.cnicFatherName,
+          cnicDob: (profile.cnicDob != null && profile.cnicDob!.isNotEmpty)
+              ? profile.cnicDob
+              : _driverProfile.cnicDob,
+          cnicExpiryDate: (profile.cnicExpiryDate != null && profile.cnicExpiryDate!.isNotEmpty)
+              ? profile.cnicExpiryDate
+              : _driverProfile.cnicExpiryDate,
+          cnicAddress: (profile.cnicAddress != null && profile.cnicAddress!.isNotEmpty)
+              ? profile.cnicAddress
+              : _driverProfile.cnicAddress,
+          cnicFrontUrl: (profile.cnicFrontUrl != null && profile.cnicFrontUrl!.isNotEmpty)
+              ? profile.cnicFrontUrl
+              : _driverProfile.cnicFrontUrl,
+          cnicBackUrl: (profile.cnicBackUrl != null && profile.cnicBackUrl!.isNotEmpty)
+              ? profile.cnicBackUrl
+              : _driverProfile.cnicBackUrl,
+          licenseNumber: profile.licenseNumber.isNotEmpty
+              ? profile.licenseNumber
+              : _driverProfile.licenseNumber,
+        );
+      } else {
+        _driverProfile = profile;
       }
       notifyListeners();
     });
@@ -343,78 +516,90 @@ class DriverProvider extends ChangeNotifier {
 
     _isUploadingDoc = true;
     _docError = null;
+    _lastErrorWasOffline = false;
     notifyListeners();
 
     try {
-      String? resolvedUrl = downloadUrl;
-      // If rawBytes provided and downloadUrl not yet resolved, upload to Firebase Storage
-      if (resolvedUrl == null && rawBytes != null) {
-        try {
-          final storage = FirebaseStorageService();
-          if (type == DriverDocumentType.vehicleFront) {
-            resolvedUrl = await storage.uploadVehiclePhoto(
-              driverId: uid,
-              photoType: 'front',
-              bytes: rawBytes,
-              mimeType: mimeType,
-            );
-          } else if (type == DriverDocumentType.vehicleInterior) {
-            resolvedUrl = await storage.uploadVehiclePhoto(
-              driverId: uid,
-              photoType: 'interior',
-              bytes: rawBytes,
-              mimeType: mimeType,
-            );
-          } else {
-            resolvedUrl = await storage.uploadDriverDocument(
-              driverId: uid,
-              type: type,
-              bytes: rawBytes,
-              mimeType: mimeType,
-            );
-          }
-        } catch (storageErr) {
-          debugPrint('[DriverProvider] Firebase Storage upload notice: $storageErr');
-        }
-      }
-
-      final doc = await _firestoreService.submitAndVerifyDocument(
+      final doc = await _firestoreService.uploadAndVerifyDriverDocument(
         driverId: uid,
         type: type,
         imageBase64: imageBase64,
-        downloadUrl: resolvedUrl,
+        rawBytes: rawBytes,
+        downloadUrl: downloadUrl,
         mimeType: mimeType,
         expectedData: expectedData,
       );
 
-      final idx = _documents.indexWhere((d) => d.type == type);
-      if (idx >= 0) {
-        _documents[idx] = doc;
-      } else {
-        _documents.add(doc);
+      _documentsByType[type.code] = doc;
+      if (doc.isVerified) {
+        _sessionVerifiedAt[type.code] = DateTime.now();
       }
 
-      if (doc.isVerified) {
-        final extractedId = doc.extractedFields.idNumber?.trim();
-        final extractedCnic = (doc.type == DriverDocumentType.cnicFront ||
-                doc.type == DriverDocumentType.cnicBack)
-            ? extractedId
-            : null;
-        final extractedLic =
-            doc.type == DriverDocumentType.drivingLicense ? extractedId : null;
-        _driverProfile = _driverProfile.copyWith(
-          cnicStatus: isCnicVerified ? 'verified' : _driverProfile.cnicStatus,
-          cnicNumber: (extractedCnic != null && extractedCnic.isNotEmpty)
-              ? extractedCnic
-              : _driverProfile.cnicNumber,
-          licenseNumber: (extractedLic != null && extractedLic.isNotEmpty)
-              ? extractedLic
-              : _driverProfile.licenseNumber,
-          isVerified: hasPassedAiVerification || _driverProfile.isVerified,
-        );
-      }
+      final extractedId = doc.extractedFields.idNumber?.trim();
+      final isCnicSide = type == DriverDocumentType.cnicFront ||
+          type == DriverDocumentType.cnicBack;
+      final extractedCnic = isCnicSide ? extractedId : null;
+      final extractedLic =
+          type == DriverDocumentType.drivingLicense ? extractedId : null;
+
+      _driverProfile = _driverProfile.copyWith(
+        cnicStatus: isCnicVerified
+            ? 'verified'
+            : (isCnicSide && doc.isRejected
+                ? 'rejected'
+                : _driverProfile.cnicStatus),
+        cnicFrontStatus: type == DriverDocumentType.cnicFront
+            ? doc.status.code
+            : _driverProfile.cnicFrontStatus,
+        cnicBackStatus: type == DriverDocumentType.cnicBack
+            ? doc.status.code
+            : _driverProfile.cnicBackStatus,
+        cnicNumber: (extractedCnic != null && extractedCnic.isNotEmpty)
+            ? extractedCnic
+            : _driverProfile.cnicNumber,
+        cnicFullName: (type == DriverDocumentType.cnicFront &&
+                doc.extractedFields.fullName != null &&
+                doc.extractedFields.fullName!.trim().isNotEmpty)
+            ? doc.extractedFields.fullName!.trim()
+            : _driverProfile.cnicFullName,
+        cnicFatherName: (type == DriverDocumentType.cnicFront &&
+                doc.extractedFields.fatherName != null &&
+                doc.extractedFields.fatherName!.trim().isNotEmpty)
+            ? doc.extractedFields.fatherName!.trim()
+            : _driverProfile.cnicFatherName,
+        cnicDob: (type == DriverDocumentType.cnicFront &&
+                doc.extractedFields.dateOfBirth != null &&
+                doc.extractedFields.dateOfBirth!.trim().isNotEmpty)
+            ? doc.extractedFields.dateOfBirth!.trim()
+            : _driverProfile.cnicDob,
+        cnicExpiryDate: (isCnicSide &&
+                doc.extractedFields.expiryDate != null &&
+                doc.extractedFields.expiryDate!.trim().isNotEmpty)
+            ? doc.extractedFields.expiryDate!.trim()
+            : _driverProfile.cnicExpiryDate,
+        cnicAddress: (type == DriverDocumentType.cnicBack &&
+                doc.extractedFields.address != null &&
+                doc.extractedFields.address!.trim().isNotEmpty)
+            ? doc.extractedFields.address!.trim()
+            : _driverProfile.cnicAddress,
+        cnicFrontUrl: (type == DriverDocumentType.cnicFront &&
+                doc.downloadUrl != null &&
+                doc.downloadUrl!.isNotEmpty)
+            ? doc.downloadUrl
+            : _driverProfile.cnicFrontUrl,
+        cnicBackUrl: (type == DriverDocumentType.cnicBack &&
+                doc.downloadUrl != null &&
+                doc.downloadUrl!.isNotEmpty)
+            ? doc.downloadUrl
+            : _driverProfile.cnicBackUrl,
+        licenseNumber: (extractedLic != null && extractedLic.isNotEmpty)
+            ? extractedLic
+            : _driverProfile.licenseNumber,
+        isVerified: hasPassedAiVerification || _driverProfile.isVerified,
+      );
 
       // If this was a vehicle photo, also update local vehicle state
+      final resolvedUrl = doc.downloadUrl ?? downloadUrl;
       if (resolvedUrl != null) {
         if (type == DriverDocumentType.vehicleFront) {
           _driverProfile = _driverProfile.copyWith(
@@ -429,7 +614,10 @@ class DriverProvider extends ChangeNotifier {
 
       return doc;
     } catch (e) {
-      _docError = 'Document verification failed: $e';
+      _lastErrorWasOffline = NetworkConnectivityService.isNetworkException(e);
+      _docError = _lastErrorWasOffline
+          ? NetworkConnectivityService.toUserMessage(e)
+          : 'Document verification failed: $e';
       return null;
     } finally {
       _isUploadingDoc = false;
@@ -437,9 +625,125 @@ class DriverProvider extends ChangeNotifier {
     }
   }
 
+  Future<Map<String, dynamic>> saveEditedCnicDetails({
+    String? fullName,
+    String? fatherName,
+    String? cnicNumber,
+    String? gender,
+    String? dateOfBirth,
+    String? expiryDate,
+    String? address,
+  }) async {
+    final uid = _driverProfile.userId;
+    if (uid.isEmpty) {
+      return {
+        'success': false,
+        'requiresAdminReview': false,
+        'message': 'Driver profile is not loaded.',
+      };
+    }
+
+    try {
+      final res = await _firestoreService.saveEditedCnicDetails(
+        driverId: uid,
+        fullName: fullName,
+        fatherName: fatherName,
+        cnicNumber: cnicNumber,
+        gender: gender,
+        dateOfBirth: dateOfBirth,
+        expiryDate: expiryDate,
+        address: address,
+      );
+
+      final requiresReview = res['requiresAdminReview'] == true;
+      final existingFront = cnicFrontDoc;
+      if (existingFront != null) {
+        final ef = existingFront.extractedFields;
+        final updatedFront = existingFront.copyWith(
+          status: requiresReview
+              ? DocVerificationStatus.needsReview
+              : existingFront.status,
+          extractedFields: AiExtractedFields(
+            fullName: (fullName != null && fullName.trim().isNotEmpty)
+                ? fullName.trim()
+                : ef.fullName,
+            fatherName: (fatherName != null && fatherName.trim().isNotEmpty)
+                ? fatherName.trim()
+                : ef.fatherName,
+            idNumber: (cnicNumber != null && cnicNumber.trim().isNotEmpty)
+                ? cnicNumber.trim()
+                : ef.idNumber,
+            gender: (gender != null && gender.trim().isNotEmpty)
+                ? gender.trim().toLowerCase()
+                : ef.gender,
+            dateOfBirth: (dateOfBirth != null && dateOfBirth.trim().isNotEmpty)
+                ? dateOfBirth.trim()
+                : ef.dateOfBirth,
+            expiryDate: (expiryDate != null && expiryDate.trim().isNotEmpty)
+                ? expiryDate.trim()
+                : ef.expiryDate,
+            isLifetime: ef.isLifetime,
+            issueDate: ef.issueDate,
+            presentAddress: (address != null && address.trim().isNotEmpty)
+                ? address.trim()
+                : ef.presentAddress,
+            permanentAddress: (address != null && address.trim().isNotEmpty)
+                ? address.trim()
+                : ef.permanentAddress,
+            vehiclePlate: ef.vehiclePlate,
+          ),
+          updatedAt: DateTime.now(),
+        );
+        _documentsByType[DriverDocumentType.cnicFront.code] = updatedFront;
+        if (!requiresReview && updatedFront.isVerified) {
+          _sessionVerifiedAt[DriverDocumentType.cnicFront.code] = DateTime.now();
+        }
+      }
+
+      _driverProfile = _driverProfile.copyWith(
+        cnicFullName: (fullName != null && fullName.trim().isNotEmpty)
+            ? fullName.trim()
+            : _driverProfile.cnicFullName,
+        cnicFatherName: (fatherName != null && fatherName.trim().isNotEmpty)
+            ? fatherName.trim()
+            : _driverProfile.cnicFatherName,
+        cnicNumber: (cnicNumber != null && cnicNumber.trim().isNotEmpty)
+            ? cnicNumber.trim()
+            : _driverProfile.cnicNumber,
+        gender: (gender != null && gender.trim().isNotEmpty)
+            ? gender.trim().toLowerCase()
+            : _driverProfile.gender,
+        cnicDob: (dateOfBirth != null && dateOfBirth.trim().isNotEmpty)
+            ? dateOfBirth.trim()
+            : _driverProfile.cnicDob,
+        cnicExpiryDate: (expiryDate != null && expiryDate.trim().isNotEmpty)
+            ? expiryDate.trim()
+            : _driverProfile.cnicExpiryDate,
+        cnicAddress: (address != null && address.trim().isNotEmpty)
+            ? address.trim()
+            : _driverProfile.cnicAddress,
+        cnicStatus: requiresReview ? 'pending' : _driverProfile.cnicStatus,
+        isVerified: requiresReview ? false : _driverProfile.isVerified,
+      );
+      notifyListeners();
+      return res;
+    } catch (e) {
+      _lastErrorWasOffline = NetworkConnectivityService.isNetworkException(e);
+      final msg = _lastErrorWasOffline
+          ? NetworkConnectivityService.toUserMessage(e)
+          : e.toString().replaceFirst('Exception: ', '');
+      return {
+        'success': false,
+        'requiresAdminReview': false,
+        'message': msg,
+      };
+    }
+  }
+
   @override
   void dispose() {
     _documentsSub?.cancel();
+    _profileSub?.cancel();
     super.dispose();
   }
 
@@ -447,7 +751,10 @@ class DriverProvider extends ChangeNotifier {
   void setDocumentsForTesting(List<DriverDocumentModel> docs) {
     _isTestDocumentsOverride = true;
     _documentsSub?.cancel();
-    _documents = docs;
+    _profileSub?.cancel();
+    _documentsByType
+      ..clear()
+      ..addEntries(docs.map((d) => MapEntry(d.type.code, d)));
     notifyListeners();
   }
 

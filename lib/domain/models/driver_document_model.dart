@@ -127,42 +127,83 @@ extension DocVerificationStatusX on DocVerificationStatus {
 /// Extracted OCR & validation data returned from Gemini AI inspection.
 class AiExtractedFields {
   final String? fullName;
+  final String? fatherName;
   final String? idNumber;
+  final String? gender;
+  final String? dateOfBirth;
   final String? expiryDate;
+  final bool isLifetime;
   final String? issueDate;
+  final String? presentAddress;
+  final String? permanentAddress;
   final String? vehiclePlate;
 
   const AiExtractedFields({
     this.fullName,
+    this.fatherName,
     this.idNumber,
+    this.gender,
+    this.dateOfBirth,
     this.expiryDate,
+    this.isLifetime = false,
     this.issueDate,
+    this.presentAddress,
+    this.permanentAddress,
     this.vehiclePlate,
   });
 
+  String? get address {
+    if (presentAddress != null && presentAddress!.trim().isNotEmpty) {
+      return presentAddress!.trim();
+    }
+    if (permanentAddress != null && permanentAddress!.trim().isNotEmpty) {
+      return permanentAddress!.trim();
+    }
+    return null;
+  }
+
   bool get hasAnyField =>
       (fullName != null && fullName!.isNotEmpty) ||
+      (fatherName != null && fatherName!.isNotEmpty) ||
       (idNumber != null && idNumber!.isNotEmpty) ||
+      (dateOfBirth != null && dateOfBirth!.isNotEmpty) ||
       (expiryDate != null && expiryDate!.isNotEmpty) ||
       (issueDate != null && issueDate!.isNotEmpty) ||
+      (presentAddress != null && presentAddress!.isNotEmpty) ||
+      (permanentAddress != null && permanentAddress!.isNotEmpty) ||
       (vehiclePlate != null && vehiclePlate!.isNotEmpty);
 
   factory AiExtractedFields.fromMap(Map<String, dynamic>? map) {
     if (map == null) return const AiExtractedFields();
     return AiExtractedFields(
       fullName: map['fullName'] as String?,
-      idNumber: map['idNumber'] as String?,
+      fatherName: map['fatherName'] as String?,
+      idNumber: (map['idNumber'] as String?) ??
+          (map['cnicNumber'] as String?) ??
+          (map['licenseNumber'] as String?),
+      gender: map['gender'] as String?,
+      dateOfBirth: map['dateOfBirth'] as String?,
       expiryDate: map['expiryDate'] as String?,
+      isLifetime: map['isLifetime'] == true,
       issueDate: map['issueDate'] as String?,
-      vehiclePlate: map['vehiclePlate'] as String?,
+      presentAddress: map['presentAddress'] as String?,
+      permanentAddress: map['permanentAddress'] as String?,
+      vehiclePlate: (map['vehiclePlate'] as String?) ??
+          (map['plateNumber'] as String?),
     );
   }
 
   Map<String, dynamic> toMap() => {
         'fullName': fullName,
+        'fatherName': fatherName,
         'idNumber': idNumber,
+        'gender': gender,
+        'dateOfBirth': dateOfBirth,
         'expiryDate': expiryDate,
+        'isLifetime': isLifetime,
         'issueDate': issueDate,
+        'presentAddress': presentAddress,
+        'permanentAddress': permanentAddress,
         'vehiclePlate': vehiclePlate,
       };
 }
@@ -179,6 +220,7 @@ class DriverDocumentModel {
   final String summary;
   final String? localPath;
   final String? downloadUrl;
+  final String? verificationMode;
   final DateTime? verifiedAt;
   final DateTime? updatedAt;
 
@@ -192,6 +234,7 @@ class DriverDocumentModel {
     this.summary = '',
     this.localPath,
     this.downloadUrl,
+    this.verificationMode,
     this.verifiedAt,
     this.updatedAt,
   });
@@ -212,13 +255,21 @@ class DriverDocumentModel {
       issues: (map['issues'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const [],
       summary: (map['summary'] as String?) ?? '',
       downloadUrl: map['downloadUrl'] as String?,
-      verifiedAt: map['verifiedAt'] != null
-          ? (map['verifiedAt'] as dynamic).toDate()
-          : null,
-      updatedAt: map['updatedAt'] != null
-          ? (map['updatedAt'] as dynamic).toDate()
-          : null,
+      verificationMode: map['verificationMode'] as String?,
+      verifiedAt: _parseDate(map['verifiedAt']),
+      updatedAt: _parseDate(map['updatedAt']),
     );
+  }
+
+  static DateTime? _parseDate(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is DateTime) return raw;
+    if (raw is String) return DateTime.tryParse(raw);
+    try {
+      final dt = (raw as dynamic).toDate();
+      if (dt is DateTime) return dt;
+    } catch (_) {}
+    return null;
   }
 
   Map<String, dynamic> toMap() => {
@@ -229,6 +280,7 @@ class DriverDocumentModel {
         'issues': issues,
         'summary': summary,
         'downloadUrl': downloadUrl,
+        'verificationMode': verificationMode,
         'isVerified': isVerified,
       };
 
@@ -242,6 +294,7 @@ class DriverDocumentModel {
     String? summary,
     String? localPath,
     String? downloadUrl,
+    String? verificationMode,
     DateTime? verifiedAt,
     DateTime? updatedAt,
   }) {
@@ -255,6 +308,7 @@ class DriverDocumentModel {
       summary: summary ?? this.summary,
       localPath: localPath ?? this.localPath,
       downloadUrl: downloadUrl ?? this.downloadUrl,
+      verificationMode: verificationMode ?? this.verificationMode,
       verifiedAt: verifiedAt ?? this.verifiedAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );

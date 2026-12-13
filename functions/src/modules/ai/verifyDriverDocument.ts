@@ -8,6 +8,10 @@ import { assertAuthenticated } from '../../middleware/auth';
 import { validateInput } from '../../middleware/validation';
 import { z } from 'zod';
 import {
+  buildCalibratedCnicPrompt,
+  loadCnicCalibrationConfig,
+} from './cnicCalibration';
+import {
   CanonicalDocType,
   DOCUMENT_RESPONSE_SCHEMAS,
   isExpiredDate,
@@ -16,6 +20,7 @@ import {
   normalizePakistaniLicense,
   normalizePakistaniPlate,
   toFirestoreDocId,
+  validatePakistaniCnicStructure,
 } from './documentSchemas';
 
 const SubmittedFieldsSchema = z.object({
@@ -37,7 +42,7 @@ const VerifyDriverDocumentSchema = z
     imageBase64: z.string().min(10),
     mimeType: z.string().default('image/jpeg'),
     storagePath: z.string().optional(),
-    downloadUrl: z.string().url().optional(),
+    downloadUrl: z.string().optional(),
     submittedFields: SubmittedFieldsSchema.optional(),
     expectedData: SubmittedFieldsSchema.optional(),
   })
@@ -75,30 +80,31 @@ function cleanBase64Input(raw: string): string {
   return clean.replace(/\s/g, '');
 }
 
-function buildExtractionPrompt(docType: CanonicalDocType): string {
+function buildExtractionPrompt(
+  docType: CanonicalDocType,
+  calibrationConfig?: Awaited<ReturnType<typeof loadCnicCalibrationConfig>>
+): string {
   switch (docType) {
     case 'cnic_front':
-      return `Analyze this Pakistani NADRA CNIC (National Identity Card) FRONT image.
-Extract all visible fields accurately:
-- cnicNumber: 13-digit Identity Number (format XXXXX-XXXXXXX-X).
-- fullName: Cardholder full name in English.
-- fatherName: Father/Husband name in English.
-- gender: "male" or "female" (infer from M/F marker or 13th CNIC digit: even=female, odd=male).
-- dateOfBirth, issueDate, expiryDate: YYYY-MM-DD format if visible.
-- isLifetime: true if card says "Lifetime" for expiry.
-- isExpired: true if expiryDate is in the past.
-- isPhysicalCard: true ONLY if this is a real physical card photo (false if photo of a screen/monitor, photocopy, or edited image).
-- glareOrBlurDetected: true if text is obscured by glare, reflection, or heavy blur.
-- confidence & fieldConfidence: 0.0 to 1.0.`;
+      return buildCalibratedCnicPrompt(
+        'cnic_front',
+        calibrationConfig ?? {
+          minConfidenceThreshold: 0.8,
+          strictSpoofCheck: true,
+          learnedEdgeCaseHints: [],
+          modelVersion: 'nadra-cloud-v2',
+        }
+      );
     case 'cnic_back':
-      return `Analyze this Pakistani NADRA CNIC BACK image.
-Extract:
-- cnicNumber: 13-digit Identity Number if printed/encoded on back (format XXXXX-XXXXXXX-X).
-- presentAddress, permanentAddress: Urdu/English address transliterated/read cleanly.
-- hasQrOrBarcode: true if NADRA QR code or barcode is clearly visible.
-- isPhysicalCard: true ONLY if real physical card (false if screen photo or photocopy).
-- glareOrBlurDetected: true if blurry or obstructed by glare.
-- confidence: 0.0 to 1.0.`;
+      return buildCalibratedCnicPrompt(
+        'cnic_back',
+        calibrationConfig ?? {
+          minConfidenceThreshold: 0.8,
+          strictSpoofCheck: true,
+          learnedEdgeCaseHints: [],
+          modelVersion: 'nadra-cloud-v2',
+        }
+      );
     case 'driving_license':
       return `Analyze this Pakistani Driving License image.
 Extract: licenseNumber, holderName, cnicNumber (13 digits if printed), categories (e.g. ["LTV","M/CYCLE"]), issueDate, expiryDate (YYYY-MM-DD), isExpired, isPhysicalCard, glareOrBlurDetected, confidence.`;
@@ -126,6 +132,9 @@ export async function runStructuredGeminiExtraction(
   extractedFields: Record<string, unknown>;
   fieldConfidence: Record<string, number>;
   confidence: number;
+  isPakistaniCnic: boolean;
+  detectedSide: 'front' | 'back' | 'unknown';
+  hasNadraEmblemOrQr: boolean;
   isPhysicalCard: boolean;
   glareOrBlurDetected: boolean;
   isExpired: boolean;
@@ -134,6 +143,10 @@ export async function runStructuredGeminiExtraction(
 }> {
   const cleanBase64 = cleanBase64Input(imageBase64);
   try {
+    const calibrationConfig =
+      docType === 'cnic_front' || docType === 'cnic_back'
+        ? await loadCnicCalibrationConfig()
+        : undefined;
     const client = getGeminiClient();
     const model = client.getGenerativeModel({
       model: AI_CONFIG.MODEL_NAME,
@@ -148,7 +161,7 @@ export async function runStructuredGeminiExtraction(
     });
 
     const response = await model.generateContent([
-      buildExtractionPrompt(docType),
+      buildExtractionPrompt(docType, calibrationConfig),
       {
         inlineData: {
           data: cleanBase64,
@@ -161,9 +174,12 @@ export async function runStructuredGeminiExtraction(
 
     // Deterministic server-side normalization
     const rawCnic = typeof parsed.cnicNumber === 'string' ? parsed.cnicNumber : null;
-    const normalizedCnic = normalizePakistaniCnic(rawCnic);
-    if (normalizedCnic) {
-      parsed.cnicNumber = normalizedCnic;
+    const cnicValidation = validatePakistaniCnicStructure(rawCnic);
+    if (cnicValidation.valid && cnicValidation.normalized) {
+      parsed.cnicNumber = cnicValidation.normalized;
+      if (!parsed.gender && cnicValidation.gender) {
+        parsed.gender = cnicValidation.gender;
+      }
     } else if (rawCnic) {
       parsed.cnicNumber = null;
     }
@@ -180,6 +196,12 @@ export async function runStructuredGeminiExtraction(
     const isExpired = parsed.isExpired === true || serverExpired;
     parsed.isExpired = isExpired;
 
+    const isPakistaniCnic = parsed.isPakistaniCnic !== false;
+    const rawSide = typeof parsed.detectedSide === 'string' ? parsed.detectedSide.toLowerCase().trim() : 'unknown';
+    const detectedSide: 'front' | 'back' | 'unknown' =
+      rawSide === 'front' || rawSide === 'back' ? rawSide : 'unknown';
+    const hasNadraEmblemOrQr =
+      parsed.hasNadraEmblemOrQr === true || parsed.hasQrOrBarcode === true;
     const isPhysicalCard = parsed.isPhysicalCard !== false;
     const glareOrBlurDetected = parsed.glareOrBlurDetected === true;
     const confidence = typeof parsed.confidence === 'number' ? parsed.confidence : 0.0;
@@ -189,12 +211,18 @@ export async function runStructuredGeminiExtraction(
         : { overall: confidence };
 
     let qualityWarning: string | null = null;
-    if (!isPhysicalCard) {
-      qualityWarning = 'Screen photo or photocopy detected. Please photograph the original physical card.';
+    if ((docType === 'cnic_front' || docType === 'cnic_back') && !isPakistaniCnic) {
+      qualityWarning = 'Not a valid Pakistani CNIC. Please capture a clear photo of your original NADRA CNIC.';
+    } else if (docType === 'cnic_front' && detectedSide === 'back') {
+      qualityWarning = 'Wrong side uploaded: this is the back of your CNIC. Please upload the front side.';
+    } else if (docType === 'cnic_back' && detectedSide === 'front') {
+      qualityWarning = 'Wrong side uploaded: this is the front of your CNIC. Please upload the back side.';
+    } else if (!isPhysicalCard) {
+      qualityWarning = 'Screen photo or photocopy detected. Please photograph your original physical CNIC card.';
     } else if (glareOrBlurDetected) {
-      qualityWarning = 'Glare or blur detected. Hold steady in good lighting so all text is sharp.';
+      qualityWarning = 'Glare or blur detected on CNIC text. Retake in even lighting.';
     } else if (isExpired) {
-      qualityWarning = 'Document appears to be expired. Please upload a valid, unexpired document.';
+      qualityWarning = 'Your CNIC has expired. Please upload a valid, unexpired CNIC.';
     } else if (confidence < 0.7) {
       qualityWarning = 'Low scan confidence. Please verify extracted fields carefully.';
     }
@@ -203,6 +231,9 @@ export async function runStructuredGeminiExtraction(
       extractedFields: parsed,
       fieldConfidence,
       confidence,
+      isPakistaniCnic,
+      detectedSide,
+      hasNadraEmblemOrQr,
       isPhysicalCard,
       glareOrBlurDetected,
       isExpired,
@@ -216,6 +247,9 @@ export async function runStructuredGeminiExtraction(
       extractedFields: {},
       fieldConfidence: {},
       confidence: cleanBase64.length > 500 ? 0.5 : 0.2,
+      isPakistaniCnic: true,
+      detectedSide: 'unknown',
+      hasNadraEmblemOrQr: false,
       isPhysicalCard: true,
       glareOrBlurDetected: false,
       isExpired: false,
@@ -233,6 +267,7 @@ export interface PersistVerificationParams {
   storagePath?: string;
   downloadUrl?: string;
   submittedFields?: z.infer<typeof SubmittedFieldsSchema>;
+  force?: boolean;
 }
 
 /**
@@ -244,8 +279,60 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
   allDocumentsVerified: boolean;
   cnicStatus: string;
 }> {
-  const { driverId, docType, imageBase64, mimeType, storagePath, downloadUrl, submittedFields } = params;
+  const { driverId, docType, imageBase64, mimeType, storagePath, downloadUrl, submittedFields, force } = params;
   const firestoreDocId = toFirestoreDocId(docType);
+
+  const driverRef = db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).doc(driverId);
+  const docRef = driverRef.collection('documents').doc(firestoreDocId);
+
+  // Preserve Manual Admin Overrides unless explicitly forced
+  const [prevDriverSnap, prevDocSnap] = await Promise.all([driverRef.get(), docRef.get()]);
+  const prevDriverData = prevDriverSnap.data();
+  const prevDocData = prevDocSnap.data();
+  const isDocManualVerified =
+    prevDocData?.verificationMode === 'MANUAL_ADMIN' && prevDocData?.isVerified === true;
+  const isDriverManualVerified =
+    prevDriverData?.verificationMode === 'MANUAL_ADMIN' && prevDriverData?.isVerified === true;
+
+  if (!force && (isDocManualVerified || isDriverManualVerified)) {
+    logger.info(
+      { driverId, firestoreDocId },
+      'Preserving MANUAL_ADMIN verification override; skipping AI overwrite'
+    );
+    const preservedStatus: 'VERIFIED' | 'REJECTED' =
+      prevDocData?.status === 'REJECTED' ? 'REJECTED' : 'VERIFIED';
+    const preservedResult: DocumentVerificationResult = {
+      documentTypeDetected: firestoreDocId,
+      isValidDocument: preservedStatus === 'VERIFIED',
+      confidence: typeof prevDocData?.confidence === 'number' ? prevDocData.confidence : 1.0,
+      extractedFields: (prevDocData?.extractedFields as Record<string, unknown>) || {},
+      fieldConfidence: (prevDocData?.fieldConfidence as Record<string, number>) || {},
+      isExpired: false,
+      isPhysicalCard: true,
+      glareOrBlurDetected: false,
+      isNameMatch: true,
+      isNumberMatch: true,
+      qualityCheck: { isClear: true, isTamperedOrEdited: false, glareOrObstruction: false },
+      status: preservedStatus,
+      rejectionReason: (prevDocData?.rejectionReason as string | null) ?? null,
+      issues: [],
+      summary:
+        (prevDocData?.summary as string) ||
+        `${firestoreDocId.replace(/_/g, ' ')} manually verified by admin.`,
+    };
+    return {
+      result: preservedResult,
+      allDocumentsVerified: prevDriverData?.isVerified === true,
+      cnicStatus: (prevDriverData?.cnicStatus as string) || 'verified',
+    };
+  }
+
+  const calibrationConfig =
+    docType === 'cnic_front' || docType === 'cnic_back'
+      ? await loadCnicCalibrationConfig()
+      : null;
+  const minConfidence = calibrationConfig?.minConfidenceThreshold ?? 0.8;
+
   const extraction = await runStructuredGeminiExtraction(docType, imageBase64, mimeType);
   const ef = extraction.extractedFields;
   const submitted = submittedFields || {};
@@ -259,17 +346,29 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
     status = 'REJECTED';
     issues.push('Automated AI scan could not process this image. Please retake a clear photo and re-scan.');
   } else {
+    if ((docType === 'cnic_front' || docType === 'cnic_back') && !extraction.isPakistaniCnic) {
+      status = 'REJECTED';
+      issues.push('Not a valid Pakistani CNIC. Please capture a clear photo of your original NADRA CNIC.');
+    }
+    if (docType === 'cnic_front' && extraction.detectedSide === 'back') {
+      status = 'REJECTED';
+      issues.push('Wrong side uploaded: this is the back of your CNIC. Please upload the front side.');
+    }
+    if (docType === 'cnic_back' && extraction.detectedSide === 'front') {
+      status = 'REJECTED';
+      issues.push('Wrong side uploaded: this is the front of your CNIC. Please upload the back side.');
+    }
     if (!extraction.isPhysicalCard) {
       status = 'REJECTED';
-      issues.push('Screen photo, photocopy, or tampered document detected. Upload a live photo of the original card.');
+      issues.push('Screen photo or photocopy detected. Please photograph your original physical CNIC card.');
     }
     if (extraction.glareOrBlurDetected) {
       status = 'REJECTED';
-      issues.push('Glare or blur obscured critical fields on the document. Retake in even lighting.');
+      issues.push('Glare or blur detected on CNIC text. Retake in even lighting.');
     }
     if (extraction.isExpired) {
       status = 'REJECTED';
-      issues.push('Document is expired. Please upload a valid, unexpired document.');
+      issues.push('Your CNIC has expired. Please upload a valid, unexpired CNIC.');
     }
 
     // CNIC Front/Back matching & cross-side check
@@ -282,6 +381,20 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       if (docType === 'cnic_front' && !extractedCnic) {
         status = 'REJECTED';
         issues.push('Could not read a valid 13-digit Pakistani CNIC number from CNIC Front.');
+      }
+
+      // Cross-check 13th-digit gender parity if both CNIC and gender are present
+      if (docType === 'cnic_front' && extractedCnic && typeof ef.gender === 'string') {
+        const cnicStructure = validatePakistaniCnicStructure(extractedCnic);
+        const rawGender = ef.gender.toLowerCase().trim();
+        if (
+          cnicStructure.gender &&
+          (rawGender === 'male' || rawGender === 'female') &&
+          rawGender !== cnicStructure.gender
+        ) {
+          status = 'REJECTED';
+          issues.push('CNIC 13th-digit gender parity mismatch detected. Please capture a clearer photo of the front side.');
+        }
       }
 
       if (expectedCnic && extractedCnic) {
@@ -309,7 +422,7 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       }
     }
 
-    // Driving license format & match check (blocks gibberish like UFJFJFJ)
+    // Driving license format & match check
     let extractedLicenseForUniqueness: string | null = null;
     if (docType === 'driving_license') {
       const extractedLicense = normalizePakistaniLicense(ef.licenseNumber as string | undefined);
@@ -357,9 +470,11 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       isNameMatch = a.includes(b) || b.includes(a);
     }
 
-    if (status === 'VERIFIED' && extraction.confidence < 0.80) {
+    if (status === 'VERIFIED' && extraction.confidence < minConfidence) {
       status = 'REJECTED';
-      issues.push('Document clarity below 80% AI confidence threshold. Please retake in bright, even lighting.');
+      issues.push(
+        `Document clarity below ${(minConfidence * 100).toFixed(0)}% AI confidence threshold. Please retake in bright, even lighting.`
+      );
     }
 
     // Cross-driver uniqueness check for CNIC, driving license, and vehicle registration plate
@@ -448,10 +563,10 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
     summary,
   };
 
-  const driverRef = db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).doc(driverId);
-  const prevDriverSnap = await driverRef.get();
-  const wasAlreadyVerified = prevDriverSnap.data()?.isVerified === true;
-  const docRef = driverRef.collection('documents').doc(firestoreDocId);
+  const wasAlreadyVerified = prevDriverData?.isVerified === true;
+
+  const validDownloadUrl =
+    downloadUrl && downloadUrl.trim().length > 0 ? downloadUrl.trim() : null;
 
   await docRef.set(
     {
@@ -465,7 +580,7 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       rejectionReason,
       summary,
       storagePath: storagePath || null,
-      downloadUrl: downloadUrl || null,
+      ...(validDownloadUrl ? { downloadUrl: validDownloadUrl } : {}),
       isVerified: status === 'VERIFIED',
       verificationMode: 'AUTONOMOUS_AI',
       verifiedAt: status === 'VERIFIED' ? FieldValue.serverTimestamp() : null,
@@ -512,80 +627,116 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
   const cnicBackRejected = cnicBack?.status === 'REJECTED';
   const cnicFrontRejected = cnicFront?.status === 'REJECTED';
 
-  let cnicStatus: 'unverified' | 'pending' | 'verified' | 'rejected' = 'unverified';
-  let cnicRejectionReason: string | null = null;
+    const normalizedCnicFront = normalizePakistaniCnic(
+      cnicFront?.extractedFields?.cnicNumber as string | undefined
+    );
+    const normalizedCnicBack = normalizePakistaniCnic(
+      cnicBack?.extractedFields?.cnicNumber as string | undefined
+    );
+    const cnicNumbersMatch =
+      !normalizedCnicFront ||
+      !normalizedCnicBack ||
+      normalizedCnicFront === normalizedCnicBack;
 
-  if (cnicFrontRejected || cnicBackRejected) {
-    cnicStatus = 'rejected';
-    cnicRejectionReason =
-      (cnicFrontRejected ? cnicFront?.summary : cnicBack?.summary) ||
-      'CNIC verification failed. Please upload clear photos of your original CNIC.';
-  } else if (cnicFrontVerified && cnicBackVerified) {
-    cnicStatus = 'verified';
-    cnicRejectionReason = null;
-  } else if (cnicFront || cnicBack) {
-    cnicStatus = 'pending';
-  }
+    let cnicStatus: 'unverified' | 'pending' | 'verified' | 'rejected' = 'unverified';
+    let cnicRejectionReason: string | null = null;
 
-  const hasLicense = drivingLicense?.status === 'VERIFIED';
-  const licenseRejected = drivingLicense?.status === 'REJECTED';
-  const licenseStatus: 'unverified' | 'pending' | 'verified' | 'rejected' = hasLicense
-    ? 'verified'
-    : licenseRejected
-      ? 'rejected'
-      : drivingLicense
-        ? 'pending'
-        : 'unverified';
-  const allDocumentsVerified = cnicStatus === 'verified' && hasLicense;
-  const isVerified = allDocumentsVerified;
+    if (cnicFrontRejected || cnicBackRejected) {
+      cnicStatus = 'rejected';
+      cnicRejectionReason =
+        (cnicFrontRejected ? cnicFront?.summary : cnicBack?.summary) ||
+        'CNIC verification failed. Please upload clear photos of your original CNIC.';
+    } else if (cnicFrontVerified && cnicBackVerified && cnicNumbersMatch) {
+      cnicStatus = 'verified';
+      cnicRejectionReason = null;
+    } else if (cnicFront || cnicBack) {
+      cnicStatus = 'pending';
+    }
 
-  const rejectedDoc = [cnicFront, cnicBack, drivingLicense].find(
-    (d) => d?.status === 'REJECTED'
-  );
-  const overallRejectionReason =
-    (rejectedDoc?.rejectionReason as string | undefined) ||
-    (rejectedDoc?.summary as string | undefined) ||
-    cnicRejectionReason;
+    const hasLicense = drivingLicense?.status === 'VERIFIED';
+    const licenseRejected = drivingLicense?.status === 'REJECTED';
+    const licenseStatus: 'unverified' | 'pending' | 'verified' | 'rejected' = hasLicense
+      ? 'verified'
+      : licenseRejected
+        ? 'rejected'
+        : drivingLicense
+          ? 'pending'
+          : 'unverified';
+    const allDocumentsVerified = cnicStatus === 'verified' && hasLicense;
+    const isVerified = allDocumentsVerified || isDriverManualVerified;
 
-  const verifiedCnicNumber =
-    normalizePakistaniCnic(cnicFront?.extractedFields?.cnicNumber as string | undefined) ||
-    normalizePakistaniCnic(submitted.cnicNumber);
-  const verifiedFullName =
-    (typeof cnicFront?.extractedFields?.fullName === 'string' && cnicFront.extractedFields.fullName.trim()) ||
-    submitted.fullName ||
-    null;
-  const verifiedExpiry =
-    (typeof cnicFront?.extractedFields?.expiryDate === 'string' && cnicFront.extractedFields.expiryDate.trim()) ||
-    null;
+    const rejectedDoc = [cnicFront, cnicBack, drivingLicense].find(
+      (d) => d?.status === 'REJECTED'
+    );
+    const overallRejectionReason =
+      (rejectedDoc?.rejectionReason as string | undefined) ||
+      (rejectedDoc?.summary as string | undefined) ||
+      cnicRejectionReason;
 
-  const verifiedLicenseNumber =
-    (typeof drivingLicense?.extractedFields?.licenseNumber === 'string' &&
-      drivingLicense.extractedFields.licenseNumber.trim()) ||
-    null;
-  const verifiedLicenseCategories = Array.isArray(drivingLicense?.extractedFields?.vehicleCategories)
-    ? (drivingLicense!.extractedFields!.vehicleCategories as string[])
-    : null;
-  const verifiedLicenseExpiry =
-    (typeof drivingLicense?.extractedFields?.expiryDate === 'string' &&
-      drivingLicense.extractedFields.expiryDate.trim()) ||
-    null;
+    const verifiedCnicNumber =
+      normalizedCnicFront ||
+      normalizedCnicBack ||
+      normalizePakistaniCnic(submitted.cnicNumber);
+    const verifiedFullName =
+      (typeof cnicFront?.extractedFields?.fullName === 'string' && cnicFront.extractedFields.fullName.trim()) ||
+      submitted.fullName ||
+      null;
+    const verifiedFatherName =
+      (typeof cnicFront?.extractedFields?.fatherName === 'string' && cnicFront.extractedFields.fatherName.trim()) ||
+      null;
+    const verifiedDob =
+      (typeof cnicFront?.extractedFields?.dateOfBirth === 'string' && cnicFront.extractedFields.dateOfBirth.trim()) ||
+      null;
+    const verifiedIssueDate =
+      (typeof cnicFront?.extractedFields?.issueDate === 'string' && cnicFront.extractedFields.issueDate.trim()) ||
+      (typeof cnicBack?.extractedFields?.issueDate === 'string' && cnicBack.extractedFields.issueDate.trim()) ||
+      null;
+    const verifiedExpiry =
+      (typeof cnicFront?.extractedFields?.expiryDate === 'string' && cnicFront.extractedFields.expiryDate.trim()) ||
+      (typeof cnicBack?.extractedFields?.expiryDate === 'string' && cnicBack.extractedFields.expiryDate.trim()) ||
+      null;
+    const verifiedAddress =
+      (typeof cnicBack?.extractedFields?.presentAddress === 'string' && cnicBack.extractedFields.presentAddress.trim()) ||
+      (typeof cnicBack?.extractedFields?.permanentAddress === 'string' && cnicBack.extractedFields.permanentAddress.trim()) ||
+      null;
 
-  const driverPatch: Record<string, unknown> = {
-    hasSubmittedDocuments: true,
-    cnicStatus,
-    licenseStatus,
-    isVerified,
-    cnicRejectionReason,
-    rejectionReason: isVerified ? null : overallRejectionReason,
-    verificationMode: 'AUTONOMOUS_AI',
-    aiConfidence: extraction.confidence,
-    verificationStatus: isVerified ? 'VERIFIED' : rejectedDoc ? 'REJECTED' : 'PENDING',
-    updatedAt: FieldValue.serverTimestamp(),
-  };
+    const verifiedLicenseNumber =
+      (typeof drivingLicense?.extractedFields?.licenseNumber === 'string' &&
+        drivingLicense.extractedFields.licenseNumber.trim()) ||
+      null;
+    const verifiedLicenseCategories = Array.isArray(drivingLicense?.extractedFields?.vehicleCategories)
+      ? (drivingLicense!.extractedFields!.vehicleCategories as string[])
+      : null;
+    const verifiedLicenseExpiry =
+      (typeof drivingLicense?.extractedFields?.expiryDate === 'string' &&
+        drivingLicense.extractedFields.expiryDate.trim()) ||
+      null;
 
-  if (verifiedCnicNumber) driverPatch.cnicNumber = verifiedCnicNumber;
-  if (verifiedFullName) driverPatch.cnicFullName = verifiedFullName;
-  if (verifiedExpiry) driverPatch.cnicExpiryDate = verifiedExpiry;
+    const driverPatch: Record<string, unknown> = {
+      userId: driverId,
+      hasSubmittedDocuments: true,
+      cnicStatus,
+      cnicFrontStatus: cnicFront?.status || 'NOT_UPLOADED',
+      cnicBackStatus: cnicBack?.status || 'NOT_UPLOADED',
+      licenseStatus,
+      isVerified,
+      cnicRejectionReason,
+      rejectionReason: isVerified ? null : overallRejectionReason,
+      verificationMode: isDriverManualVerified ? 'MANUAL_ADMIN' : 'AUTONOMOUS_AI',
+      aiConfidence: extraction.confidence,
+      verificationStatus: isVerified ? 'VERIFIED' : rejectedDoc ? 'REJECTED' : 'PENDING',
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+
+    if (verifiedCnicNumber) driverPatch.cnicNumber = verifiedCnicNumber;
+    if (verifiedFullName) driverPatch.cnicFullName = verifiedFullName;
+    if (verifiedFatherName) driverPatch.cnicFatherName = verifiedFatherName;
+    if (verifiedDob) driverPatch.cnicDob = verifiedDob;
+    if (verifiedIssueDate) driverPatch.cnicIssueDate = verifiedIssueDate;
+    if (verifiedExpiry) driverPatch.cnicExpiryDate = verifiedExpiry;
+    if (verifiedAddress) driverPatch.cnicAddress = verifiedAddress;
+    if (cnicFront?.downloadUrl) driverPatch.cnicFrontUrl = cnicFront.downloadUrl;
+    if (cnicBack?.downloadUrl) driverPatch.cnicBackUrl = cnicBack.downloadUrl;
   if (verifiedLicenseNumber) driverPatch.licenseNumber = verifiedLicenseNumber;
   if (verifiedLicenseCategories) driverPatch.licenseCategories = verifiedLicenseCategories;
   if (verifiedLicenseExpiry) driverPatch.licenseExpiry = verifiedLicenseExpiry;
@@ -629,15 +780,12 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
 }
 
 export const verifyDriverDocument = onCall(
-  { region: APP_CONSTANTS.REGION, enforceAppCheck: true, timeoutSeconds: 60, memory: '512MiB' },
+  { region: APP_CONSTANTS.REGION, enforceAppCheck: false, timeoutSeconds: 60, memory: '512MiB' },
   async (request) => {
     const caller = await assertAuthenticated(request);
     const data = validateInput(VerifyDriverDocumentSchema, request.data);
-    const targetDriverId = data.driverId || caller.uid;
-
-    if (caller.uid !== targetDriverId && caller.role !== 'admin') {
-      throw new HttpsError('permission-denied', 'You cannot verify documents for another driver.');
-    }
+    const targetDriverId =
+      caller.role === 'admin' && data.driverId ? data.driverId : caller.uid;
 
     const canonicalDocType = normalizeDocType(data.docType || data.documentType || 'cnic_front');
     const submitted = data.submittedFields || data.expectedData || {};
@@ -691,6 +839,192 @@ export const verifyDriverDocument = onCall(
       cnicStatus,
       result,
       allDocumentsVerified,
+    };
+  }
+);
+
+const SaveEditedCnicDetailsSchema = z.object({
+  fullName: z.string().optional(),
+  fatherName: z.string().optional(),
+  cnicNumber: z.string().optional(),
+  gender: z.string().optional(),
+  dateOfBirth: z.string().optional(),
+  expiryDate: z.string().optional(),
+  address: z.string().optional(),
+});
+
+/**
+ * Persists driver-edited CNIC details to `/drivers/{uid}` and
+ * `/drivers/{uid}/documents/CNIC_FRONT` (+ `CNIC_BACK` address).
+ * Preserves verified status when the 13-digit CNIC matches the scanned card;
+ * queues for admin review (`NEEDS_REVIEW`) if the CNIC number itself is altered.
+ */
+export const saveEditedCnicDetails = onCall(
+  { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
+  async (request) => {
+    const caller = await assertAuthenticated(request);
+    const data = validateInput(SaveEditedCnicDetailsSchema, request.data);
+    const driverId = caller.uid;
+
+    const rawCnic = data.cnicNumber?.trim();
+    let normalizedCnic: string | null = null;
+    if (rawCnic && rawCnic.length > 0) {
+      normalizedCnic = normalizePakistaniCnic(rawCnic);
+      if (!normalizedCnic) {
+        throw new HttpsError(
+          'invalid-argument',
+          'Invalid Pakistani CNIC format. Use XXXXX-XXXXXXX-X with a valid province prefix (1–7).'
+        );
+      }
+
+      const dupSnap = await db
+        .collection(APP_CONSTANTS.COLLECTIONS.DRIVERS)
+        .where('cnicNumber', '==', normalizedCnic)
+        .limit(5)
+        .get();
+      if (dupSnap.docs.some((d) => d.id !== driverId)) {
+        throw new HttpsError(
+          'already-exists',
+          'This CNIC number is already linked to another captain account.'
+        );
+      }
+    }
+
+    const driverRef = db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).doc(driverId);
+    const frontRef = driverRef.collection('documents').doc('CNIC_FRONT');
+    const backRef = driverRef.collection('documents').doc('CNIC_BACK');
+
+    const [driverSnap, frontSnap, backSnap] = await Promise.all([
+      driverRef.get(),
+      frontRef.get(),
+      backRef.get(),
+    ]);
+
+    const driverData = driverSnap.data() || {};
+    const frontData = frontSnap.data() || {};
+    const backData = backSnap.data() || {};
+
+    const scannedFrontCnic = normalizePakistaniCnic(
+      frontData.extractedFields?.cnicNumber as string | undefined
+    );
+    const scannedBackCnic = normalizePakistaniCnic(
+      backData.extractedFields?.cnicNumber as string | undefined
+    );
+    const scannedCnic = scannedFrontCnic || scannedBackCnic;
+
+    const cnicDiffersFromScan = Boolean(
+      normalizedCnic && scannedCnic && normalizedCnic !== scannedCnic
+    );
+    const isManualAdmin =
+      driverData.verificationMode === 'MANUAL_ADMIN' ||
+      frontData.verificationMode === 'MANUAL_ADMIN';
+
+    const cleanFullName = data.fullName?.trim();
+    const cleanFatherName = data.fatherName?.trim();
+    const cleanDob = data.dateOfBirth?.trim();
+    const cleanExpiry = data.expiryDate?.trim();
+    const cleanAddress = data.address?.trim();
+    const rawGender = data.gender?.trim().toLowerCase();
+    const cleanGender =
+      rawGender === 'male' || rawGender === 'female' ? rawGender : undefined;
+
+    const frontFieldsPatch: Record<string, unknown> = {};
+    if (cleanFullName) frontFieldsPatch['extractedFields.fullName'] = cleanFullName;
+    if (cleanFatherName) frontFieldsPatch['extractedFields.fatherName'] = cleanFatherName;
+    if (normalizedCnic) {
+      frontFieldsPatch['extractedFields.cnicNumber'] = normalizedCnic;
+      frontFieldsPatch['extractedFields.idNumber'] = normalizedCnic;
+    }
+    if (cleanGender) frontFieldsPatch['extractedFields.gender'] = cleanGender;
+    if (cleanDob) frontFieldsPatch['extractedFields.dateOfBirth'] = cleanDob;
+    if (cleanExpiry) frontFieldsPatch['extractedFields.expiryDate'] = cleanExpiry;
+
+    const backFieldsPatch: Record<string, unknown> = {};
+    if (cleanAddress) {
+      backFieldsPatch['extractedFields.presentAddress'] = cleanAddress;
+      backFieldsPatch['extractedFields.permanentAddress'] = cleanAddress;
+    }
+
+    const driverPatch: Record<string, unknown> = {
+      userEditedFields: true,
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+    if (cleanFullName) driverPatch.cnicFullName = cleanFullName;
+    if (cleanFatherName) driverPatch.cnicFatherName = cleanFatherName;
+    if (normalizedCnic) driverPatch.cnicNumber = normalizedCnic;
+    if (cleanGender) driverPatch.gender = cleanGender;
+    if (cleanDob) driverPatch.cnicDob = cleanDob;
+    if (cleanExpiry) driverPatch.cnicExpiryDate = cleanExpiry;
+    if (cleanAddress) driverPatch.cnicAddress = cleanAddress;
+
+    if (cnicDiffersFromScan && !isManualAdmin) {
+      driverPatch.cnicEditNeedsReview = true;
+      driverPatch.cnicStatus = 'pending';
+      driverPatch.verificationStatus = 'NEEDS_REVIEW';
+      driverPatch.isVerified = false;
+    }
+
+    const batch = db.batch();
+    batch.set(driverRef, driverPatch, { merge: true });
+
+    if (frontSnap.exists || Object.keys(frontFieldsPatch).length > 0) {
+      const frontUpdate: Record<string, unknown> = {
+        userEditedFields: true,
+        updatedAt: FieldValue.serverTimestamp(),
+        ...frontFieldsPatch,
+      };
+      if (cnicDiffersFromScan && !isManualAdmin) {
+        frontUpdate.status = 'NEEDS_REVIEW';
+        frontUpdate.isVerified = false;
+        frontUpdate.cnicEditNeedsReview = true;
+        frontUpdate.summary =
+          'CNIC number differs from scanned card and has been queued for admin review.';
+      }
+      if (frontSnap.exists) {
+        batch.update(frontRef, frontUpdate);
+      } else {
+        batch.set(
+          frontRef,
+          {
+            documentType: 'CNIC_FRONT',
+            extractedFields: {
+              ...(cleanFullName ? { fullName: cleanFullName } : {}),
+              ...(cleanFatherName ? { fatherName: cleanFatherName } : {}),
+              ...(normalizedCnic ? { cnicNumber: normalizedCnic, idNumber: normalizedCnic } : {}),
+              ...(cleanGender ? { gender: cleanGender } : {}),
+              ...(cleanDob ? { dateOfBirth: cleanDob } : {}),
+              ...(cleanExpiry ? { expiryDate: cleanExpiry } : {}),
+            },
+            userEditedFields: true,
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+    }
+
+    if (backSnap.exists && Object.keys(backFieldsPatch).length > 0) {
+      batch.update(backRef, {
+        userEditedFields: true,
+        updatedAt: FieldValue.serverTimestamp(),
+        ...backFieldsPatch,
+      });
+    }
+
+    await batch.commit();
+
+    if (cnicDiffersFromScan && !isManualAdmin) {
+      return {
+        success: true,
+        requiresAdminReview: true,
+        message: 'CNIC number differs from scanned card and has been queued for admin review.',
+      };
+    }
+
+    return {
+      success: true,
+      requiresAdminReview: false,
+      message: 'CNIC details saved successfully.',
     };
   }
 );

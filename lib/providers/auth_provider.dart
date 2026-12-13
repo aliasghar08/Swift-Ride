@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+
 import '../domain/models/user_model.dart';
 import '../domain/models/user_role.dart';
 import '../services/auth_service.dart';
@@ -34,8 +37,8 @@ class AuthProvider extends ChangeNotifier {
   AuthProvider({
     AppUser? initialUser,
     UserRole initialRole = UserRole.passenger,
-  })  : _currentUser = initialUser ?? AppUser.guest(),
-        _activeRole = initialRole {
+  }) : _currentUser = initialUser ?? AppUser.guest(),
+       _activeRole = initialRole {
     _loadPersistedRole();
     _initAuthListener();
   }
@@ -43,8 +46,12 @@ class AuthProvider extends ChangeNotifier {
   Future<void> _persistCurrentUser() async {
     try {
       if (_currentUser.phone.isNotEmpty ||
-          (_currentUser.id.isNotEmpty && !_currentUser.id.startsWith('guest'))) {
-        await _storage.setString(_cachedProfileKey, jsonEncode(_currentUser.toMap()));
+          (_currentUser.id.isNotEmpty &&
+              !_currentUser.id.startsWith('guest'))) {
+        await _storage.setString(
+          _cachedProfileKey,
+          jsonEncode(_currentUser.toMap()),
+        );
       }
     } catch (e) {
       debugPrint('[AuthProvider] Failed to persist user profile: $e');
@@ -68,6 +75,7 @@ class AuthProvider extends ChangeNotifier {
     _verificationTargetUid = null;
     notifyListeners();
   }
+
   bool get isAuthenticated =>
       _authService.isAuthenticated ||
       _currentUser.phone.isNotEmpty ||
@@ -110,7 +118,8 @@ class AuthProvider extends ChangeNotifier {
           _storage.setString('active_user_role', 'passenger');
           notifyListeners();
         }
-      } else if ((roleStr == 'passenger' || roleStr == 'rider') && _activeRole != UserRole.passenger) {
+      } else if ((roleStr == 'passenger' || roleStr == 'rider') &&
+          _activeRole != UserRole.passenger) {
         _activeRole = UserRole.passenger;
         notifyListeners();
       }
@@ -132,7 +141,8 @@ class AuthProvider extends ChangeNotifier {
             if (savedRole != null && savedRole.isNotEmpty) {
               if (savedRole == 'driver') {
                 _activeRole = UserRole.driver;
-              } else if (savedRole == 'admin' && profile.role == UserRole.admin) {
+              } else if (savedRole == 'admin' &&
+                  profile.role == UserRole.admin) {
                 _activeRole = UserRole.admin;
               } else {
                 _activeRole = UserRole.passenger;
@@ -160,7 +170,9 @@ class AuthProvider extends ChangeNotifier {
             notifyListeners();
           }
         } catch (e) {
-          debugPrint('[AuthProvider] Error loading user profile on auth change: $e');
+          debugPrint(
+            '[AuthProvider] Error loading user profile on auth change: $e',
+          );
         }
       }
     });
@@ -222,8 +234,13 @@ class AuthProvider extends ChangeNotifier {
     try {
       final userCred = await _authService.signInWithCredential(credential);
       final phone = phoneNumber ?? userCred?.user?.phoneNumber ?? '';
+      if (phone.isNotEmpty) {
+        await _authService.registerTrustedDevice(phone);
+      }
+
       final cleanDigits = phone.replaceAll(RegExp(r'[^0-9]'), '');
-      final uid = userCred?.user?.uid ??
+      final uid =
+          userCred?.user?.uid ??
           'user_${cleanDigits.isNotEmpty ? cleanDigits : DateTime.now().millisecondsSinceEpoch}';
 
       final resolvedRole = role ?? _activeRole;
@@ -235,9 +252,10 @@ class AuthProvider extends ChangeNotifier {
         phone: phone,
         fullName: (fullName != null && fullName.trim().isNotEmpty)
             ? fullName.trim()
-            : (_currentUser.fullName.isNotEmpty && _currentUser.fullName != 'Guest User'
-                ? _currentUser.fullName
-                : 'SwiftRide User'),
+            : (_currentUser.fullName.isNotEmpty &&
+                      _currentUser.fullName != 'Guest User'
+                  ? _currentUser.fullName
+                  : 'SwiftRide User'),
         email: resolvedEmail,
         defaultRole: resolvedRole,
       );
@@ -251,7 +269,9 @@ class AuthProvider extends ChangeNotifier {
       return userCred;
     } catch (e) {
       _isLoading = false;
-      final errMsg = e is FirebaseAuthException ? (e.message ?? e.code) : e.toString();
+      final errMsg = e is FirebaseAuthException
+          ? (e.message ?? e.code)
+          : e.toString();
       _authError = errMsg;
       notifyListeners();
       rethrow;
@@ -270,7 +290,8 @@ class AuthProvider extends ChangeNotifier {
   }) async {
     final vId = _verificationId;
     if (vId == null && _authService.isAuthenticated == false) {
-      const err = 'No active verification ID found. Please request an OTP first.';
+      const err =
+          'No active verification ID found. Please request an OTP first.';
       _authError = err;
       notifyListeners();
       onError?.call(err);
@@ -288,15 +309,21 @@ class AuthProvider extends ChangeNotifier {
         phoneNumber: phoneNumber,
       );
 
-      // Resolve valid UID from credential, active session, or phone identity
+      final signedInUser = credential?.user ?? _authService.currentUser;
+      if (signedInUser == null && Firebase.apps.isNotEmpty) {
+        throw FirebaseAuthException(
+          code: 'unauthenticated',
+          message: 'Verification did not create an active Firebase session. Please request a new OTP.',
+        );
+      }
+
+      // Resolve valid UID from credential, active session, or phone identity (tests only)
       final cleanDigits = phoneNumber.replaceAll(RegExp(r'[^0-9]'), '');
       final fallbackUid = cleanDigits.isNotEmpty
           ? 'user_$cleanDigits'
           : 'user_${DateTime.now().millisecondsSinceEpoch}';
 
-      final uid = credential?.user?.uid ??
-          _authService.currentUser?.uid ??
-          fallbackUid;
+      final uid = signedInUser?.uid ?? fallbackUid;
 
       final resolvedRole = role ?? _activeRole;
       final resolvedEmail = (email != null && email.trim().isNotEmpty)
@@ -308,9 +335,10 @@ class AuthProvider extends ChangeNotifier {
         phone: phoneNumber,
         fullName: (fullName != null && fullName.trim().isNotEmpty)
             ? fullName.trim()
-            : (_currentUser.fullName.isNotEmpty && _currentUser.fullName != 'Guest User'
-                ? _currentUser.fullName
-                : 'SwiftRide User'),
+            : (_currentUser.fullName.isNotEmpty &&
+                      _currentUser.fullName != 'Guest User'
+                  ? _currentUser.fullName
+                  : 'SwiftRide User'),
         email: resolvedEmail,
         defaultRole: resolvedRole,
       );
@@ -325,7 +353,9 @@ class AuthProvider extends ChangeNotifier {
       return true;
     } catch (e) {
       _isLoading = false;
-      final errMsg = e is FirebaseAuthException ? (e.message ?? e.code) : e.toString();
+      final errMsg = e is FirebaseAuthException
+          ? (e.message ?? e.code)
+          : e.toString();
       _authError = errMsg;
       notifyListeners();
       onError?.call(errMsg);
@@ -374,7 +404,9 @@ class AuthProvider extends ChangeNotifier {
       onSuccess?.call();
       return true;
     } catch (e) {
-      final errMsg = e is FirebaseAuthException ? (e.message ?? e.code) : e.toString();
+      final errMsg = e is FirebaseAuthException
+          ? (e.message ?? e.code)
+          : e.toString();
       _authError = errMsg;
       onError?.call(errMsg);
       return false;
@@ -425,7 +457,9 @@ class AuthProvider extends ChangeNotifier {
       onSuccess?.call();
       return true;
     } catch (e) {
-      final errMsg = e is FirebaseAuthException ? (e.message ?? e.code) : e.toString();
+      final errMsg = e is FirebaseAuthException
+          ? (e.message ?? e.code)
+          : e.toString();
       _authError = errMsg;
       onError?.call(errMsg);
       return false;
@@ -453,7 +487,9 @@ class AuthProvider extends ChangeNotifier {
     }
 
     // 2. Query FirestoreUserService (memory cache + Firestore `users` collection)
-    final fromFirestore = await _firestoreUserService.getUserByPhone(phoneNumber);
+    final fromFirestore = await _firestoreUserService.getUserByPhone(
+      phoneNumber,
+    );
     if (fromFirestore != null) {
       return fromFirestore;
     }
@@ -488,12 +524,16 @@ class AuthProvider extends ChangeNotifier {
           _currentUser.fullName.isNotEmpty &&
           _currentUser.fullName != 'Guest User') {
         try {
-          await _firestoreUserService.saveUser(_currentUser).timeout(
-            const Duration(milliseconds: 1000),
-            onTimeout: () => null,
-          );
+          await _firestoreUserService
+              .saveUser(_currentUser)
+              .timeout(
+                const Duration(milliseconds: 1000),
+                onTimeout: () => null,
+              );
         } catch (e) {
-          debugPrint('[AuthProvider] Could not save user profile prior to logout: $e');
+          debugPrint(
+            '[AuthProvider] Could not save user profile prior to logout: $e',
+          );
         }
       }
       try {
@@ -502,7 +542,9 @@ class AuthProvider extends ChangeNotifier {
         debugPrint('[AuthProvider] Error in authService.signOut: $e');
       }
       try {
-        unawaited(PushNotificationService.instance.removeCurrentTokenOnLogout());
+        unawaited(
+          PushNotificationService.instance.removeCurrentTokenOnLogout(),
+        );
       } catch (_) {}
       try {
         unawaited(_storage.remove(_cachedProfileKey));
@@ -563,7 +605,9 @@ class AuthProvider extends ChangeNotifier {
       unawaited(_storage.remove('driver_daily_khata'));
       return true;
     } catch (e) {
-      final errMsg = e is FirebaseAuthException ? (e.message ?? e.code) : e.toString();
+      final errMsg = e is FirebaseAuthException
+          ? (e.message ?? e.code)
+          : e.toString();
       _authError = errMsg;
       return false;
     } finally {
@@ -586,7 +630,8 @@ class AuthProvider extends ChangeNotifier {
   void switchRole(UserRole role) {
     if (_activeRole == role && _currentUser.role == role) return;
     _activeRole = role;
-    final becameDriver = _currentUser.hasBeenOnlineAsDriver ||
+    final becameDriver =
+        _currentUser.hasBeenOnlineAsDriver ||
         role == UserRole.driver ||
         _currentUser.role == UserRole.driver ||
         _currentUser.role == UserRole.both;
@@ -620,7 +665,10 @@ class AuthProvider extends ChangeNotifier {
   }
 
   /// Uploads a new profile photo to Firebase Storage and updates the user profile.
-  Future<String> uploadProfilePhoto(Uint8List bytes, {String mimeType = 'image/jpeg'}) async {
+  Future<String> uploadProfilePhoto(
+    Uint8List bytes, {
+    String mimeType = 'image/jpeg',
+  }) async {
     final uid = _currentUser.id;
     if (uid.isEmpty) throw StateError('No user signed in');
     final storage = FirebaseStorageService();
@@ -679,13 +727,17 @@ class AuthProvider extends ChangeNotifier {
     try {
       await _firestoreUserService.saveUser(_currentUser);
     } catch (e) {
-      debugPrint('[AuthProvider] Failed to save updated user profile to Firestore: $e');
+      debugPrint(
+        '[AuthProvider] Failed to save updated user profile to Firestore: $e',
+      );
     }
     notifyListeners();
   }
 
   void incrementRidesCount() {
-    _currentUser = _currentUser.copyWith(totalRides: _currentUser.totalRides + 1);
+    _currentUser = _currentUser.copyWith(
+      totalRides: _currentUser.totalRides + 1,
+    );
     notifyListeners();
   }
 

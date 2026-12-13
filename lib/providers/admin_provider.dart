@@ -202,6 +202,31 @@ class AdminProvider extends ChangeNotifier {
     }
   }
 
+  /// Manually verifies or rejects a specific driver document (`CNIC_FRONT`,
+  /// `CNIC_BACK`, `DRIVING_LICENSE`, etc.), stamping `MANUAL_ADMIN`.
+  Future<bool> adminManualVerifyDocument({
+    required String driverId,
+    required DriverDocumentType type,
+    required bool approve,
+    String? rejectionReason,
+  }) async {
+    try {
+      final ok = await _driverService.adminManualVerifyDocument(
+        driverId: driverId,
+        type: type,
+        approve: approve,
+        rejectionReason: rejectionReason,
+      );
+      if (ok) {
+        notifyListeners();
+      }
+      return ok;
+    } catch (e) {
+      debugPrint('[AdminProvider] adminManualVerifyDocument failed: $e');
+      return false;
+    }
+  }
+
   /// Fetches uploaded driver documents and AI inspection results for admin inspection.
   Future<List<DriverDocumentModel>> fetchDriverDocuments(String driverId) async {
     if (Firebase.apps.isEmpty) return [];

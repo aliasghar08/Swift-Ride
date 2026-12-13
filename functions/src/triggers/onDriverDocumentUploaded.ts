@@ -1,8 +1,9 @@
 import { onObjectFinalized } from 'firebase-functions/v2/storage';
 import { getStorage } from 'firebase-admin/storage';
+import { db } from '../config/firebase';
 import { APP_CONSTANTS } from '../config/constants';
 import { logger } from '../config/ai';
-import { normalizeDocType } from '../modules/ai/documentSchemas';
+import { normalizeDocType, toFirestoreDocId } from '../modules/ai/documentSchemas';
 import { verifyAndPersistDriverDocument } from '../modules/ai/verifyDriverDocument';
 
 /**
@@ -50,8 +51,22 @@ export const onDriverDocumentUploaded = onObjectFinalized(
     }
 
     const docType = normalizeDocType(docTypeInput);
+    const firestoreDocId = toFirestoreDocId(docType);
 
     try {
+      const driverRef = db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).doc(driverId);
+      const [driverSnap, docSnap] = await Promise.all([
+        driverRef.get(),
+        driverRef.collection('documents').doc(firestoreDocId).get(),
+      ]);
+      if (
+        (docSnap.data()?.verificationMode === 'MANUAL_ADMIN' && docSnap.data()?.isVerified === true) ||
+        (driverSnap.data()?.verificationMode === 'MANUAL_ADMIN' && driverSnap.data()?.isVerified === true)
+      ) {
+        logger.info({ driverId, firestoreDocId, objectPath }, 'Skipping Storage trigger: MANUAL_ADMIN override active');
+        return;
+      }
+
       const bucket = getStorage().bucket(event.data.bucket);
       const [buffer] = await bucket.file(objectPath).download();
       const imageBase64 = buffer.toString('base64');

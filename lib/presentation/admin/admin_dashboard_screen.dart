@@ -705,6 +705,38 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         ),
                       ),
                     ),
+                    if (!isVerified)
+                      SizedBox(
+                        height: layout.touchTarget(38),
+                        child: ElevatedButton.icon(
+                          onPressed: () async {
+                            final ok = await adminProv.verifyDriver(
+                              driver.userId,
+                              true,
+                              notes: 'Manually verified by admin',
+                            );
+                            if (layout.context.mounted) {
+                              ScaffoldMessenger.of(layout.context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    ok
+                                        ? 'Driver manually verified (MANUAL_ADMIN).'
+                                        : 'Failed to verify driver.',
+                                  ),
+                                  backgroundColor: ok ? AppTheme.emeraldGreen : AppTheme.sunsetCoral,
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.verified_user_rounded, size: 14),
+                          label: const Text('Manually Verify', style: TextStyle(fontSize: 12)),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.emeraldGreen,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                          ),
+                        ),
+                      ),
                   ],
                 );
               },
@@ -990,16 +1022,99 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                           children: [
                                             if (doc.extractedFields.fullName != null)
                                               _buildDocDetail('Name', doc.extractedFields.fullName!),
+                                            if (doc.extractedFields.fatherName != null)
+                                              _buildDocDetail('Father Name', doc.extractedFields.fatherName!),
                                             if (doc.extractedFields.idNumber != null)
                                               _buildDocDetail('Doc / CNIC #', doc.extractedFields.idNumber!),
                                             if (doc.extractedFields.expiryDate != null)
                                               _buildDocDetail('Expiry Date', doc.extractedFields.expiryDate!),
+                                            if (doc.extractedFields.address != null)
+                                              _buildDocDetail('Address', doc.extractedFields.address!),
                                             if (doc.extractedFields.vehiclePlate != null)
                                               _buildDocDetail('Plate #', doc.extractedFields.vehiclePlate!),
                                           ],
                                         ),
                                       ),
                                     ],
+                                    const SizedBox(height: 10),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: ElevatedButton.icon(
+                                            onPressed: () async {
+                                              final ok = await adminProv.adminManualVerifyDocument(
+                                                driverId: driver.userId,
+                                                type: doc.type,
+                                                approve: true,
+                                              );
+                                              if (ctx.mounted) {
+                                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      ok
+                                                          ? '${doc.type.displayName} manually verified.'
+                                                          : 'Failed to verify ${doc.type.displayName}.',
+                                                    ),
+                                                    backgroundColor: ok
+                                                        ? AppTheme.emeraldGreen
+                                                        : AppTheme.sunsetCoral,
+                                                  ),
+                                                );
+                                                if (ok) Navigator.of(ctx).pop();
+                                              }
+                                            },
+                                            icon: const Icon(Icons.check_circle_outline, size: 15),
+                                            label: Text(
+                                              (doc.type == DriverDocumentType.cnicFront ||
+                                                      doc.type == DriverDocumentType.cnicBack)
+                                                  ? 'Manually Verify CNIC'
+                                                  : 'Manually Verify',
+                                              style: const TextStyle(fontSize: 12),
+                                            ),
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: AppTheme.emeraldGreen,
+                                              foregroundColor: Colors.white,
+                                              padding: const EdgeInsets.symmetric(vertical: 8),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: OutlinedButton.icon(
+                                            onPressed: () async {
+                                              final ok = await adminProv.adminManualVerifyDocument(
+                                                driverId: driver.userId,
+                                                type: doc.type,
+                                                approve: false,
+                                                rejectionReason: 'Rejected by admin during review.',
+                                              );
+                                              if (ctx.mounted) {
+                                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      ok
+                                                          ? '${doc.type.displayName} rejected.'
+                                                          : 'Failed to reject ${doc.type.displayName}.',
+                                                    ),
+                                                    backgroundColor: AppTheme.sunsetCoral,
+                                                  ),
+                                                );
+                                                if (ok) Navigator.of(ctx).pop();
+                                              }
+                                            },
+                                            icon: const Icon(Icons.cancel_outlined, size: 15),
+                                            label: const Text('Reject', style: TextStyle(fontSize: 12)),
+                                            style: OutlinedButton.styleFrom(
+                                              foregroundColor: AppTheme.sunsetCoral,
+                                              side: BorderSide(
+                                                color: AppTheme.sunsetCoral.withValues(alpha: 0.5),
+                                              ),
+                                              padding: const EdgeInsets.symmetric(vertical: 8),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ],
                                 ),
                               );

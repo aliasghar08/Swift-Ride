@@ -53,6 +53,7 @@ export { triggerSos, resolveSos, shareTrip, getSharedTrip } from './modules/safe
 export {
   getDashboardStats,
   verifyDriver,
+  manualVerifyDriverDocument,
   getAdminRides,
   getDriverDocuments,
   runAutonomousVerificationSweep,
@@ -90,6 +91,7 @@ export {
   weeklyMaintenanceSchedule,
   routeOptimizer,
   verifyDriverDocument,
+  saveEditedCnicDetails,
   getCaptainCoPilotAdvice,
 } from './modules/ai';
 

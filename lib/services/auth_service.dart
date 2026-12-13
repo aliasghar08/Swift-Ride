@@ -1,15 +1,23 @@
 import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
 import '../domain/models/user_model.dart';
 import '../domain/models/user_role.dart';
 import 'firestore/firestore_user_service.dart';
 import 'native/cloud_functions_client.dart';
 import 'native/native_storage_service.dart';
 
-enum SocialSessionAction { keepCurrent, restoredSession, needsPhoneVerification }
+typedef JsonMap = Map<String, dynamic>;
+
+enum SocialSessionAction {
+  keepCurrent,
+  restoredSession,
+  needsPhoneVerification,
+}
 
 class SocialSessionResult {
   final SocialSessionAction action;
@@ -38,7 +46,8 @@ class AuthService {
   /// User-facing SMS failure message. Only mentions Apple sign-in on Apple
   /// platforms, since Sign in with Apple is not offered on Android.
   static String get smsUnavailableMessage {
-    final isApplePlatform = !kIsWeb &&
+    final isApplePlatform =
+        !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.iOS ||
             defaultTargetPlatform == TargetPlatform.macOS);
     final alternatives = isApplePlatform ? 'Google or Apple' : 'Google';
@@ -143,16 +152,26 @@ class AuthService {
   }) async {
     final auth = _auth;
     if (auth == null) {
-      debugPrint('[AuthService] Firebase unavailable: simulating OTP for test environment');
+      debugPrint(
+        '[AuthService] Firebase unavailable: simulating OTP for test environment',
+      );
       await Future.delayed(const Duration(milliseconds: 300));
-      onCodeSent('mock_verification_id_${DateTime.now().millisecondsSinceEpoch}', 123456);
+      onCodeSent(
+        'mock_verification_id_${DateTime.now().millisecondsSinceEpoch}',
+        123456,
+      );
       return;
     }
 
     if (kDebugMode && isReviewerDemoNumber(phoneNumber)) {
-      debugPrint('[AuthService] Reviewer demo number detected ($phoneNumber): issuing instant OTP challenge.');
+      debugPrint(
+        '[AuthService] Reviewer demo number detected ($phoneNumber): issuing instant OTP challenge.',
+      );
       await Future.delayed(const Duration(milliseconds: 250));
-      onCodeSent('reviewer_demo_${DateTime.now().millisecondsSinceEpoch}', 123456);
+      onCodeSent(
+        'reviewer_demo_${DateTime.now().millisecondsSinceEpoch}',
+        123456,
+      );
       return;
     }
 
@@ -160,7 +179,8 @@ class AuthService {
       // In release builds, ensure app verification / reCAPTCHA safety checks are strictly enforced
       try {
         await auth.setSettings(
-          appVerificationDisabledForTesting: !kReleaseMode && NativeStorageService.isTestEnvironment,
+          appVerificationDisabledForTesting:
+              !kReleaseMode && NativeStorageService.isTestEnvironment,
         );
       } catch (_) {}
 
@@ -170,20 +190,23 @@ class AuthService {
         forceResendingToken: forceResendingToken,
         verificationCompleted: (PhoneAuthCredential credential) async {
           debugPrint('[AuthService] Auto-verification completed.');
-          unawaited(registerTrustedDevice(phoneNumber));
           if (onAutoVerified != null) {
             onAutoVerified(credential);
           } else {
             try {
               await auth.signInWithCredential(credential);
+              await registerTrustedDevice(phoneNumber);
             } catch (e) {
               onError(e.toString());
             }
           }
         },
         verificationFailed: (FirebaseAuthException e) {
-          debugPrint('[AuthService] Phone verification failed: [${e.code}] ${e.message}');
-          if (e.code == 'invalid-phone-number' || e.code == 'missing-phone-number') {
+          debugPrint(
+            '[AuthService] Phone verification failed: [${e.code}] ${e.message}',
+          );
+          if (e.code == 'invalid-phone-number' ||
+              e.code == 'missing-phone-number') {
             onError(
               'The phone number format is invalid. Please enter a valid 10-digit number (e.g. 300 1234567).',
             );
@@ -192,14 +215,12 @@ class AuthService {
           if (e.code == 'unknown' ||
               (e.message?.contains('39') == true) ||
               (e.message?.contains('17499') == true)) {
-            onError(
-              smsUnavailableMessage,
-            );
+            onError(smsUnavailableMessage);
             return;
           }
-          if (kDebugMode) {
+          if (kDebugMode && isReviewerDemoNumber(phoneNumber)) {
             debugPrint(
-              '[AuthService] Emulator/debug fallback activated for $phoneNumber after [${e.code}]',
+              '[AuthService] Demo fallback activated for $phoneNumber after [${e.code}]',
             );
             onCodeSent(
               'sim_otp_${DateTime.now().millisecondsSinceEpoch}',
@@ -207,7 +228,8 @@ class AuthService {
             );
             return;
           }
-          String message = '[${e.code}] ${e.message ?? 'Phone verification failed.'}';
+          String message =
+              '[${e.code}] ${e.message ?? 'Phone verification failed.'}';
           if (e.code == 'too-many-requests') {
             message = 'Too many requests sent. Please wait a minute before requesting a new code.';
           } else if (e.code == 'quota-exceeded') {
@@ -222,25 +244,31 @@ class AuthService {
           onError(message);
         },
         codeSent: (String verificationId, int? resendToken) {
-          debugPrint('[AuthService] OTP code sent successfully. Verification ID: $verificationId');
+          debugPrint(
+            '[AuthService] OTP code sent successfully. Verification ID: $verificationId',
+          );
           onCodeSent(verificationId, resendToken);
         },
         codeAutoRetrievalTimeout: (String verificationId) {
-          debugPrint('[AuthService] SMS code auto-retrieval timed out for: $verificationId');
+          debugPrint(
+            '[AuthService] SMS code auto-retrieval timed out for: $verificationId',
+          );
           onAutoRetrievalTimeout?.call(verificationId);
         },
       );
     } catch (e) {
       debugPrint('[AuthService] Caught verifyPhoneNumber exception: $e');
       final errStr = e.toString();
-      if (errStr.contains('39') || errStr.contains('17499') || errStr.contains('Error code:39')) {
-        onError(
-          smsUnavailableMessage,
-        );
+      if (errStr.contains('39') ||
+          errStr.contains('17499') ||
+          errStr.contains('Error code:39')) {
+        onError(smsUnavailableMessage);
         return;
       }
       if (kDebugMode && isReviewerDemoNumber(phoneNumber)) {
-        debugPrint('[AuthService] Fallback activated for demo/test number: $phoneNumber');
+        debugPrint(
+          '[AuthService] Fallback activated for demo/test number: $phoneNumber',
+        );
         onCodeSent('sim_otp_${DateTime.now().millisecondsSinceEpoch}', 123456);
         return;
       }
@@ -257,21 +285,26 @@ class AuthService {
   }) async {
     final auth = _auth;
     if (auth == null) {
-      if ((verificationId.startsWith('reviewer_demo_') && smsCode.trim() != '123456') ||
+      if ((verificationId.startsWith('reviewer_demo_') &&
+              smsCode.trim() != '123456') ||
           smsCode.trim() == '000000') {
         throw FirebaseAuthException(
           code: 'invalid-verification-code',
           message: 'Incorrect 6-digit verification code. Please check your SMS and try again.',
         );
       }
-      debugPrint('[AuthService] Firebase uninitialized: Mocking successful sign-in');
+      debugPrint(
+        '[AuthService] Firebase uninitialized: Mocking successful sign-in',
+      );
       return null;
     }
 
     // Handle designated App Store Reviewer demo verification IDs or debug test IDs.
     // In profile/release builds (!kDebugMode), 123456 OTP fallback is strictly disabled.
-    final isReviewerDemo = kDebugMode && verificationId.startsWith('reviewer_demo_');
-    final isSimTest = kDebugMode &&
+    final isReviewerDemo =
+        kDebugMode && verificationId.startsWith('reviewer_demo_');
+    final isSimTest =
+        kDebugMode &&
         (verificationId == 'SIMULATOR_TEST_VERIFICATION_ID' ||
             verificationId.startsWith('sim_') ||
             verificationId.startsWith('mock_'));
@@ -281,26 +314,28 @@ class AuthService {
       if (smsCode.trim() != '123456') {
         throw FirebaseAuthException(
           code: 'invalid-verification-code',
-          message: 'Invalid verification code. For demo accounts, enter 123456.',
+          message:
+              'Invalid verification code. For demo accounts, enter 123456.',
         );
       }
       if (phoneNumber != null && phoneNumber.isNotEmpty) {
         try {
-          final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+          final res = await CloudFunctionsClient.instance.call<JsonMap>(
             'signInDemoUser',
-            {
-              'phoneNumber': phoneNumber,
-              'otp': smsCode.trim(),
-            },
+            {'phoneNumber': phoneNumber, 'otp': smsCode.trim()},
           );
           final customToken = res['customToken'] as String?;
           if (customToken != null && customToken.isNotEmpty) {
             final cred = await auth.signInWithCustomToken(customToken);
-            debugPrint('[AuthService] Demo session signed in via custom token: ${cred.user?.uid}');
+            debugPrint(
+              '[AuthService] Demo session signed in via custom token: ${cred.user?.uid}',
+            );
             return cred;
           }
         } catch (e) {
-          debugPrint('[AuthService] signInDemoUser custom token failed, trying email/password fallback: $e');
+          debugPrint(
+            '[AuthService] signInDemoUser custom token failed, trying email/password fallback: $e',
+          );
           final digits = phoneNumber.replaceAll(RegExp(r'\D'), '');
           if (digits.isNotEmpty) {
             final demoEmail = 'demo_$digits@swiftride.test';
@@ -310,25 +345,36 @@ class AuthService {
                 email: demoEmail,
                 password: demoPass,
               );
-              debugPrint('[AuthService] Demo session signed in via email fallback: ${cred.user?.uid}');
+              debugPrint(
+                '[AuthService] Demo session signed in via email fallback: ${cred.user?.uid}',
+              );
               return cred;
             } on FirebaseAuthException catch (authErr) {
-              if (authErr.code == 'user-not-found' || authErr.code == 'invalid-credential') {
+              if (authErr.code == 'user-not-found' ||
+                  authErr.code == 'invalid-credential') {
                 try {
                   final cred = await auth.createUserWithEmailAndPassword(
                     email: demoEmail,
                     password: demoPass,
                   );
-                  debugPrint('[AuthService] Demo account created via email fallback: ${cred.user?.uid}');
+                  debugPrint(
+                    '[AuthService] Demo account created via email fallback: ${cred.user?.uid}',
+                  );
                   return cred;
                 } catch (createErr) {
-                  debugPrint('[AuthService] Demo email fallback create failed: $createErr');
+                  debugPrint(
+                    '[AuthService] Demo email fallback create failed: $createErr',
+                  );
                 }
               } else {
-                debugPrint('[AuthService] Demo email fallback sign-in failed: [${authErr.code}] ${authErr.message}');
+                debugPrint(
+                  '[AuthService] Demo email fallback sign-in failed: [${authErr.code}] ${authErr.message}',
+                );
               }
             } catch (fallbackErr) {
-              debugPrint('[AuthService] Demo email fallback error: $fallbackErr');
+              debugPrint(
+                '[AuthService] Demo email fallback error: $fallbackErr',
+              );
             }
           }
         }
@@ -346,8 +392,14 @@ class AuthService {
       final current = auth.currentUser;
       if (current != null && current.isAnonymous) {
         try {
-          debugPrint('[AuthService] Linking anonymous session with phone credential...');
-          return await current.linkWithCredential(credential);
+          debugPrint(
+            '[AuthService] Linking anonymous session with phone credential...',
+          );
+          final linkedCred = await current.linkWithCredential(credential);
+          if (phoneNumber != null && phoneNumber.isNotEmpty) {
+            await registerTrustedDevice(phoneNumber);
+          }
+          return linkedCred;
         } catch (linkError) {
           debugPrint(
             '[AuthService] linkWithCredential error, falling back to signInWithCredential: $linkError',
@@ -357,24 +409,25 @@ class AuthService {
 
       final userCred = await auth.signInWithCredential(credential);
       if (phoneNumber != null && phoneNumber.isNotEmpty) {
-        unawaited(registerTrustedDevice(phoneNumber));
+        await registerTrustedDevice(phoneNumber);
       }
       return userCred;
     } on FirebaseAuthException catch (e) {
-      debugPrint('[AuthService] OTP verification failed: [${e.code}] ${e.message}');
+      debugPrint(
+        '[AuthService] OTP verification failed: [${e.code}] ${e.message}',
+      );
       rethrow;
     }
   }
 
   /// Signs in directly with a [PhoneAuthCredential] (e.g. from auto-retrieval).
-  Future<UserCredential?> signInWithCredential(PhoneAuthCredential credential) async {
+  Future<UserCredential?> signInWithCredential(
+    PhoneAuthCredential credential,
+  ) async {
     final auth = _auth;
     if (auth == null) return null;
     return await auth.signInWithCredential(credential);
   }
-
-  /// Signs in or registers user profile in Firestore after successful phone verification.
-  /// Calls Cloud Functions to mint cryptographic custom claims on the user's ID token.
 
   /// Direct wrapper for verifyPhoneNumber matching standard Firebase Phone Auth signatures
   Future<void> verifyPhoneNumber({
@@ -388,7 +441,9 @@ class AuthService {
       phoneNumber: phoneNumber,
       verificationToken: verificationToken,
       onCodeSent: (vId, _) => onCodeSent(vId),
-      onError: (errMsg) => onError(FirebaseAuthException(code: 'verification-failed', message: errMsg)),
+      onError: (errMsg) => onError(
+        FirebaseAuthException(code: 'verification-failed', message: errMsg),
+      ),
       onAutoVerified: verificationCompleted,
     );
   }
@@ -410,7 +465,8 @@ class AuthService {
   Future<void> registerTrustedDevice(String phoneNumber) async {
     try {
       final auth = _auth;
-      final phone = (auth?.currentUser?.phoneNumber != null &&
+      final phone =
+          (auth?.currentUser?.phoneNumber != null &&
               auth!.currentUser!.phoneNumber!.isNotEmpty)
           ? auth.currentUser!.phoneNumber!
           : phoneNumber;
@@ -425,21 +481,23 @@ class AuthService {
 
       await _storage.setString(keyLastVerifiedPhone, phone);
 
-      if (Firebase.apps.isNotEmpty) {
-        final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+      if (Firebase.apps.isNotEmpty && auth?.currentUser != null) {
+        await auth!.currentUser!.getIdToken(true);
+        final res = await CloudFunctionsClient.instance.call<JsonMap>(
           'registerTrustedDevice',
           {
             'deviceId': deviceId,
             'platform': kIsWeb ? 'web' : defaultTargetPlatform.name,
           },
           const Duration(seconds: 20),
-          'asia-south1',
         );
 
         final rawToken = res['deviceTrustToken'] as String?;
         if (rawToken != null && rawToken.isNotEmpty) {
           await _storage.setString(keyDeviceTrustToken, rawToken);
-          debugPrint('[AuthService] Registered trusted device token successfully.');
+          debugPrint(
+            '[AuthService] Registered trusted device token successfully.',
+          );
         }
       }
     } catch (e) {
@@ -464,14 +522,15 @@ class AuthService {
       final deviceId = await _storage.getString(keyTrustedDeviceId);
       final deviceTrustToken = await _storage.getString(keyDeviceTrustToken);
 
-      final phone = (auth.currentUser?.phoneNumber != null &&
+      final phone =
+          (auth.currentUser?.phoneNumber != null &&
               auth.currentUser!.phoneNumber!.isNotEmpty)
           ? auth.currentUser!.phoneNumber!
           : (candidatePhone != null && candidatePhone.trim().isNotEmpty
-              ? candidatePhone.trim()
-              : (storedPhone ?? ''));
+                ? candidatePhone.trim()
+                : (storedPhone ?? ''));
 
-      final data = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+      final data = await CloudFunctionsClient.instance.call<JsonMap>(
         'resolveSocialSession',
         {
           if (phone.isNotEmpty) 'phoneNumber': phone,
@@ -481,14 +540,15 @@ class AuthService {
           'provider': provider,
         },
         const Duration(seconds: 20),
-        'asia-south1',
       );
       final action = data['action'] as String?;
 
       if (action == 'RESTORE_SESSION') {
         final customToken = data['customToken'] as String;
         final targetUid = data['targetUid'] as String;
-        debugPrint('[AuthService] resolveSocialSession: restoring previous session for target UID $targetUid');
+        debugPrint(
+          '[AuthService] resolveSocialSession: restoring previous session for target UID $targetUid',
+        );
 
         await auth.signInWithCustomToken(customToken);
 
@@ -536,18 +596,29 @@ class AuthService {
     String? fullName,
     String? candidatePhone,
   }) async {
-    final role = selectedRole.toLowerCase() == 'driver' ? UserRole.driver : UserRole.passenger;
+    final role = selectedRole.toLowerCase() == 'driver'
+        ? UserRole.driver
+        : UserRole.passenger;
     final auth = _auth;
 
     if (auth == null) {
-      debugPrint('[AuthService] Firebase uninitialized: Simulating Google sign-in');
-      final effectivePhone = candidatePhone ?? await _storage.getString(keyLastVerifiedPhone) ?? '';
+      debugPrint(
+        '[AuthService] Firebase uninitialized: Simulating Google sign-in',
+      );
+      final effectivePhone =
+          candidatePhone ??
+          await _storage.getString(keyLastVerifiedPhone) ??
+          '';
       if (effectivePhone.isNotEmpty) {
         final existing = await _userService.getUserByPhone(effectivePhone);
         if (existing != null) {
           final merged = existing.copyWith(
             email: existing.email ?? 'rider.google@swiftride.pk',
-            linkedProviders: {...existing.linkedProviders, 'google', 'phone'}.toList(),
+            linkedProviders: {
+              ...existing.linkedProviders,
+              'google',
+              'phone',
+            }.toList(),
           );
           await _userService.saveUser(merged);
           return merged;
@@ -556,7 +627,9 @@ class AuthService {
 
       final mockUser = AppUser(
         id: 'google_user_${DateTime.now().millisecondsSinceEpoch}',
-        fullName: fullName?.trim().isNotEmpty == true ? fullName!.trim() : 'Google Passenger',
+        fullName: fullName?.trim().isNotEmpty == true
+            ? fullName!.trim()
+            : 'Google Passenger',
         email: 'rider.google@swiftride.pk',
         phone: effectivePhone,
         role: role,
@@ -572,7 +645,9 @@ class AuthService {
 
     try {
       const authChannel = MethodChannel('com.dartnexuslab.swiftride/auth');
-      final googleData = await authChannel.invokeMapMethod<String, dynamic>('signInWithGoogle');
+      final googleData = await authChannel.invokeMapMethod<String, dynamic>(
+        'signInWithGoogle',
+      );
       if (googleData == null) {
         debugPrint('[AuthService] Google Sign-In cancelled by user');
         return null;
@@ -585,10 +660,14 @@ class AuthService {
       final googlePhotoUrl = googleData['photoUrl']?.toString();
 
       if (idToken == null || idToken.isEmpty) {
-        debugPrint('[AuthService] Google Sign-In warning: idToken is null/empty.');
+        debugPrint(
+          '[AuthService] Google Sign-In warning: idToken is null/empty.',
+        );
       }
       final OAuthCredential credential = GoogleAuthProvider.credential(
-        accessToken: (accessToken != null && accessToken.isNotEmpty) ? accessToken : null,
+        accessToken: (accessToken != null && accessToken.isNotEmpty)
+            ? accessToken
+            : null,
         idToken: idToken,
       );
 
@@ -604,52 +683,81 @@ class AuthService {
       );
       _lastSocialSessionResult = sessionResult;
 
-      if (sessionResult.action == SocialSessionAction.restoredSession && sessionResult.user != null) {
-        debugPrint('[AuthService] Successfully restored existing session for user: ${sessionResult.user?.id}');
+      if (sessionResult.action == SocialSessionAction.restoredSession &&
+          sessionResult.user != null) {
+        debugPrint(
+          '[AuthService] Successfully restored existing session for user: ${sessionResult.user?.id}',
+        );
         return sessionResult.user;
       }
 
       final resolvedName = (fullName != null && fullName.trim().isNotEmpty)
           ? fullName.trim()
-          : (firebaseUser.displayName != null && firebaseUser.displayName!.isNotEmpty
-              ? firebaseUser.displayName!
-              : (googleDisplayName != null && googleDisplayName.isNotEmpty
-                  ? googleDisplayName
-                  : (firebaseUser.email != null && firebaseUser.email!.contains('@')
-                      ? firebaseUser.email!.split('@').first
-                      : 'Google User')));
+          : (firebaseUser.displayName != null &&
+                    firebaseUser.displayName!.isNotEmpty
+                ? firebaseUser.displayName!
+                : (googleDisplayName != null && googleDisplayName.isNotEmpty
+                      ? googleDisplayName
+                      : (firebaseUser.email != null &&
+                                firebaseUser.email!.contains('@')
+                            ? firebaseUser.email!.split('@').first
+                            : 'Google User')));
 
-      final resolvedPhone = sessionResult.phoneNumber ?? firebaseUser.phoneNumber ?? candidatePhone ?? '';
+      final resolvedPhone =
+          sessionResult.phoneNumber ??
+          firebaseUser.phoneNumber ??
+          candidatePhone ??
+          '';
 
       return await syncUserProfile(
         uid: firebaseUser.uid,
         phone: resolvedPhone,
         fullName: resolvedName,
-        email: firebaseUser.email ?? (googleEmail != null && googleEmail.isNotEmpty ? googleEmail : null),
-        photoUrl: firebaseUser.photoURL ?? (googlePhotoUrl != null && googlePhotoUrl.isNotEmpty ? googlePhotoUrl : null),
+        email:
+            firebaseUser.email ??
+            (googleEmail != null && googleEmail.isNotEmpty
+                ? googleEmail
+                : null),
+        photoUrl:
+            firebaseUser.photoURL ??
+            (googlePhotoUrl != null && googlePhotoUrl.isNotEmpty
+                ? googlePhotoUrl
+                : null),
         authProvider: 'google',
         defaultRole: role,
       );
     } on PlatformException catch (e) {
-      debugPrint('[AuthService] PlatformException during Google Sign-In: code=${e.code}, message=${e.message}, details=${e.details}');
+      debugPrint(
+        '[AuthService] PlatformException during Google Sign-In: code=${e.code}, message=${e.message}, details=${e.details}',
+      );
       final code = e.code.toLowerCase();
       final msg = (e.message ?? '').toLowerCase();
-      if (code.contains('cancel') || msg.contains('cancel') || code == 'sign_in_canceled') {
+      if (code.contains('cancel') ||
+          msg.contains('cancel') ||
+          code == 'sign_in_canceled') {
         debugPrint('[AuthService] Google Sign-In cancelled by user');
         return null;
       }
       rethrow;
     } on FirebaseAuthException catch (e) {
-      debugPrint('[AuthService] FirebaseAuthException during Google Sign-In: code=${e.code}, message=${e.message}');
-      if (e.code == 'canceled' || e.code == 'popup-closed-by-user' || e.code.contains('cancel')) {
-        debugPrint('[AuthService] Google Sign-In dismissed/canceled: [${e.code}]');
+      debugPrint(
+        '[AuthService] FirebaseAuthException during Google Sign-In: code=${e.code}, message=${e.message}',
+      );
+      if (e.code == 'canceled' ||
+          e.code == 'popup-closed-by-user' ||
+          e.code.contains('cancel')) {
+        debugPrint(
+          '[AuthService] Google Sign-In dismissed/canceled: [${e.code}]',
+        );
         return null;
       }
       rethrow;
     } catch (e) {
       debugPrint('[AuthService] Unexpected error during Google Sign-In: $e');
       final errStr = e.toString().toLowerCase();
-      if (errStr.contains('canceled') || errStr.contains('cancelled') || errStr.contains('sign_in_canceled')) {
+      if (errStr.contains('canceled') ||
+          errStr.contains('cancelled') ||
+          errStr.contains('sign_in_canceled')) {
         debugPrint('[AuthService] Google Sign-In user cancelled');
         return null;
       }
@@ -665,18 +773,29 @@ class AuthService {
     String? fullName,
     String? candidatePhone,
   }) async {
-    final role = selectedRole.toLowerCase() == 'driver' ? UserRole.driver : UserRole.passenger;
+    final role = selectedRole.toLowerCase() == 'driver'
+        ? UserRole.driver
+        : UserRole.passenger;
     final auth = _auth;
 
     if (auth == null) {
-      debugPrint('[AuthService] Firebase uninitialized: Simulating Apple sign-in');
-      final effectivePhone = candidatePhone ?? await _storage.getString(keyLastVerifiedPhone) ?? '';
+      debugPrint(
+        '[AuthService] Firebase uninitialized: Simulating Apple sign-in',
+      );
+      final effectivePhone =
+          candidatePhone ??
+          await _storage.getString(keyLastVerifiedPhone) ??
+          '';
       if (effectivePhone.isNotEmpty) {
         final existing = await _userService.getUserByPhone(effectivePhone);
         if (existing != null) {
           final merged = existing.copyWith(
             email: existing.email ?? 'rider.apple@swiftride.pk',
-            linkedProviders: {...existing.linkedProviders, 'apple', 'phone'}.toList(),
+            linkedProviders: {
+              ...existing.linkedProviders,
+              'apple',
+              'phone',
+            }.toList(),
           );
           await _userService.saveUser(merged);
           return merged;
@@ -685,7 +804,9 @@ class AuthService {
 
       final mockUser = AppUser(
         id: 'apple_user_${DateTime.now().millisecondsSinceEpoch}',
-        fullName: fullName?.trim().isNotEmpty == true ? fullName!.trim() : 'Apple Passenger',
+        fullName: fullName?.trim().isNotEmpty == true
+            ? fullName!.trim()
+            : 'Apple Passenger',
         email: 'rider.apple@swiftride.pk',
         phone: effectivePhone,
         role: role,
@@ -715,20 +836,29 @@ class AuthService {
       );
       _lastSocialSessionResult = sessionResult;
 
-      if (sessionResult.action == SocialSessionAction.restoredSession && sessionResult.user != null) {
-        debugPrint('[AuthService] Successfully restored existing session for user: ${sessionResult.user?.id}');
+      if (sessionResult.action == SocialSessionAction.restoredSession &&
+          sessionResult.user != null) {
+        debugPrint(
+          '[AuthService] Successfully restored existing session for user: ${sessionResult.user?.id}',
+        );
         return sessionResult.user;
       }
 
       final resolvedName = (fullName != null && fullName.trim().isNotEmpty)
           ? fullName.trim()
-          : (firebaseUser.displayName != null && firebaseUser.displayName!.isNotEmpty
-              ? firebaseUser.displayName!
-              : (firebaseUser.email != null && firebaseUser.email!.contains('@')
-                  ? firebaseUser.email!.split('@').first
-                  : 'Apple User'));
+          : (firebaseUser.displayName != null &&
+                    firebaseUser.displayName!.isNotEmpty
+                ? firebaseUser.displayName!
+                : (firebaseUser.email != null &&
+                          firebaseUser.email!.contains('@')
+                      ? firebaseUser.email!.split('@').first
+                      : 'Apple User'));
 
-      final resolvedPhone = sessionResult.phoneNumber ?? firebaseUser.phoneNumber ?? candidatePhone ?? '';
+      final resolvedPhone =
+          sessionResult.phoneNumber ??
+          firebaseUser.phoneNumber ??
+          candidatePhone ??
+          '';
 
       return await syncUserProfile(
         uid: firebaseUser.uid,
@@ -767,7 +897,8 @@ class AuthService {
     UserRole defaultRole = UserRole.passenger,
   }) async {
     final trimmedName = fullName?.trim();
-    final hasExplicitName = trimmedName != null &&
+    final hasExplicitName =
+        trimmedName != null &&
         trimmedName.isNotEmpty &&
         trimmedName != 'Guest User' &&
         trimmedName != 'SwiftRide User';
@@ -785,16 +916,19 @@ class AuthService {
       final resolvedName = hasExplicitName
           ? trimmedName
           : (existingUser.fullName.isNotEmpty &&
-                  existingUser.fullName != 'Guest User'
-              ? existingUser.fullName
-              : (trimmedName != null && trimmedName.isNotEmpty
-                  ? trimmedName
-                  : 'SwiftRide User'));
-      final resolvedPhone =
-          normalizedPhone.isNotEmpty ? normalizedPhone : existingUser.phone;
-      final resolvedEmail =
-          hasExplicitEmail ? trimmedEmail : existingUser.email;
-      final becameDriver = existingUser.hasBeenOnlineAsDriver ||
+                    existingUser.fullName != 'Guest User'
+                ? existingUser.fullName
+                : (trimmedName != null && trimmedName.isNotEmpty
+                      ? trimmedName
+                      : 'SwiftRide User'));
+      final resolvedPhone = normalizedPhone.isNotEmpty
+          ? normalizedPhone
+          : existingUser.phone;
+      final resolvedEmail = hasExplicitEmail
+          ? trimmedEmail
+          : existingUser.email;
+      final becameDriver =
+          existingUser.hasBeenOnlineAsDriver ||
           existingUser.role == UserRole.driver ||
           existingUser.role == UserRole.both ||
           defaultRole == UserRole.driver ||
@@ -804,7 +938,8 @@ class AuthService {
           : (becameDriver ? UserRole.both : defaultRole);
 
       final currentLinked = existingUser.linkedProviders.toSet();
-      if (authProvider != null && authProvider.isNotEmpty) currentLinked.add(authProvider);
+      if (authProvider != null && authProvider.isNotEmpty)
+        currentLinked.add(authProvider);
       if (resolvedPhone.isNotEmpty) currentLinked.add('phone');
 
       final updatedExisting = existingUser.copyWith(
@@ -888,7 +1023,7 @@ class AuthService {
   }
 
   /// Reads custom claims (e.g. role, admin) from the Firebase ID token.
-  Future<Map<String, dynamic>> fetchCustomClaims() async {
+  Future<JsonMap> fetchCustomClaims() async {
     final user = currentFirebaseUser;
     if (user == null) return {};
 
@@ -906,14 +1041,20 @@ class AuthService {
     try {
       final user = currentFirebaseUser;
       if (user != null) {
-        final isGoogleUser = user.providerData
-            .any((p) => p.providerId == 'google.com');
+        final isGoogleUser = user.providerData.any(
+          (p) => p.providerId == 'google.com',
+        );
         if (isGoogleUser) {
           try {
-            const authChannel = MethodChannel('com.dartnexuslab.swiftride/auth');
+            const authChannel = MethodChannel(
+              'com.dartnexuslab.swiftride/auth',
+            );
             await authChannel
                 .invokeMethod('signOutGoogle')
-                .timeout(const Duration(milliseconds: 300), onTimeout: () => null);
+                .timeout(
+                  const Duration(milliseconds: 300),
+                  onTimeout: () => null,
+                );
           } catch (_) {}
         }
       }
@@ -939,7 +1080,9 @@ class AuthService {
       try {
         await _userService.deleteUser(uid);
       } catch (e) {
-        debugPrint('[AuthService] Error deleting Firestore document for $uid: $e');
+        debugPrint(
+          '[AuthService] Error deleting Firestore document for $uid: $e',
+        );
       }
 
       // 2. Invoke server-side deletion Cloud Function if registered
@@ -958,9 +1101,13 @@ class AuthService {
       if (user != null) {
         try {
           await user.delete();
-          debugPrint('[AuthService] Firebase Auth user $uid successfully deleted');
+          debugPrint(
+            '[AuthService] Firebase Auth user $uid successfully deleted',
+          );
         } on FirebaseAuthException catch (e) {
-          debugPrint('[AuthService] FirebaseAuthException on user.delete(): [${e.code}] ${e.message}');
+          debugPrint(
+            '[AuthService] FirebaseAuthException on user.delete(): [${e.code}] ${e.message}',
+          );
           // Note: Cloud Function deleteUserAccount already deletes the user via Admin SDK.
           // Do not rethrow requires-recent-login or user-not-found so in-app deletion
           // always succeeds per Apple Guideline 5.1.1(v).

@@ -11,8 +11,10 @@ import 'package:swiftride/domain/models/user_role.dart';
 import 'package:swiftride/domain/models/vehicle_info_model.dart';
 import 'package:swiftride/presentation/common/feedback_issue_sheet.dart';
 import 'package:swiftride/presentation/driver/driver_verification_screen.dart';
+import 'package:swiftride/providers/admin_provider.dart';
 import 'package:swiftride/providers/auth_provider.dart';
 import 'package:swiftride/providers/driver_provider.dart';
+import 'package:swiftride/services/firestore/firestore_driver_service.dart';
 
 void main() {
   group('Driver Document Domain & Model Tests', () {
@@ -259,7 +261,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Step 1: Vehicle Details — Required to Go Online'), findsOneWidget);
-      expect(find.text('Optional: Verify Documents to Boost Credibility'), findsOneWidget);
+      expect(find.text('Identity & Captain Verification'), findsOneWidget);
 
       // Check vehicle details fields & save button
       expect(find.text('Save Vehicle Details'), findsOneWidget);
@@ -548,6 +550,281 @@ void main() {
       expect(cnicOnlyOffer.isLicenseVerified, isFalse);
       expect(cnicOnlyOffer.verificationTier, 'cnic_verified');
       expect(cnicOnlyOffer.isVerifiedCaptain, isFalse);
+    });
+  });
+
+  group('NADRA CNIC Immediate Persistence & Monotonic Hydration Tests', () {
+    test('Uploading CNIC Front alone immediately stores cnicNumber, cnicFullName, cnicFrontUrl, and CNIC_FRONT VERIFIED', () async {
+      final driverProv = DriverProvider(
+        initialProfile: DriverProfile.empty(userId: 'drv_nadra_1'),
+      );
+
+      final doc = await driverProv.uploadAndVerifyDocument(
+        type: DriverDocumentType.cnicFront,
+        imageBase64: 'ZmFrZV9pbWFnZV9ieXRlcw==',
+        downloadUrl: 'https://storage.example.com/cnic_front.jpg',
+        expectedData: {
+          'cnicNumber': '33202-1234567-1',
+          'fullName': 'Tariq Mahmood',
+        },
+      );
+
+      expect(doc, isNotNull);
+      expect(doc!.isVerified, isTrue);
+      expect(driverProv.cnicFrontDoc?.status, DocVerificationStatus.verified);
+      expect(driverProv.savedCnicNumber, '33202-1234567-1');
+      expect(driverProv.savedFullName, 'Tariq Mahmood');
+      expect(driverProv.driverProfile.cnicNumber, '33202-1234567-1');
+      expect(driverProv.driverProfile.cnicFullName, 'Tariq Mahmood');
+      expect(driverProv.driverProfile.cnicFrontUrl, 'https://storage.example.com/cnic_front.jpg');
+      expect(driverProv.driverProfile.cnicFrontStatus, 'VERIFIED');
+      // Only front uploaded so far -> cnicStatus is not yet fully verified
+      expect(driverProv.isCnicVerified, isFalse);
+    });
+
+    test('Uploading CNIC Back stores cnicBackUrl and transitions isCnicVerified to true when matching CNIC Front', () async {
+      final driverProv = DriverProvider(
+        initialProfile: DriverProfile.empty(userId: 'drv_nadra_2'),
+      );
+
+      await driverProv.uploadAndVerifyDocument(
+        type: DriverDocumentType.cnicFront,
+        imageBase64: 'ZmFrZV9mcm9udA==',
+        downloadUrl: 'https://storage.example.com/cnic_front.jpg',
+        expectedData: {
+          'cnicNumber': '35201-7654321-3',
+          'fullName': 'Bilal Ahmed',
+        },
+      );
+
+      final backDoc = await driverProv.uploadAndVerifyDocument(
+        type: DriverDocumentType.cnicBack,
+        imageBase64: 'ZmFrZV9iYWNr',
+        downloadUrl: 'https://storage.example.com/cnic_back.jpg',
+        expectedData: {
+          'cnicNumber': '35201-7654321-3',
+        },
+      );
+
+      expect(backDoc, isNotNull);
+      expect(backDoc!.isVerified, isTrue);
+      expect(driverProv.cnicBackDoc?.status, DocVerificationStatus.verified);
+      expect(driverProv.driverProfile.cnicBackUrl, 'https://storage.example.com/cnic_back.jpg');
+      expect(driverProv.driverProfile.cnicStatus, 'verified');
+      expect(driverProv.isCnicVerified, isTrue);
+    });
+
+    testWidgets('DriverVerificationScreen hydrates saved CNIC number, full name, and Verified & Saved badge without reverting', (tester) async {
+      final driverProv = DriverProvider(
+        initialProfile: DriverProfile(
+          userId: 'drv_hydrate_1',
+          licenseNumber: 'LHR-998877',
+          vehicle: const VehicleInfo(
+            make: 'Honda',
+            model: 'Civic',
+            year: 2022,
+            plate: 'LEA-2022',
+            color: 'White',
+          ),
+          cnicStatus: 'pending',
+          cnicNumber: '33202-1234567-1',
+          cnicFullName: 'Usman Khan',
+          cnicFrontStatus: 'VERIFIED',
+          subscriptionExpiresAt: DateTime(2027),
+          createdAt: DateTime(2026),
+        ),
+      );
+      driverProv.setDocumentsForTesting([
+        DriverDocumentModel(
+          id: 'CNIC_FRONT',
+          type: DriverDocumentType.cnicFront,
+          status: DocVerificationStatus.verified,
+          confidence: 0.96,
+          verificationMode: 'AUTONOMOUS_AI',
+          extractedFields: const AiExtractedFields(
+            fullName: 'Usman Khan',
+            fatherName: 'Akram Khan',
+            idNumber: '33202-1234567-1',
+            expiryDate: '2030-05-01',
+          ),
+          summary: 'CNIC FRONT verified successfully.',
+        ),
+      ]);
+
+      final authProv = AuthProvider(
+        initialUser: AppUser(
+          id: 'drv_hydrate_1',
+          fullName: 'Usman Khan',
+          phone: '+923001234567',
+          role: UserRole.driver,
+          rating: 5.0,
+          totalRides: 0,
+          createdAt: DateTime(2026),
+        ),
+        initialRole: UserRole.driver,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CustomChangeNotifierProvider<AuthProvider>(
+            notifier: authProv,
+            child: CustomChangeNotifierProvider<DriverProvider>(
+              notifier: driverProv,
+              child: const DriverVerificationScreen(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('33202-1234567-1'), findsWidgets);
+      expect(find.text('Usman Khan'), findsWidgets);
+      expect(find.text('Verified & Saved'), findsOneWidget);
+      expect(find.text('Father/Husband: Akram Khan'), findsOneWidget);
+    });
+
+    testWidgets('Wrong-side / non-CNIC rejection renders clear prompt and Re-Scan Document button', (tester) async {
+      final driverProv = DriverProvider(
+        initialProfile: DriverProfile.empty(userId: 'drv_reject_1'),
+      );
+      driverProv.setDocumentsForTesting([
+        const DriverDocumentModel(
+          id: 'CNIC_FRONT',
+          type: DriverDocumentType.cnicFront,
+          status: DocVerificationStatus.rejected,
+          confidence: 0.45,
+          summary: 'Wrong side uploaded: this is the back of your CNIC. Please upload the front side.',
+          issues: ['Wrong side uploaded: this is the back of your CNIC. Please upload the front side.'],
+        ),
+      ]);
+
+      final authProv = AuthProvider(
+        initialUser: AppUser(
+          id: 'drv_reject_1',
+          fullName: 'Test Driver',
+          phone: '+923001112233',
+          role: UserRole.driver,
+          rating: 5.0,
+          totalRides: 0,
+          createdAt: DateTime(2026),
+        ),
+        initialRole: UserRole.driver,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CustomChangeNotifierProvider<AuthProvider>(
+            notifier: authProv,
+            child: CustomChangeNotifierProvider<DriverProvider>(
+              notifier: driverProv,
+              child: const DriverVerificationScreen(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Wrong side uploaded: this is the back of your CNIC. Please upload the front side.'),
+        findsOneWidget,
+      );
+      expect(find.text('Re-Scan Document'), findsOneWidget);
+    });
+
+    test('AdminProvider.adminManualVerifyDocument persists MANUAL_ADMIN state', () async {
+      final service = FirestoreDriverService();
+      final adminProv = AdminProvider(driverService: service);
+
+      final ok = await adminProv.adminManualVerifyDocument(
+        driverId: 'drv_manual_1',
+        type: DriverDocumentType.cnicFront,
+        approve: true,
+      );
+
+      expect(ok, isTrue);
+      final docs = await service.streamDriverDocuments('drv_manual_1').first;
+      final cnicFront = docs.firstWhere((d) => d.type == DriverDocumentType.cnicFront);
+      expect(cnicFront.isVerified, isTrue);
+      expect(cnicFront.verificationMode, 'MANUAL_ADMIN');
+    });
+
+    testWidgets('Upload-first flow hides Fetched CNIC Details before upload and reveals editable card after extraction', (tester) async {
+      final driverProv = DriverProvider(
+        initialProfile: DriverProfile.empty(userId: 'drv_upload_first_1'),
+      );
+      final authProv = AuthProvider(
+        initialUser: AppUser(
+          id: 'drv_upload_first_1',
+          fullName: 'Sara Khan',
+          phone: '+923001234567',
+          role: UserRole.driver,
+          rating: 5.0,
+          totalRides: 0,
+          createdAt: DateTime(2026),
+        ),
+        initialRole: UserRole.driver,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CustomChangeNotifierProvider<AuthProvider>(
+            notifier: authProv,
+            child: CustomChangeNotifierProvider<DriverProvider>(
+              notifier: driverProv,
+              child: const DriverVerificationScreen(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Before any CNIC upload: Fetched CNIC Details card is hidden; CNIC Front & Back cards appear
+      expect(find.byKey(const Key('fetched_cnic_details_card')), findsNothing);
+      expect(find.text('Fetched CNIC Details'), findsNothing);
+      expect(find.text('CNIC (Front)'), findsOneWidget);
+      expect(find.text('CNIC (Back)'), findsOneWidget);
+
+      // Simulate CNIC Front upload + AI extraction
+      await driverProv.uploadAndVerifyDocument(
+        type: DriverDocumentType.cnicFront,
+        imageBase64: 'ZmFrZV9jbmFj',
+        downloadUrl: 'https://storage.example.com/cnic_front.jpg',
+        expectedData: {
+          'cnicNumber': '35202-1234567-2',
+          'fullName': 'Sara Khan',
+        },
+      );
+      await tester.pumpAndSettle();
+
+      // Fetched CNIC Details card is now revealed with editable fields and Save Details button
+      expect(find.byKey(const Key('fetched_cnic_details_card')), findsOneWidget);
+      expect(find.text('Fetched CNIC Details'), findsOneWidget);
+      expect(find.text('Save Details'), findsOneWidget);
+      expect(find.text('35202-1234567-2'), findsWidgets);
+      expect(find.text('Sara Khan'), findsWidgets);
+
+      // Edit Full Name -> badge switches to Edited, Save Details preserves VERIFIED
+      final fullNameField = find.widgetWithText(TextFormField, 'Sara Khan').first;
+      await tester.enterText(fullNameField, 'Sara Akram Khan');
+      await tester.pumpAndSettle();
+      expect(find.text('Edited'), findsWidgets);
+
+      final saveRes = await driverProv.saveEditedCnicDetails(
+        fullName: 'Sara Akram Khan',
+        cnicNumber: '35202-1234567-2',
+        address: 'House 12, Gulberg III, Lahore',
+      );
+      expect(saveRes['success'], isTrue);
+      expect(saveRes['requiresAdminReview'], isFalse);
+      expect(driverProv.cnicFrontDoc?.isVerified, isTrue);
+
+      // Altering 13-digit CNIC number triggers conflict review (NEEDS_REVIEW)
+      final conflictRes = await driverProv.saveEditedCnicDetails(
+        cnicNumber: '35202-9999999-2',
+      );
+      expect(conflictRes['success'], isTrue);
+      expect(conflictRes['requiresAdminReview'], isTrue);
+      expect(driverProv.cnicFrontDoc?.status, DocVerificationStatus.needsReview);
     });
   });
 }

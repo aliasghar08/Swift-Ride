@@ -4,7 +4,17 @@ import { db } from '../../config/firebase';
 import { APP_CONSTANTS } from '../../config/constants';
 import { assertRole } from '../../middleware/auth';
 import { validateInput } from '../../middleware/validation';
-import { normalizePakistaniLicense, normalizePakistaniPlate } from '../ai/documentSchemas';
+import {
+  clearCnicCalibrationCache,
+  DEFAULT_CNIC_CALIBRATION_CONFIG,
+} from '../ai/cnicCalibration';
+import {
+  normalizeDocType,
+  normalizePakistaniLicense,
+  normalizePakistaniPlate,
+  toFirestoreDocId,
+  validatePakistaniCnicStructure,
+} from '../ai/documentSchemas';
 import { z } from 'zod';
 
 const VerifyDriverSchema = z.object({
@@ -26,18 +36,270 @@ export const verifyDriver = onCall(
       throw new HttpsError('not-found', 'Driver document does not exist.');
     }
 
-    await driverRef.update({
-      isVerified: data.approved,
-      verificationNotes: data.notes || '',
-      verifiedBy: adminUser.uid,
-      verifiedAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
-    });
+    const reason = data.approved ? null : (data.notes || 'Rejected by admin.');
+    await driverRef.set(
+      {
+        isVerified: data.approved,
+        verificationStatus: data.approved ? 'VERIFIED' : 'REJECTED',
+        verificationMode: 'MANUAL_ADMIN',
+        verifiedByAdminUid: adminUser.uid,
+        verificationNotes: data.notes || '',
+        verifiedBy: adminUser.uid,
+        rejectionReason: reason,
+        ...(data.approved
+          ? {
+              cnicStatus: 'verified',
+              licenseStatus: 'verified',
+              cnicRejectionReason: null,
+              verifiedAt: FieldValue.serverTimestamp(),
+            }
+          : {
+              cnicRejectionReason: reason,
+            }),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
 
     return {
       success: true,
       driverId: data.driverId,
       isVerified: data.approved,
+      verificationMode: 'MANUAL_ADMIN',
+    };
+  }
+);
+
+const ManualVerifyDriverDocumentSchema = z.object({
+  driverId: z.string().min(1),
+  docType: z.string().optional(),
+  documentType: z.string().optional(),
+  approved: z.boolean(),
+  rejectionReason: z.string().optional(),
+  notes: z.string().optional(),
+});
+
+/**
+ * Allows an admin to manually verify or reject a specific driver document
+ * (`CNIC_FRONT`, `CNIC_BACK`, `DRIVING_LICENSE`, etc.) or the entire driver
+ * profile (`ALL` / omitted), stamping `verificationMode: 'MANUAL_ADMIN'` so
+ * automated AI / Storage triggers never overwrite the admin's decision.
+ */
+export const manualVerifyDriverDocument = onCall(
+  { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
+  async (request) => {
+    const adminUser = await assertRole(request, ['admin']);
+    const data = validateInput(ManualVerifyDriverDocumentSchema, request.data);
+
+    const driverRef = db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).doc(data.driverId);
+    const driverSnap = await driverRef.get();
+    if (!driverSnap.exists) {
+      throw new HttpsError('not-found', 'Driver document does not exist.');
+    }
+
+    const rawDocType = (data.documentType || data.docType || 'ALL').trim();
+    const reason = data.approved
+      ? null
+      : (data.rejectionReason || data.notes || 'Rejected by admin.');
+
+    if (rawDocType.toUpperCase() === 'ALL') {
+      const targetDocIds = ['CNIC_FRONT', 'CNIC_BACK', 'DRIVING_LICENSE'];
+      const batch = db.batch();
+      for (const docId of targetDocIds) {
+        const docRef = driverRef.collection('documents').doc(docId);
+        batch.set(
+          docRef,
+          {
+            documentType: docId,
+            status: data.approved ? 'VERIFIED' : 'REJECTED',
+            isVerified: data.approved,
+            verificationMode: 'MANUAL_ADMIN',
+            verifiedByAdminUid: adminUser.uid,
+            rejectionReason: reason,
+            summary: data.approved
+              ? `${docId.replace(/_/g, ' ')} manually verified by admin.`
+              : reason,
+            verifiedAt: data.approved ? FieldValue.serverTimestamp() : null,
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+
+      batch.set(
+        driverRef,
+        {
+          isVerified: data.approved,
+          verificationStatus: data.approved ? 'VERIFIED' : 'REJECTED',
+          verificationMode: 'MANUAL_ADMIN',
+          verifiedByAdminUid: adminUser.uid,
+          verifiedBy: adminUser.uid,
+          cnicStatus: data.approved ? 'verified' : 'rejected',
+          cnicFrontStatus: data.approved ? 'VERIFIED' : 'REJECTED',
+          cnicBackStatus: data.approved ? 'VERIFIED' : 'REJECTED',
+          licenseStatus: data.approved ? 'verified' : 'rejected',
+          rejectionReason: reason,
+          cnicRejectionReason: reason,
+          verifiedAt: data.approved ? FieldValue.serverTimestamp() : null,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+      await batch.commit();
+
+      return {
+        success: true,
+        driverId: data.driverId,
+        documentType: 'ALL',
+        status: data.approved ? 'VERIFIED' : 'REJECTED',
+        isVerified: data.approved,
+        verificationMode: 'MANUAL_ADMIN',
+      };
+    }
+
+    const canonical = normalizeDocType(rawDocType);
+    const docId = toFirestoreDocId(canonical);
+    const docRef = driverRef.collection('documents').doc(docId);
+    const prevDocSnap = await docRef.get();
+    const prevDocData = prevDocSnap.data();
+
+    await docRef.set(
+      {
+        documentType: docId,
+        docType: canonical,
+        status: data.approved ? 'VERIFIED' : 'REJECTED',
+        isVerified: data.approved,
+        verificationMode: 'MANUAL_ADMIN',
+        verifiedByAdminUid: adminUser.uid,
+        rejectionReason: reason,
+        summary: data.approved
+          ? `${docId.replace(/_/g, ' ')} manually verified by admin.`
+          : reason,
+        verifiedAt: data.approved ? FieldValue.serverTimestamp() : null,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    // Active-learning calibration log & dynamic threshold tuning
+    if (prevDocData && (prevDocData.status === 'VERIFIED' || prevDocData.status === 'REJECTED')) {
+      const prevConfidence =
+        typeof prevDocData.confidence === 'number' ? prevDocData.confidence : 0;
+      const cnicRaw =
+        (prevDocData.extractedFields?.cnicNumber as string | undefined) ||
+        (driverSnap.data()?.cnicNumber as string | undefined);
+      const cnicCheck = validatePakistaniCnicStructure(cnicRaw);
+
+      await db.collection('ml_cnic_calibration_logs').add({
+        docType: canonical,
+        previousAiStatus: prevDocData.status,
+        previousAiConfidence: prevConfidence,
+        adminDecision: data.approved ? 'VERIFIED' : 'REJECTED',
+        reasonCategory: data.approved
+          ? 'ADMIN_OVERRIDE_APPROVE'
+          : (data.rejectionReason || 'ADMIN_OVERRIDE_REJECT'),
+        regionPrefix: cnicCheck.provinceCode || null,
+        timestamp: FieldValue.serverTimestamp(),
+      });
+
+      const calibRef = db.doc('ml_config/cnic_detector_calibration');
+      const calibSnap = await calibRef.get();
+      const currentThreshold =
+        typeof calibSnap.data()?.minConfidenceThreshold === 'number'
+          ? calibSnap.data()!.minConfidenceThreshold
+          : DEFAULT_CNIC_CALIBRATION_CONFIG.minConfidenceThreshold;
+
+      let nextThreshold = currentThreshold;
+      if (prevDocData.status === 'REJECTED' && data.approved && prevConfidence >= 0.72) {
+        nextThreshold = Math.max(0.72, Number((currentThreshold - 0.01).toFixed(2)));
+      } else if (prevDocData.status === 'VERIFIED' && !data.approved) {
+        nextThreshold = Math.min(0.88, Number((currentThreshold + 0.01).toFixed(2)));
+      }
+
+      if (nextThreshold !== currentThreshold || !calibSnap.exists) {
+        await calibRef.set(
+          {
+            minConfidenceThreshold: Math.min(0.88, Math.max(0.72, nextThreshold)),
+            strictSpoofCheck:
+              calibSnap.data()?.strictSpoofCheck ??
+              DEFAULT_CNIC_CALIBRATION_CONFIG.strictSpoofCheck,
+            learnedEdgeCaseHints:
+              calibSnap.data()?.learnedEdgeCaseHints ??
+              DEFAULT_CNIC_CALIBRATION_CONFIG.learnedEdgeCaseHints,
+            modelVersion:
+              calibSnap.data()?.modelVersion ??
+              DEFAULT_CNIC_CALIBRATION_CONFIG.modelVersion,
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+        clearCnicCalibrationCache();
+      }
+    }
+
+    const allDocsSnap = await driverRef.collection('documents').get();
+    const docMap = new Map<string, FirebaseFirestore.DocumentData>();
+    allDocsSnap.docs.forEach((d) => docMap.set(d.id, d.data()));
+
+    const cnicFront = docMap.get('CNIC_FRONT');
+    const cnicBack = docMap.get('CNIC_BACK');
+    const drivingLicense = docMap.get('DRIVING_LICENSE');
+
+    const cnicFrontVerified = cnicFront?.status === 'VERIFIED';
+    const cnicBackVerified = cnicBack?.status === 'VERIFIED';
+    const cnicRejected =
+      cnicFront?.status === 'REJECTED' || cnicBack?.status === 'REJECTED';
+
+    const cnicStatus = cnicRejected
+      ? 'rejected'
+      : cnicFrontVerified && cnicBackVerified
+        ? 'verified'
+        : cnicFront || cnicBack
+          ? 'pending'
+          : 'unverified';
+
+    const hasLicense = drivingLicense?.status === 'VERIFIED';
+    const licenseStatus = hasLicense
+      ? 'verified'
+      : drivingLicense?.status === 'REJECTED'
+        ? 'rejected'
+        : drivingLicense
+          ? 'pending'
+          : 'unverified';
+
+    const isDriverVerified = cnicStatus === 'verified' && hasLicense;
+
+    await driverRef.set(
+      {
+        cnicStatus,
+        cnicFrontStatus: cnicFront?.status || 'NOT_UPLOADED',
+        cnicBackStatus: cnicBack?.status || 'NOT_UPLOADED',
+        licenseStatus,
+        isVerified: isDriverVerified,
+        verificationStatus: isDriverVerified
+          ? 'VERIFIED'
+          : cnicRejected || drivingLicense?.status === 'REJECTED'
+            ? 'REJECTED'
+            : 'PENDING',
+        verificationMode: 'MANUAL_ADMIN',
+        verifiedByAdminUid: adminUser.uid,
+        rejectionReason: isDriverVerified ? null : reason,
+        cnicRejectionReason: cnicStatus === 'verified' ? null : reason,
+        ...(isDriverVerified ? { verifiedAt: FieldValue.serverTimestamp() } : {}),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    return {
+      success: true,
+      driverId: data.driverId,
+      documentType: docId,
+      status: data.approved ? 'VERIFIED' : 'REJECTED',
+      isVerified: data.approved,
+      cnicStatus,
+      allDocumentsVerified: isDriverVerified,
+      verificationMode: 'MANUAL_ADMIN',
     };
   }
 );

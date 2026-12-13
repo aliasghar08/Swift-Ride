@@ -29,6 +29,7 @@ export {
 
 export {
   verifyDriverDocument,
+  saveEditedCnicDetails,
 } from './verifyDriverDocument';
 
 export {

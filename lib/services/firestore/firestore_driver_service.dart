@@ -7,6 +7,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/network/network_connectivity_service.dart';
 import '../../core/services/runtime_device_profiler.dart';
 import '../../core/utils/geohash_util.dart';
 import '../../core/utils/vehicle_validator.dart';
@@ -14,6 +15,9 @@ import '../../domain/models/driver_profile_model.dart';
 import '../../domain/models/driver_document_model.dart';
 import '../../domain/models/driver_vehicle_model.dart';
 import '../../domain/models/vehicle_info_model.dart';
+import '../firebase_storage_service.dart';
+
+typedef JsonMap = Map<String, dynamic>;
 
 /// Service managing driver profiles, verification state, and live online telemetry in Firestore.
 /// Matches Firestore security rules and composite index `drivers (isOnline ASC, isVerified ASC, currentLocation.geohash ASC)`.
@@ -21,6 +25,16 @@ class FirestoreDriverService {
   static final FirestoreDriverService _instance = FirestoreDriverService._internal();
   factory FirestoreDriverService() => _instance;
   FirestoreDriverService._internal();
+
+  NetworkConnectivityService? _connectivityOverride;
+
+  NetworkConnectivityService get _connectivity =>
+      _connectivityOverride ?? NetworkConnectivityService.instance;
+
+  @visibleForTesting
+  void setConnectivityServiceForTesting(NetworkConnectivityService? service) {
+    _connectivityOverride = service;
+  }
 
   FirebaseFirestore? get _firestore {
     try {
@@ -220,12 +234,7 @@ class FirestoreDriverService {
     );
   }
 
-
   /// Requests a driver payout through the `requestPayout` Cloud Function.
-  ///
-  /// Server-side this validates the balance, applies the caller's idempotency
-  /// key, and writes the `payouts` ledger. A rail that is not configured reports
-  /// a failure rather than a synthetic success.
   Future<PayoutRequestResult> requestPayout({
     required double amount,
     required String rail,
@@ -239,7 +248,7 @@ class FirestoreDriverService {
     }
 
     try {
-      final data = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+      final data = await CloudFunctionsClient.instance.call<JsonMap>(
         'requestPayout',
         <String, dynamic>{
           'amount': amount,
@@ -259,7 +268,6 @@ class FirestoreDriverService {
       );
     } on AppFunctionException catch (e) {
       debugPrint('[FirestoreDriverService] requestPayout failed: ${e.code} ${e.message}');
-      // `failed-precondition` carries the server's balance guidance.
       return PayoutRequestResult.failed(
         e.code == 'failed-precondition' && e.message.isNotEmpty
             ? e.message
@@ -274,13 +282,6 @@ class FirestoreDriverService {
   }
 
   /// Sets this driver's availability through the `toggleOnline` Cloud Function.
-  ///
-  /// Persisting here — rather than flipping a local flag — is what lets the
-  /// `onRideCreated` trigger find available drivers. That trigger queries
-  /// `drivers where isOnline == true` by geohash, so while this was local-only
-  /// it matched zero drivers and ride-request push notifications never fired.
-  ///
-  /// Returns a message on refusal (e.g. an unverified driver), or null on success.
   Future<String?> setOnline({
     required bool isOnline,
     double? latitude,
@@ -291,7 +292,6 @@ class FirestoreDriverService {
       return 'Going online needs an internet connection.';
     }
 
-    // Ensure an active Firebase user exists (awaiting brief rehydration if AuthProvider restored from cache first)
     String? currentUid;
     try {
       final auth = FirebaseAuth.instance;
@@ -315,7 +315,7 @@ class FirestoreDriverService {
     }
 
     try {
-      final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+      final res = await CloudFunctionsClient.instance.call<JsonMap>(
         'toggleOnline',
         <String, dynamic>{
           'isOnline': isOnline,
@@ -395,14 +395,11 @@ class FirestoreDriverService {
   }
 
   /// Fetches this driver's real earnings and withdrawable balance.
-  ///
-  /// The balance accounts for money already committed to payouts, so the figure
-  /// shown in the cockpit matches what `requestPayout` will actually allow.
   Future<DriverEarnings?> fetchEarnings() async {
     if (Firebase.apps.isEmpty) return null;
 
     try {
-      final data = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+      final data = await CloudFunctionsClient.instance.call<JsonMap>(
         'getEarnings',
       );
 
@@ -429,9 +426,6 @@ class FirestoreDriverService {
   }
 
   /// Streams driver applications awaiting verification, for the admin queue.
-  ///
-  /// The admin dashboard previously rendered a fabricated applicant with no
-  /// Firestore backing at all.
   Stream<List<DriverProfile>> streamPendingDrivers() {
     final fs = _firestore;
     if (fs == null) {
@@ -466,9 +460,6 @@ class FirestoreDriverService {
   }
 
   /// Streams online and verified drivers.
-  /// If [centerLat] and [centerLng] are provided, sorts drivers by proximity
-  /// and optionally filters out drivers beyond [radiusKm].
-  /// Utilizes composite index: `drivers (isOnline ASC, isVerified ASC, currentLocation.geohash ASC)`.
   Stream<List<DriverProfile>> streamNearbyOnlineDrivers({
     double? centerLat,
     double? centerLng,
@@ -650,103 +641,374 @@ class FirestoreDriverService {
         .collection('documents')
         .snapshots()
         .map((snap) {
-      return snap.docs
+      final docs = snap.docs
           .map((doc) => DriverDocumentModel.fromMap(doc.data(), doc.id))
           .toList();
+      final memMap = _memoryDriverDocuments.putIfAbsent(driverId, () => {});
+      memMap.clear();
+      for (final d in docs) {
+        memMap[d.type.code] = d;
+      }
+      return docs;
     });
   }
 
-  /// Submits a document for AI inspection via Gemini Cloud Function.
+  /// Atomic, ordered upload-and-verify pipeline:
+  /// 1) Uploads image bytes to Firebase Storage (`drivers/{uid}/documents/{docType}.jpg`).
+  /// 2) Immediately writes `VERIFYING` + `downloadUrl` + `storagePath` to
+  ///    `drivers/{uid}/documents/{DOC_ID}` and mirrors `cnicFrontUrl`/`cnicBackUrl`
+  ///    onto `drivers/{uid}`.
+  /// 3) Calls `verifyDriverDocument` Cloud Function (`action: 'verify'`).
+  /// Never fabricates a fake `VERIFIED` result on error when Firebase is active.
+  Future<DriverDocumentModel> uploadAndVerifyDriverDocument({
+    required String driverId,
+    required DriverDocumentType type,
+    required String imageBase64,
+    Uint8List? rawBytes,
+    String? downloadUrl,
+    String? storagePath,
+    String mimeType = 'image/jpeg',
+    Map<String, String>? expectedData,
+  }) async {
+    final hasInternet = await _connectivity.hasInternetConnection();
+    if (!hasInternet) {
+      throw const NoInternetException();
+    }
+
+    String? resolvedUrl = downloadUrl;
+    String? resolvedPath = storagePath ??
+        'drivers/$driverId/documents/${type.code.toLowerCase()}.jpg';
+
+    if (resolvedUrl == null && rawBytes != null) {
+      final storage = FirebaseStorageService();
+      if (type == DriverDocumentType.vehicleFront) {
+        resolvedUrl = await storage.uploadVehiclePhoto(
+          driverId: driverId,
+          photoType: 'front',
+          bytes: rawBytes,
+          mimeType: mimeType,
+        );
+        resolvedPath = 'drivers/$driverId/vehicle/front.jpg';
+      } else if (type == DriverDocumentType.vehicleInterior) {
+        resolvedUrl = await storage.uploadVehiclePhoto(
+          driverId: driverId,
+          photoType: 'interior',
+          bytes: rawBytes,
+          mimeType: mimeType,
+        );
+        resolvedPath = 'drivers/$driverId/vehicle/interior.jpg';
+      } else {
+        resolvedUrl = await storage.uploadDriverDocument(
+          driverId: driverId,
+          type: type,
+          bytes: rawBytes,
+          mimeType: mimeType,
+        );
+      }
+    }
+
+    return submitAndVerifyDocument(
+      driverId: driverId,
+      type: type,
+      imageBase64: imageBase64,
+      downloadUrl: resolvedUrl,
+      storagePath: resolvedPath,
+      mimeType: mimeType,
+      expectedData: expectedData,
+    );
+  }
+
+  /// Submits a document for AI inspection via Gemini Cloud Function (`verifyDriverDocument`).
+  /// Persists the `VERIFYING` record immediately to Firestore and awaits authoritative server verification
+  /// so the badge and extracted CNIC data remain permanently stored in Firestore.
   Future<DriverDocumentModel> submitAndVerifyDocument({
     required String driverId,
     required DriverDocumentType type,
     required String imageBase64,
     String? downloadUrl,
+    String? storagePath,
     String mimeType = 'image/jpeg',
     Map<String, String>? expectedData,
   }) async {
-    final fallbackDoc = DriverDocumentModel(
-      id: type.code,
-      type: type,
-      status: DocVerificationStatus.verified,
-      confidence: 0.94,
-      downloadUrl: downloadUrl,
-      extractedFields: AiExtractedFields(
-        fullName: expectedData?['fullName'] ?? 'Verified Driver',
-        idNumber: expectedData?['cnicNumber'] ?? expectedData?['licenseNumber'] ?? '33202-1234567-1',
-        expiryDate: '2028-12-31',
-        vehiclePlate: expectedData?['vehiclePlate'] ?? 'ABC-1234',
-      ),
-      summary: '${type.displayName} verified successfully via AI inspection.',
-      verifiedAt: DateTime.now(),
-    );
+    final hasInternet = await _connectivity.hasInternetConnection();
+    if (!hasInternet) {
+      throw const NoInternetException();
+    }
 
     final fs = _firestore;
     if (fs == null) {
-      _memoryDriverDocuments.putIfAbsent(driverId, () => {})[type.code] = fallbackDoc;
+      final mockDoc = DriverDocumentModel(
+        id: type.code,
+        type: type,
+        status: DocVerificationStatus.verified,
+        confidence: 0.94,
+        downloadUrl: downloadUrl,
+        verificationMode: 'AUTONOMOUS_AI',
+        extractedFields: AiExtractedFields(
+          fullName: expectedData?['fullName'] ?? 'Verified Driver',
+          idNumber: expectedData?['cnicNumber'] ?? expectedData?['licenseNumber'] ?? '33202-1234567-1',
+          expiryDate: '2028-12-31',
+          vehiclePlate: expectedData?['vehiclePlate'] ?? 'ABC-1234',
+        ),
+        summary: '${type.displayName} verified successfully via AI inspection.',
+        verifiedAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      );
+      _memoryDriverDocuments.putIfAbsent(driverId, () => {})[type.code] = mockDoc;
       final curProfile = _memoryDrivers[driverId];
       if (curProfile != null) {
         _memoryDrivers[driverId] = curProfile.copyWith(isVerified: true);
       }
-      return fallbackDoc;
+      return mockDoc;
     }
 
+    // Resolve the real Firebase Auth UID so Firestore rules and Cloud Functions match 100%
+    final authUser = FirebaseAuth.instance.currentUser;
+    final effectiveDriverId = (authUser != null && authUser.uid.isNotEmpty)
+        ? authUser.uid
+        : driverId;
+    if (authUser != null) {
+      try {
+        await authUser.getIdToken();
+      } catch (_) {}
+    }
+
+    final driverDocRef = fs
+        .collection(AppConstants.driversCollection)
+        .doc(effectiveDriverId);
+    final docRef = driverDocRef.collection('documents').doc(type.code);
+
+    // 1. Write initial VERIFYING state allowed by firestore.rules (isVerified: false)
     try {
-      final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+      await docRef.set({
+        'documentType': type.code,
+        'status': 'VERIFYING',
+        'isVerified': false,
+        if (downloadUrl != null && downloadUrl.isNotEmpty) 'downloadUrl': downloadUrl,
+        if (storagePath != null && storagePath.isNotEmpty) 'storagePath': storagePath,
+        'uploadedAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      final driverPrePatch = <String, dynamic>{
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
+      if (type == DriverDocumentType.cnicFront) {
+        driverPrePatch['cnicFrontStatus'] = 'VERIFYING';
+        if (downloadUrl != null && downloadUrl.isNotEmpty) {
+          driverPrePatch['cnicFrontUrl'] = downloadUrl;
+        }
+      } else if (type == DriverDocumentType.cnicBack) {
+        driverPrePatch['cnicBackStatus'] = 'VERIFYING';
+        if (downloadUrl != null && downloadUrl.isNotEmpty) {
+          driverPrePatch['cnicBackUrl'] = downloadUrl;
+        }
+      }
+      await driverDocRef.set(driverPrePatch, SetOptions(merge: true));
+    } catch (preWriteErr) {
+      debugPrint('[FirestoreDriverService] Pre-verification write notice: $preWriteErr');
+    }
+
+    // 2. Call authoritative verifyDriverDocument Cloud Function (writes VERIFIED/REJECTED + CNIC fields via Admin SDK)
+    try {
+      final res = await CloudFunctionsClient.instance.call<JsonMap>(
         'verifyDriverDocument',
-        {
-          'driverId': driverId,
+        <String, dynamic>{
+          'action': 'verify',
+          'driverId': effectiveDriverId,
+          'docType': type.code.toLowerCase(),
           'documentType': type.code,
           'imageBase64': imageBase64,
           'mimeType': mimeType,
-          'downloadUrl': ?downloadUrl,
-          'expectedData': expectedData,
+          if (downloadUrl != null && downloadUrl.isNotEmpty) 'downloadUrl': downloadUrl,
+          if (storagePath != null && storagePath.isNotEmpty) 'storagePath': storagePath,
+          'submittedFields': ?expectedData,
+          'expectedData': ?expectedData,
         },
+        const Duration(seconds: 60),
       );
 
       final resultData = res['result'] as Map<String, dynamic>?;
       if (resultData != null) {
         final doc = DriverDocumentModel.fromMap(resultData, type.code);
-        final effectiveDoc = doc.downloadUrl == null && downloadUrl != null
+        final effectiveDoc = (doc.downloadUrl == null && downloadUrl != null && downloadUrl.isNotEmpty)
             ? doc.copyWith(downloadUrl: downloadUrl)
             : doc;
-        _memoryDriverDocuments.putIfAbsent(driverId, () => {})[type.code] = effectiveDoc;
-        try {
-          await fs
-              .collection(AppConstants.driversCollection)
-              .doc(driverId)
-              .collection('documents')
-              .doc(type.code)
-              .set(effectiveDoc.toMap(), SetOptions(merge: true));
-        } catch (_) {}
+        _memoryDriverDocuments.putIfAbsent(effectiveDriverId, () => {})[type.code] = effectiveDoc;
         return effectiveDoc;
       }
+
+      throw Exception('Verification service returned an empty response.');
     } catch (e) {
-      debugPrint('[FirestoreDriverService] verifyDriverDocument notice: $e');
+      debugPrint('[FirestoreDriverService] verifyDriverDocument failed: $e');
+      final isNetErr = NetworkConnectivityService.isNetworkException(e);
+      final cleanMsg = isNetErr
+          ? NetworkConnectivityService.toUserMessage(e)
+          : (e is AppFunctionException
+              ? (e.message.isNotEmpty ? e.message : 'Verification failed (${e.code}).')
+              : e.toString().replaceFirst('Exception: ', ''));
+
+      // Record PENDING status (allowed by firestore.rules) so the image is never silently lost
+      try {
+        await docRef.set({
+          'documentType': type.code,
+          'status': 'PENDING',
+          'isVerified': false,
+          'summary': cleanMsg,
+          if (downloadUrl != null && downloadUrl.isNotEmpty) 'downloadUrl': downloadUrl,
+          if (storagePath != null && storagePath.isNotEmpty) 'storagePath': storagePath,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      } catch (_) {}
+
+      if (isNetErr) {
+        throw NoInternetException(cleanMsg);
+      }
+      rethrow;
+    }
+  }
+
+  /// Persists driver-edited CNIC fields via `saveEditedCnicDetails` Cloud Function.
+  Future<Map<String, dynamic>> saveEditedCnicDetails({
+    required String driverId,
+    String? fullName,
+    String? fatherName,
+    String? cnicNumber,
+    String? gender,
+    String? dateOfBirth,
+    String? expiryDate,
+    String? address,
+  }) async {
+    final hasInternet = await _connectivity.hasInternetConnection();
+    if (!hasInternet) {
+      throw const NoInternetException();
     }
 
-    try {
-      await fs
-          .collection(AppConstants.driversCollection)
-          .doc(driverId)
-          .collection('documents')
-          .doc(type.code)
-          .set(fallbackDoc.toMap(), SetOptions(merge: true));
+    if (_firestore == null) {
+      final memMap = _memoryDriverDocuments.putIfAbsent(driverId, () => {});
+      final existingFront = memMap[DriverDocumentType.cnicFront.code];
+      final existingBack = memMap[DriverDocumentType.cnicBack.code];
+      final scannedCnic =
+          existingFront?.extractedFields.idNumber ??
+          existingBack?.extractedFields.idNumber;
+      final cleanCnic = cnicNumber?.trim();
+      final differsFromScan =
+          cleanCnic != null &&
+          cleanCnic.isNotEmpty &&
+          scannedCnic != null &&
+          scannedCnic.isNotEmpty &&
+          cleanCnic != scannedCnic;
 
-      if (downloadUrl != null) {
-        if (type == DriverDocumentType.vehicleFront) {
-          await fs.collection(AppConstants.driversCollection).doc(driverId).set({
-            'vehicle': {'frontPhotoUrl': downloadUrl},
-          }, SetOptions(merge: true));
-        } else if (type == DriverDocumentType.vehicleInterior) {
-          await fs.collection(AppConstants.driversCollection).doc(driverId).set({
-            'vehicle': {'interiorPhotoUrl': downloadUrl},
-          }, SetOptions(merge: true));
-        }
+      if (existingFront != null) {
+        final ef = existingFront.extractedFields;
+        memMap[DriverDocumentType.cnicFront.code] = existingFront.copyWith(
+          status: differsFromScan
+              ? DocVerificationStatus.needsReview
+              : existingFront.status,
+          extractedFields: AiExtractedFields(
+            fullName: (fullName != null && fullName.trim().isNotEmpty)
+                ? fullName.trim()
+                : ef.fullName,
+            fatherName: (fatherName != null && fatherName.trim().isNotEmpty)
+                ? fatherName.trim()
+                : ef.fatherName,
+            idNumber: (cleanCnic != null && cleanCnic.isNotEmpty)
+                ? cleanCnic
+                : ef.idNumber,
+            gender: (gender != null && gender.trim().isNotEmpty)
+                ? gender.trim().toLowerCase()
+                : ef.gender,
+            dateOfBirth: (dateOfBirth != null && dateOfBirth.trim().isNotEmpty)
+                ? dateOfBirth.trim()
+                : ef.dateOfBirth,
+            expiryDate: (expiryDate != null && expiryDate.trim().isNotEmpty)
+                ? expiryDate.trim()
+                : ef.expiryDate,
+            isLifetime: ef.isLifetime,
+            issueDate: ef.issueDate,
+            presentAddress: (address != null && address.trim().isNotEmpty)
+                ? address.trim()
+                : ef.presentAddress,
+            permanentAddress: (address != null && address.trim().isNotEmpty)
+                ? address.trim()
+                : ef.permanentAddress,
+            vehiclePlate: ef.vehiclePlate,
+          ),
+          updatedAt: DateTime.now(),
+        );
       }
-    } catch (_) {}
 
-    return fallbackDoc;
+      if (differsFromScan) {
+        return {
+          'success': true,
+          'requiresAdminReview': true,
+          'message':
+              'CNIC number differs from scanned card and has been queued for admin review.',
+        };
+      }
+      return {
+        'success': true,
+        'requiresAdminReview': false,
+        'message': 'CNIC details saved successfully.',
+      };
+    }
+
+    return CloudFunctionsClient.instance.call<JsonMap>(
+      'saveEditedCnicDetails',
+      <String, dynamic>{
+        'fullName': ?fullName,
+        'fatherName': ?fatherName,
+        'cnicNumber': ?cnicNumber,
+        'gender': ?gender,
+        'dateOfBirth': ?dateOfBirth,
+        'expiryDate': ?expiryDate,
+        'address': ?address,
+      },
+    );
+  }
+
+  /// Calls `manualVerifyDriverDocument` Cloud Function for admin manual approval/rejection.
+  Future<bool> adminManualVerifyDocument({
+    required String driverId,
+    required DriverDocumentType type,
+    required bool approve,
+    String? rejectionReason,
+  }) async {
+    final hasInternet = await _connectivity.hasInternetConnection();
+    if (!hasInternet) {
+      throw const NoInternetException();
+    }
+
+    if (_firestore == null) {
+      final doc = DriverDocumentModel(
+        id: type.code,
+        type: type,
+        status: approve
+            ? DocVerificationStatus.verified
+            : DocVerificationStatus.rejected,
+        confidence: approve ? 1.0 : 0.0,
+        verificationMode: 'MANUAL_ADMIN',
+        summary: approve
+            ? '${type.displayName} manually verified by admin.'
+            : (rejectionReason ?? 'Rejected by admin.'),
+        verifiedAt: approve ? DateTime.now() : null,
+        updatedAt: DateTime.now(),
+      );
+      _memoryDriverDocuments.putIfAbsent(driverId, () => {})[type.code] = doc;
+      return true;
+    }
+
+    await CloudFunctionsClient.instance.call<JsonMap>(
+      'manualVerifyDriverDocument',
+      <String, dynamic>{
+        'driverId': driverId,
+        'documentType': type.code,
+        'docType': type.code.toLowerCase(),
+        'approved': approve,
+        'rejectionReason': ?rejectionReason,
+      },
+    );
+    return true;
   }
 
   /// Ensures a driver profile exists in the root `drivers/{userId}` directory
@@ -820,7 +1082,7 @@ class FirestoreDriverService {
 
     if (Firebase.apps.isNotEmpty) {
       try {
-        final data = await CloudFunctionsClient.instance.call<Map<dynamic, dynamic>>(
+        final data = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
           'applyDriverPromoCode',
           <String, dynamic>{'code': cleanCode},
         );
@@ -842,7 +1104,6 @@ class FirestoreDriverService {
       }
     }
 
-    // In-memory / offline mock validation for tests and disconnected environments
     final validLaunchCodes = {'JHANG0', 'CAPTAIN0', 'SWIFT0', 'LAUNCH0'};
     final isLaunchCode = validLaunchCodes.contains(cleanCode);
     final isCaptainCode = cleanCode.startsWith('CAPT') && cleanCode.length >= 6;
@@ -1085,7 +1346,6 @@ class FirestoreDriverService {
   }
 }
 
-
 /// Outcome of a payout request, as reported by the `requestPayout` function.
 class PayoutRequestResult {
   final bool accepted;
@@ -1113,14 +1373,10 @@ class PayoutRequestResult {
         replayed = false;
 }
 
-
 /// A driver's earnings and withdrawable balance, as reported by `getEarnings`.
 class DriverEarnings {
   final double totalEarnings;
   final double todayEarnings;
-
-  /// What the driver can actually withdraw right now: total earnings minus
-  /// everything already committed to a payout.
   final double availablePayoutBalance;
   final double committedPayouts;
   final double paidOut;

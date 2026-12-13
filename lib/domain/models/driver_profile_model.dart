@@ -30,9 +30,17 @@ class DriverProfile {
   final int weeklyCompletedRides;
   final bool acceptsStandardCarRides;
   final String cnicStatus; // 'unverified' | 'pending' | 'verified' | 'rejected'
+  final String? cnicFrontStatus;
+  final String? cnicBackStatus;
   final String? cnicNumber;
   final String? cnicFullName;
+  final String? cnicFatherName;
+  final String? cnicDob;
+  final String? cnicIssueDate;
   final String? cnicExpiryDate;
+  final String? cnicAddress;
+  final String? cnicFrontUrl;
+  final String? cnicBackUrl;
   final String? cnicRejectionReason;
   final String? activeVehicleId;
   final int vehicleCount;
@@ -74,9 +82,17 @@ class DriverProfile {
     this.weeklyCompletedRides = 0,
     this.acceptsStandardCarRides = true,
     this.cnicStatus = 'unverified',
+    this.cnicFrontStatus,
+    this.cnicBackStatus,
     this.cnicNumber,
     this.cnicFullName,
+    this.cnicFatherName,
+    this.cnicDob,
+    this.cnicIssueDate,
     this.cnicExpiryDate,
+    this.cnicAddress,
+    this.cnicFrontUrl,
+    this.cnicBackUrl,
     this.cnicRejectionReason,
     this.activeVehicleId,
     this.vehicleCount = 0,
@@ -170,9 +186,17 @@ class DriverProfile {
     int? weeklyCompletedRides,
     bool? acceptsStandardCarRides,
     String? cnicStatus,
+    String? cnicFrontStatus,
+    String? cnicBackStatus,
     String? cnicNumber,
     String? cnicFullName,
+    String? cnicFatherName,
+    String? cnicDob,
+    String? cnicIssueDate,
     String? cnicExpiryDate,
+    String? cnicAddress,
+    String? cnicFrontUrl,
+    String? cnicBackUrl,
     String? cnicRejectionReason,
     String? activeVehicleId,
     int? vehicleCount,
@@ -207,9 +231,17 @@ class DriverProfile {
       weeklyCompletedRides: weeklyCompletedRides ?? this.weeklyCompletedRides,
       acceptsStandardCarRides: acceptsStandardCarRides ?? this.acceptsStandardCarRides,
       cnicStatus: cnicStatus ?? this.cnicStatus,
+      cnicFrontStatus: cnicFrontStatus ?? this.cnicFrontStatus,
+      cnicBackStatus: cnicBackStatus ?? this.cnicBackStatus,
       cnicNumber: cnicNumber ?? this.cnicNumber,
       cnicFullName: cnicFullName ?? this.cnicFullName,
+      cnicFatherName: cnicFatherName ?? this.cnicFatherName,
+      cnicDob: cnicDob ?? this.cnicDob,
+      cnicIssueDate: cnicIssueDate ?? this.cnicIssueDate,
       cnicExpiryDate: cnicExpiryDate ?? this.cnicExpiryDate,
+      cnicAddress: cnicAddress ?? this.cnicAddress,
+      cnicFrontUrl: cnicFrontUrl ?? this.cnicFrontUrl,
+      cnicBackUrl: cnicBackUrl ?? this.cnicBackUrl,
       cnicRejectionReason: cnicRejectionReason ?? this.cnicRejectionReason,
       activeVehicleId: activeVehicleId ?? this.activeVehicleId,
       vehicleCount: vehicleCount ?? this.vehicleCount,
@@ -250,9 +282,17 @@ class DriverProfile {
       'weeklyCompletedRides': weeklyCompletedRides,
       'acceptsStandardCarRides': acceptsStandardCarRides,
       'cnicStatus': cnicStatus,
+      if (cnicFrontStatus != null) 'cnicFrontStatus': cnicFrontStatus,
+      if (cnicBackStatus != null) 'cnicBackStatus': cnicBackStatus,
       if (cnicNumber != null) 'cnicNumber': cnicNumber,
       if (cnicFullName != null) 'cnicFullName': cnicFullName,
+      if (cnicFatherName != null) 'cnicFatherName': cnicFatherName,
+      if (cnicDob != null) 'cnicDob': cnicDob,
+      if (cnicIssueDate != null) 'cnicIssueDate': cnicIssueDate,
       if (cnicExpiryDate != null) 'cnicExpiryDate': cnicExpiryDate,
+      if (cnicAddress != null) 'cnicAddress': cnicAddress,
+      if (cnicFrontUrl != null) 'cnicFrontUrl': cnicFrontUrl,
+      if (cnicBackUrl != null) 'cnicBackUrl': cnicBackUrl,
       if (cnicRejectionReason != null) 'cnicRejectionReason': cnicRejectionReason,
       if (activeVehicleId != null) 'activeVehicleId': activeVehicleId,
       'vehicleCount': vehicleCount,
@@ -321,9 +361,17 @@ class DriverProfile {
       acceptsStandardCarRides: map['acceptsStandardCarRides'] as bool? ?? true,
       cnicStatus: (map['cnicStatus'] as String?) ??
           ((map['isVerified'] == true) ? 'verified' : 'unverified'),
+      cnicFrontStatus: map['cnicFrontStatus'] as String?,
+      cnicBackStatus: map['cnicBackStatus'] as String?,
       cnicNumber: map['cnicNumber'] as String?,
       cnicFullName: map['cnicFullName'] as String?,
+      cnicFatherName: map['cnicFatherName'] as String?,
+      cnicDob: map['cnicDob'] as String?,
+      cnicIssueDate: map['cnicIssueDate'] as String?,
       cnicExpiryDate: map['cnicExpiryDate'] as String?,
+      cnicAddress: map['cnicAddress'] as String?,
+      cnicFrontUrl: map['cnicFrontUrl'] as String?,
+      cnicBackUrl: map['cnicBackUrl'] as String?,
       cnicRejectionReason: map['cnicRejectionReason'] as String?,
       activeVehicleId: map['activeVehicleId'] as String?,
       vehicleCount: (map['vehicleCount'] as num?)?.toInt() ?? 0,

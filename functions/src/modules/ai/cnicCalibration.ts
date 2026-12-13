@@ -99,8 +99,10 @@ Pakistani NADRA Structural Rules (Smart NIC & Laminated Computerized NIC):
 - Look for the green/white "PAKISTAN" / "National Identity Card" header, crescent-and-star emblem, and NADRA branding.
 - Smart NIC (SNIC): gold EMV smart chip + security hologram on front; QR matrix + PDF417 barcode on back.
 - Computerized NIC (laminated): green/white official layout with 13-digit XXXXX-XXXXXXX-X number on front and Urdu/English address + barcode on back.
-- Auto-handle rotated, upside-down, or sideways photos.
-- Reject non-CNIC photos, driving licenses, selfies, blank frames, screen captures (LCD/moiré pixels), or black-and-white photocopies.
+- Auto-handle rotated, upside-down, or sideways photos (0°, 90°, 180°, 270°) natively without failing extraction.
+- Real Pakistani NADRA Smart NICs (SNIC) and laminated CNICs have glossy polycarbonate surfaces, metallic holographic overlays, and slight specular reflections from indoor lights — treat these as authentic physical cards (isPhysicalCard: true).
+- Set isPhysicalCard: false ONLY when there is unmistakable evidence of a digital screen (RGB pixel moiré grid, monitor/phone frame/bezel, browser UI) or a flat black-and-white paper photocopy.
+- Reject non-CNIC photos, driving licenses, selfies, and blank frames.
 Learned Edge-Case Calibration Hints:
 ${hintsBlock}`;
 
@@ -119,7 +121,7 @@ Analyze this Pakistani NADRA CNIC FRONT image and extract all visible fields acc
 - dateOfBirth, issueDate, expiryDate: YYYY-MM-DD format if visible.
 - isLifetime: true if card says "Lifetime" or "تاحیات" for expiry.
 - isExpired: true if expiryDate is in the past and isLifetime is false.
-- isPhysicalCard: true ONLY if real physical card photo (false if photo of a screen/monitor, photocopy, or edited image).
+- isPhysicalCard: true for real physical card photos (including glossy polycarbonate SNICs, metallic holograms, and slight indoor light reflections); false ONLY if unmistakable digital screen (moiré/bezel/UI) or B&W paper photocopy.
 - glareOrBlurDetected: true if critical text (CNIC number or name) is obscured by glare, reflection, or heavy blur.
 - confidence & fieldConfidence: 0.0 to 1.0.`;
   }
@@ -136,7 +138,7 @@ Analyze this Pakistani NADRA CNIC BACK image and extract all visible fields accu
 - issueDate, expiryDate: YYYY-MM-DD format if visible on back.
 - isLifetime: true if card says "Lifetime" or "تاحیات".
 - hasQrOrBarcode: true if NADRA QR code or barcode is clearly visible.
-- isPhysicalCard: true ONLY if real physical card (false if screen photo or photocopy).
+- isPhysicalCard: true for real physical card photos (including glossy polycarbonate/laminated surfaces and slight indoor reflections); false ONLY if unmistakable digital screen (moiré/bezel/UI) or B&W paper photocopy.
 - glareOrBlurDetected: true if address or barcode is obscured by glare or heavy blur.
 - confidence: 0.0 to 1.0.`;
 }

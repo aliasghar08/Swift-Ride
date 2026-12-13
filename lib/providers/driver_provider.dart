@@ -274,11 +274,11 @@ class DriverProvider extends ChangeNotifier {
   String? get savedCnicAddress => savedAddress;
 
   bool get hasAnyCnicData =>
-      cnicFrontDoc != null ||
-      cnicBackDoc != null ||
-      (savedCnicNumber?.isNotEmpty ?? false) ||
       (savedCnicFullName?.isNotEmpty ?? false) ||
       (savedCnicFatherName?.isNotEmpty ?? false) ||
+      (savedCnicNumber?.isNotEmpty ?? false) ||
+      (savedCnicDob?.isNotEmpty ?? false) ||
+      (savedCnicExpiryDate?.isNotEmpty ?? false) ||
       (savedCnicAddress?.isNotEmpty ?? false);
 
   String? get savedAddress {

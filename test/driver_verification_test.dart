@@ -826,5 +826,126 @@ void main() {
       expect(conflictRes['requiresAdminReview'], isTrue);
       expect(driverProv.cnicFrontDoc?.status, DocVerificationStatus.needsReview);
     });
+
+    testWidgets('360x800 mobile viewport has zero overflow, populates all extracted CNIC fields, and switches button to Verified', (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final driverProv = DriverProvider(
+        initialProfile: DriverProfile.empty(userId: 'drv_360_test'),
+      );
+      final authProv = AuthProvider(
+        initialUser: AppUser(
+          id: 'drv_360_test',
+          fullName: 'Ali Raza',
+          phone: '+923001234567',
+          role: UserRole.driver,
+          rating: 5.0,
+          totalRides: 0,
+          createdAt: DateTime(2026),
+        ),
+        initialRole: UserRole.driver,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CustomChangeNotifierProvider<AuthProvider>(
+            notifier: authProv,
+            child: CustomChangeNotifierProvider<DriverProvider>(
+              notifier: driverProv,
+              child: const DriverVerificationScreen(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Camera'), findsNWidgets(3));
+      expect(find.text('Gallery'), findsNWidgets(3));
+
+      // Hydrate verified CNIC Front + Back fields
+      driverProv.setDocumentsForTesting([
+        const DriverDocumentModel(
+          id: 'CNIC_FRONT',
+          type: DriverDocumentType.cnicFront,
+          status: DocVerificationStatus.verified,
+          confidence: 0.96,
+          extractedFields: AiExtractedFields(
+            fullName: 'Ali Raza',
+            fatherName: 'Muhammad Tariq',
+            idNumber: '35202-1234567-1',
+            gender: 'male',
+            dateOfBirth: '1994-03-15',
+            expiryDate: '2031-03-15',
+          ),
+          summary: 'CNIC FRONT verified successfully.',
+        ),
+        const DriverDocumentModel(
+          id: 'CNIC_BACK',
+          type: DriverDocumentType.cnicBack,
+          status: DocVerificationStatus.verified,
+          confidence: 0.94,
+          extractedFields: AiExtractedFields(
+            idNumber: '35202-1234567-1',
+            presentAddress: 'House 42, Model Town, Lahore',
+          ),
+          summary: 'CNIC BACK verified successfully.',
+        ),
+      ]);
+      await tester.pumpAndSettle();
+
+      // Zero RenderFlex overflows
+      expect(tester.takeException(), isNull);
+
+      // Actual extracted values appear inside the inputs
+      expect(find.text('Ali Raza'), findsWidgets);
+      expect(find.text('Muhammad Tariq'), findsWidgets);
+      expect(find.text('35202-1234567-1'), findsWidgets);
+      expect(find.text('1994-03-15'), findsOneWidget);
+      expect(find.text('2031-03-15'), findsOneWidget);
+      expect(find.text('House 42, Model Town, Lahore'), findsOneWidget);
+
+      // Verified button state replaces Verify Now on both CNIC cards
+      expect(find.text('Verified'), findsNWidgets(2));
+      expect(find.text('Replace Photo'), findsNWidgets(2));
+    });
+
+    testWidgets('Rejected AI verdict displays Scan Rejected instead of 93% Match', (
+      tester,
+    ) async {
+      const rejectedDoc = DriverDocumentModel(
+        id: 'CNIC_FRONT',
+        type: DriverDocumentType.cnicFront,
+        status: DocVerificationStatus.rejected,
+        confidence: 0.93,
+        issues: ['Could not read a valid 13-digit Pakistani CNIC number from CNIC Front.'],
+        summary: 'CNIC Front scan rejected.',
+      );
+
+      expect(
+        DriverVerificationScreen.aiVerdictBadgeLabel(rejectedDoc),
+        equals('Scan Rejected'),
+      );
+      expect(
+        DriverVerificationScreen.aiVerdictBadgeLabel(rejectedDoc),
+        isNot(contains('93% Match')),
+      );
+
+      const verifiedDoc = DriverDocumentModel(
+        id: 'CNIC_FRONT',
+        type: DriverDocumentType.cnicFront,
+        status: DocVerificationStatus.verified,
+        confidence: 0.93,
+      );
+      expect(
+        DriverVerificationScreen.aiVerdictBadgeLabel(verifiedDoc),
+        equals('93% Match'),
+      );
+    });
   });
 }

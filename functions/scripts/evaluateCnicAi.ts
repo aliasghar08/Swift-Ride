@@ -6,8 +6,13 @@ import {
   validatePakistaniCnicStructure,
 } from '../src/modules/ai/documentSchemas';
 import {
+  buildCalibratedCnicPrompt,
+  DEFAULT_CNIC_CALIBRATION_CONFIG,
+} from '../src/modules/ai/cnicCalibration';
+import {
   detectImageMimeType,
   parseJsonWithFenceStrip,
+  runStructuredGeminiExtraction,
 } from '../src/modules/ai/verifyDriverDocument';
 
 interface CnicEvalVector {
@@ -233,7 +238,7 @@ function evaluateDecision(v: CnicEvalVector, threshold: number): 'VERIFIED' | 'R
   return 'VERIFIED';
 }
 
-function main() {
+async function main() {
   const threshold = 0.8;
   let tp = 0;
   let fp = 0;
@@ -291,6 +296,48 @@ function main() {
   if (resolveCnicModelName('projects/123/locations/us-central1/models/custom-cnic') !==
       'projects/123/locations/us-central1/models/custom-cnic') {
     failures.push('[MODEL] FINETUNED_CNIC_MODEL override was not respected');
+  }
+
+  // Verify calibrated prompt handles glossy polycarbonate SNIC surfaces and all 4 rotations
+  const frontPrompt = buildCalibratedCnicPrompt('cnic_front', DEFAULT_CNIC_CALIBRATION_CONFIG);
+  if (!frontPrompt.includes('glossy polycarbonate') || !frontPrompt.includes('0°, 90°, 180°, 270°')) {
+    failures.push('[PROMPT] Calibrated front prompt missing glossy polycarbonate or 4-rotation guidance');
+  }
+
+  // Verify cnic-detector predicting screen_spoof/non_cnic does NOT short-circuit Gemini Vision OCR
+  const origFetch = globalThis.fetch;
+  const origGeminiKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  const largeJpegB64 = Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+    Buffer.alloc(2500, 0),
+  ]).toString('base64');
+  let fetchCallCount = 0;
+  globalThis.fetch = (async () => {
+    fetchCallCount++;
+    return {
+      ok: true,
+      json: async () => ({
+        accepted: false,
+        isCnic: false,
+        predictedClass: 'screen_spoof',
+        confidence: 0.93,
+        detectedRotationDeg: 90,
+        isSpoof: true,
+        sideMatch: false,
+      }),
+    };
+  }) as unknown as typeof fetch;
+  try {
+    const res = await runStructuredGeminiExtraction('cnic_front', largeJpegB64, 'image/jpeg');
+    if (fetchCallCount < 2 || !res.aiFailed) {
+      failures.push('[ADVISORY] Expected cnic-detector spoof prediction to proceed to Gemini Vision');
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origGeminiKey !== undefined) {
+      process.env.GEMINI_API_KEY = origGeminiKey;
+    }
   }
 
   const precision = tp + fp > 0 ? tp / (tp + fp) : 0;

@@ -1,4 +1,5 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { VertexAI } from '@google-cloud/vertexai';
 import pino from 'pino';
 
 export const logger = pino({
@@ -7,8 +8,18 @@ export const logger = pino({
 });
 
 export const AI_CONFIG = {
-  MODEL_NAME: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-  FALLBACK_MODEL_NAME: process.env.GEMINI_FALLBACK_MODEL || 'gemini-2.5-flash',
+  GCP_PROJECT_ID: process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT || 'swift-ride-5ab75',
+  VERTEX_LOCATION: process.env.VERTEX_LOCATION || 'global',
+  MODEL_NAME: process.env.VERTEX_AI_MODEL || process.env.GEMINI_MODEL || 'gemini-4-hydrogen',
+  FALLBACK_MODEL_NAME: process.env.GEMINI_FALLBACK_MODEL || 'gemini-4-neon',
+  FALLBACK_MODELS: Array.from(
+    new Set([
+      process.env.VERTEX_AI_MODEL || process.env.GEMINI_MODEL || 'gemini-4-hydrogen',
+      'gemini-4-hydrogen',
+      'gemini-4-neon',
+      'gemini-4-carbon',
+    ])
+  ),
   FINETUNED_CNIC_MODEL: process.env.FINETUNED_CNIC_MODEL || '',
   CNIC_DETECTOR_URL:
     process.env.CNIC_DETECTOR_URL ||
@@ -29,6 +40,20 @@ export function resolveCnicModelName(override?: string): string {
 }
 
 let genAIClient: GoogleGenerativeAI | null = null;
+let vertexAIClient: VertexAI | null = null;
+
+export function getVertexAIClient(): VertexAI {
+  if (!vertexAIClient) {
+    vertexAIClient = new VertexAI({
+      project: AI_CONFIG.GCP_PROJECT_ID,
+      location: AI_CONFIG.VERTEX_LOCATION,
+      ...(AI_CONFIG.VERTEX_LOCATION === 'global'
+        ? { apiEndpoint: 'aiplatform.googleapis.com' }
+        : {}),
+    });
+  }
+  return vertexAIClient;
+}
 
 export function getGeminiClient(): GoogleGenerativeAI {
   if (!genAIClient) {

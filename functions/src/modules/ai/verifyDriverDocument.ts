@@ -3,7 +3,8 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { db } from '../../config/firebase';
 import { APP_CONSTANTS } from '../../config/constants';
-import { AI_CONFIG, getGeminiClient, logger, resolveCnicModelName } from '../../config/ai';
+import { AI_CONFIG, getGeminiClient, getVertexAIClient, logger, resolveCnicModelName } from '../../config/ai';
+import type { ResponseSchema as VertexResponseSchema } from '@google-cloud/vertexai';
 import { assertAuthenticated } from '../../middleware/auth';
 import { validateInput } from '../../middleware/validation';
 import { z } from 'zod';
@@ -246,7 +247,8 @@ export async function runStructuredGeminiExtraction(
   const resolvedMime = detectImageMimeType(cleanBase64, mimeType);
   const primaryModelName = resolveCnicModelName();
 
-  // Optional custom trained CNIC detector pre-check hook (4000ms AbortController timeout, fail-open)
+  // Non-blocking advisory CNIC detector pre-check (4000ms AbortController timeout, fail-open).
+  // Used only for orientation hints and telemetry logging — always forward to Gemini Vision OCR.
   let detectedRotationDeg = 0;
   if (
     AI_CONFIG.CNIC_DETECTOR_URL &&
@@ -281,41 +283,23 @@ export async function runStructuredGeminiExtraction(
         if (typeof det.detectedRotationDeg === 'number') {
           detectedRotationDeg = det.detectedRotationDeg;
         }
-        const detConf = typeof det.confidence === 'number' ? det.confidence : 0;
-        const rejectNonCnic = det.predictedClass === 'non_cnic' || det.isCnic === false;
-        const rejectWrongSide =
-          (docType === 'cnic_front' && det.predictedClass === 'cnic_back') ||
-          (docType === 'cnic_back' && det.predictedClass === 'cnic_front') ||
-          det.sideMatch === false;
-        const rejectSpoof = (det.isSpoof === true || det.predictedClass === 'screen_spoof') && detConf >= 0.8;
-        const rejectBlur = det.isBlurry === true;
-
-        if (det.accepted === false || rejectNonCnic || rejectWrongSide || rejectSpoof || rejectBlur) {
-          return {
-            extractedFields: {},
-            fieldConfidence: {},
-            confidence: detConf || 0.25,
-            isPakistaniCnic: !rejectNonCnic,
-            detectedSide:
-              det.predictedClass === 'cnic_front'
-                ? 'front'
-                : det.predictedClass === 'cnic_back'
-                  ? 'back'
-                  : 'unknown',
-            hasNadraEmblemOrQr: false,
-            isPhysicalCard: !rejectSpoof,
-            glareOrBlurDetected: rejectBlur,
-            isExpired: false,
-            qualityWarning:
-              det.rejectionReason ||
-              'CNIC card detector flagged this photo. Please retake a clear photo of your original card.',
-            aiFailed: false,
-          };
-        }
+        logger.info(
+          {
+            docType,
+            predictedClass: det.predictedClass,
+            confidence: det.confidence,
+            detectedRotationDeg,
+            isBlurry: det.isBlurry,
+            isSpoof: det.isSpoof,
+            sideMatch: det.sideMatch,
+            accepted: det.accepted,
+          },
+          'Advisory CNIC_DETECTOR_URL telemetry (proceeding to Gemini Vision OCR)'
+        );
       }
     } catch (detErr: unknown) {
       const detMsg = detErr instanceof Error ? detErr.message : String(detErr);
-      logger.warn({ err: detMsg, docType }, 'Custom CNIC_DETECTOR_URL pre-check failed open to Gemini Vision');
+      logger.warn({ err: detMsg, docType }, 'Advisory CNIC_DETECTOR_URL pre-check failed open to Gemini Vision');
     } finally {
       clearTimeout(timer);
     }
@@ -326,7 +310,7 @@ export async function runStructuredGeminiExtraction(
       docType === 'cnic_front' || docType === 'cnic_back'
         ? await loadCnicCalibrationConfig()
         : undefined;
-    const client = getGeminiClient();
+    const useVertexAi = process.env.USE_VERTEX_AI !== 'false';
     const rotationHint =
       detectedRotationDeg !== 0
         ? `\nNOTE: Card pre-detector indicates this photo is rotated ${detectedRotationDeg} degrees clockwise. Mentally rotate it upright before reading.`
@@ -335,60 +319,132 @@ export async function runStructuredGeminiExtraction(
     const systemInstruction =
       'You are an expert Pakistani document verification and OCR engine for SwiftRide. Return only schema-compliant JSON.';
 
-    let parsed: Record<string, unknown>;
-    try {
-      // Attempt 1: strict responseSchema
+    const callModelJson = async (
+      modelName: string,
+      promptText: string,
+      withSchema: boolean
+    ): Promise<string> => {
+      if (useVertexAi) {
+        const vertex = getVertexAIClient();
+        const model = vertex.getGenerativeModel({
+          model: modelName,
+          systemInstruction: { role: 'system', parts: [{ text: systemInstruction }] },
+          generationConfig: {
+            maxOutputTokens: 4096,
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+            ...(withSchema
+              ? { responseSchema: DOCUMENT_RESPONSE_SCHEMAS[docType] as unknown as VertexResponseSchema }
+              : {}),
+          },
+        });
+        const resp = await model.generateContent({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: promptText },
+                { inlineData: { data: cleanBase64, mimeType: resolvedMime } },
+              ],
+            },
+          ],
+        });
+        const parts = resp.response.candidates?.[0]?.content?.parts || [];
+        return parts.map((p) => ('text' in p && typeof p.text === 'string' ? p.text : '')).join('');
+      }
+
+      const client = getGeminiClient();
       const model = client.getGenerativeModel({
-        model: primaryModelName,
+        model: modelName,
         systemInstruction,
         generationConfig: {
-          maxOutputTokens: 1024,
+          maxOutputTokens: 4096,
           temperature: 0.1,
           responseMimeType: 'application/json',
-          responseSchema: DOCUMENT_RESPONSE_SCHEMAS[docType],
+          ...(withSchema ? { responseSchema: DOCUMENT_RESPONSE_SCHEMAS[docType] } : {}),
         },
       });
       const response = await model.generateContent([
-        prompt,
+        promptText,
         { inlineData: { data: cleanBase64, mimeType: resolvedMime } },
       ]);
-      parsed = parseJsonWithFenceStrip(response.response.text());
-    } catch (attempt1Err: unknown) {
-      const a1Msg = attempt1Err instanceof Error ? attempt1Err.message : String(attempt1Err);
-      const a1Status = (attempt1Err as { status?: unknown })?.status;
-      logger.warn(
-        { err: a1Msg, status: a1Status, model: primaryModelName, mimeType: resolvedMime, docType },
-        'Gemini Attempt 1 (responseSchema) failed; retrying without responseSchema'
-      );
+      return response.response.text();
+    };
 
-      // Attempt 2: schema-free JSON retry (and fallback model if primary model unsupported/404)
-      const shouldUseFallbackModel =
-        a1Status === 404 ||
-        a1Msg.includes('not found') ||
-        a1Msg.includes('is not supported') ||
-        a1Msg.includes('models/');
-      const retryModelName = shouldUseFallbackModel
-        ? AI_CONFIG.FALLBACK_MODEL_NAME
-        : primaryModelName;
-      const schemaProps = Object.keys(
-        (DOCUMENT_RESPONSE_SCHEMAS[docType] as { properties?: Record<string, unknown> })
-          .properties || {}
-      ).join(', ');
+    const modelCandidates = Array.from(
+      new Set([primaryModelName, ...AI_CONFIG.FALLBACK_MODELS])
+    );
+    const schemaProps = Object.keys(
+      (DOCUMENT_RESPONSE_SCHEMAS[docType] as { properties?: Record<string, unknown> })
+        .properties || {}
+    ).join(', ');
 
-      const fallbackModel = client.getGenerativeModel({
-        model: retryModelName,
-        systemInstruction,
-        generationConfig: {
-          maxOutputTokens: 1024,
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-        },
-      });
-      const fallbackResponse = await fallbackModel.generateContent([
-        `${prompt}\n\nReturn valid JSON containing these exact keys: ${schemaProps}`,
-        { inlineData: { data: cleanBase64, mimeType: resolvedMime } },
-      ]);
-      parsed = parseJsonWithFenceStrip(fallbackResponse.response.text());
+    let parsed: Record<string, unknown> | null = null;
+    let lastErr: unknown = null;
+
+    for (const candidateModel of modelCandidates) {
+      try {
+        // Attempt 1: strict responseSchema
+        const rawText = await callModelJson(candidateModel, prompt, true);
+        parsed = parseJsonWithFenceStrip(rawText);
+        break;
+      } catch (attempt1Err: unknown) {
+        const a1Msg = attempt1Err instanceof Error ? attempt1Err.message : String(attempt1Err);
+        const a1Status = (attempt1Err as { status?: unknown })?.status;
+        const isModelNotFound =
+          a1Status === 404 ||
+          a1Msg.includes('404') ||
+          a1Msg.includes('NOT_FOUND') ||
+          a1Msg.includes('not found') ||
+          a1Msg.includes('is not supported') ||
+          a1Msg.includes('only supported in');
+
+        if (isModelNotFound) {
+          logger.warn(
+            { err: a1Msg, status: a1Status, model: candidateModel, docType },
+            'Vertex AI model unavailable; falling back to next model in FALLBACK_MODELS'
+          );
+          lastErr = attempt1Err;
+          continue;
+        }
+
+        logger.warn(
+          {
+            err: a1Msg,
+            status: a1Status,
+            model: candidateModel,
+            provider: useVertexAi ? 'vertexai' : 'aistudio',
+            mimeType: resolvedMime,
+            docType,
+          },
+          'Gemini Attempt 1 (responseSchema) failed; retrying without responseSchema'
+        );
+
+        try {
+          // Attempt 2: schema-free JSON retry on the same model
+          const rawFallbackText = await callModelJson(
+            candidateModel,
+            `${prompt}\n\nReturn valid JSON containing these exact keys: ${schemaProps}`,
+            false
+          );
+          parsed = parseJsonWithFenceStrip(rawFallbackText);
+          break;
+        } catch (attempt2Err: unknown) {
+          logger.warn(
+            {
+              err: attempt2Err instanceof Error ? attempt2Err.message : String(attempt2Err),
+              model: candidateModel,
+              docType,
+            },
+            'Gemini Attempt 2 failed; trying next fallback model if available'
+          );
+          lastErr = attempt2Err;
+        }
+      }
+    }
+
+    if (!parsed) {
+      throw lastErr instanceof Error ? lastErr : new Error(String(lastErr || 'All Vertex AI models failed'));
     }
 
     // Deterministic server-side normalization
@@ -474,6 +530,14 @@ export async function runStructuredGeminiExtraction(
       'Structured Gemini extraction failed on both attempts'
     );
     const shortReason = message.length > 140 ? `${message.slice(0, 140)}...` : message;
+    const numericStatus = typeof status === 'number' ? status : Number(status);
+    const isUpstreamServiceOutage =
+      numericStatus === 402 ||
+      numericStatus === 403 ||
+      numericStatus === 429 ||
+      (numericStatus >= 500 && numericStatus < 600) ||
+      /402|403|429|payment required|quota|billing|resource exhausted|unavailable/i.test(message);
+
     return {
       extractedFields: {},
       fieldConfidence: {},
@@ -484,9 +548,13 @@ export async function runStructuredGeminiExtraction(
       isPhysicalCard: true,
       glareOrBlurDetected: false,
       isExpired: false,
-      qualityWarning: `AI scan error (${status ?? 'API'}): ${shortReason}`,
+      qualityWarning: isUpstreamServiceOutage
+        ? 'AI verification service is temporarily unavailable. Please try again shortly.'
+        : `AI scan error (${status ?? 'API'}): ${shortReason}`,
       aiFailed: true,
-      aiErrorDetail: `${status ? `HTTP ${status}: ` : ''}${shortReason}`,
+      aiErrorDetail: isUpstreamServiceOutage
+        ? 'AI verification service is temporarily unavailable. Please try again shortly.'
+        : `${status ? `HTTP ${status}: ` : ''}${shortReason}`,
     };
   }
 }
@@ -576,10 +644,13 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
 
   if (extraction.aiFailed) {
     status = 'REJECTED';
+    const detail = extraction.aiErrorDetail || '';
     issues.push(
-      extraction.aiErrorDetail
-        ? `AI scan failed (${extraction.aiErrorDetail}). Please check configuration or retake photo.`
-        : 'Automated AI scan could not process this image. Please retake a clear photo and re-scan.'
+      detail.includes('temporarily unavailable')
+        ? 'AI verification service is temporarily unavailable. Please try again shortly.'
+        : detail
+          ? `AI scan failed (${detail}). Please try again shortly.`
+          : 'AI verification service is temporarily unavailable. Please try again shortly.'
     );
   } else {
     if ((docType === 'cnic_front' || docType === 'cnic_back') && !extraction.isPakistaniCnic) {
@@ -594,7 +665,19 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       status = 'REJECTED';
       issues.push('Wrong side uploaded: this is the front of your CNIC. Please upload the back side.');
     }
-    if (!extraction.isPhysicalCard) {
+    const extractedCnicCandidate = normalizePakistaniCnic(ef.cnicNumber as string | undefined);
+    const sideMatchesForBypass =
+      (docType === 'cnic_front' && extraction.detectedSide === 'front') ||
+      (docType === 'cnic_back' && extraction.detectedSide === 'back');
+    const allowBorderlinePhysicalCard =
+      (docType === 'cnic_front' || docType === 'cnic_back') &&
+      extraction.isPakistaniCnic &&
+      sideMatchesForBypass &&
+      !!extractedCnicCandidate &&
+      !extraction.isExpired &&
+      extraction.confidence >= 0.75;
+
+    if (!extraction.isPhysicalCard && !allowBorderlinePhysicalCard) {
       status = 'REJECTED';
       issues.push('Screen photo or photocopy detected. Please photograph your original physical CNIC card.');
     }
@@ -1019,7 +1102,7 @@ export const verifyDriverDocument = onCall(
   {
     region: APP_CONSTANTS.REGION,
     enforceAppCheck: false,
-    timeoutSeconds: 60,
+    timeoutSeconds: 120,
     memory: '512MiB',
     secrets: ['GEMINI_API_KEY'],
   },

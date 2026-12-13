@@ -33,6 +33,16 @@ class DriverVerificationScreen extends StatefulWidget {
     this.connectivityService,
   });
 
+  /// Returns the badge label for the AI Verification Verdict modal.
+  /// Never displays `"XX% Match"` on rejected documents.
+  @visibleForTesting
+  static String aiVerdictBadgeLabel(DriverDocumentModel doc) {
+    if (doc.isVerified) {
+      return '${(doc.confidence * 100).toInt()}% Match';
+    }
+    return doc.isRejected ? 'Scan Rejected' : 'Needs Clearer Photo';
+  }
+
   @override
   State<DriverVerificationScreen> createState() =>
       _DriverVerificationScreenState();
@@ -396,10 +406,13 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
     AuthProvider auth,
   ) async {
     try {
+      final isIdDoc = type == DriverDocumentType.cnicFront ||
+          type == DriverDocumentType.cnicBack ||
+          type == DriverDocumentType.drivingLicense;
       final path = await NativeMediaService.instance.pickImage(
         source: source,
-        maxDimension: 1600,
-        jpegQuality: 85,
+        maxDimension: isIdDoc ? 1800 : 1600,
+        jpegQuality: isIdDoc ? 92 : 85,
       );
       if (path != null && mounted) {
         final file = File(path);
@@ -1092,7 +1105,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
-                      '${(doc.confidence * 100).toInt()}% Match',
+                      DriverVerificationScreen.aiVerdictBadgeLabel(doc),
                       style: const TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.w700,

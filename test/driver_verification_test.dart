@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:swiftride/services/ml/on_device_cnic_ocr_service.dart';
 
 import 'package:swiftride/core/provider/custom_provider.dart';
 import 'package:swiftride/core/utils/vehicle_validator.dart';
@@ -946,6 +948,40 @@ void main() {
         DriverVerificationScreen.aiVerdictBadgeLabel(verifiedDoc),
         equals('93% Match'),
       );
+    });
+
+    test('OnDeviceCnicOcrService parses clear Smart NIC locally and falls back on MissingPluginException', () async {
+      final ocr = OnDeviceCnicOcrService.instance;
+      addTearDown(ocr.resetForTesting);
+
+      ocr.setRunnerForTesting((_) async => [
+        'ISLAMIC REPUBLIC OF PAKISTAN',
+        'NATIONAL IDENTITY CARD • NADRA',
+        'Name: TARIQ MEHMOOD',
+        'Father Name: MUHAMMAD YOUSAF',
+        'Gender: M',
+        'Identity Number: 33202-4819273-5',
+        'Date of Birth: 12.04.1988',
+        'Date of Expiry: 15.08.2032',
+      ], deviceSupportedOverride: true);
+
+      final frontRes = await ocr.analyze('/tmp/mock_snic.jpg', expectedSide: 'front');
+      expect(frontRes.deviceSupported, isTrue);
+      expect(frontRes.hasNadraMarkers, isTrue);
+      expect(frontRes.detectedSide, equals('front'));
+      expect(frontRes.cnicNumber, equals('33202-4819273-5'));
+      expect(frontRes.fullName, equals('TARIQ MEHMOOD'));
+      expect(frontRes.fatherName, equals('MUHAMMAD YOUSAF'));
+      expect(frontRes.onDeviceConfidence, greaterThanOrEqualTo(0.85));
+
+      // MissingPluginException triggers seamless Cloud AI fallback
+      ocr.setRunnerForTesting(
+        (_) async => throw MissingPluginException('No ML Kit'),
+        deviceSupportedOverride: true,
+      );
+      final unsupportedRes = await ocr.analyze('/tmp/mock_snic.jpg', expectedSide: 'front');
+      expect(unsupportedRes.deviceSupported, isFalse);
+      expect(unsupportedRes.fallbackReason, equals('device_unsupported'));
     });
   });
 }

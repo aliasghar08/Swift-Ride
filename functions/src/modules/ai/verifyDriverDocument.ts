@@ -34,6 +34,24 @@ const SubmittedFieldsSchema = z.object({
   makeModel: z.string().optional(),
 });
 
+const OnDeviceOcrSchema = z.object({
+  deviceSupported: z.boolean().optional(),
+  fallbackReason: z.string().optional(),
+  onDeviceConfidence: z.number().min(0).max(1).default(0),
+  hasNadraMarkers: z.boolean().default(false),
+  detectedSide: z.enum(['front', 'back', 'unknown']).default('unknown'),
+  cnicNumber: z.string().nullable().optional(),
+  fullName: z.string().nullable().optional(),
+  fatherName: z.string().nullable().optional(),
+  gender: z.string().nullable().optional(),
+  dateOfBirth: z.string().nullable().optional(),
+  issueDate: z.string().nullable().optional(),
+  expiryDate: z.string().nullable().optional(),
+  isLifetime: z.boolean().optional(),
+  presentAddress: z.string().nullable().optional(),
+  permanentAddress: z.string().nullable().optional(),
+});
+
 const VerifyDriverDocumentSchema = z
   .object({
     action: z.enum(['extract', 'verify']).default('verify'),
@@ -46,6 +64,8 @@ const VerifyDriverDocumentSchema = z
     downloadUrl: z.string().optional(),
     submittedFields: SubmittedFieldsSchema.optional(),
     expectedData: SubmittedFieldsSchema.optional(),
+    deviceSupportsOnDeviceMl: z.boolean().optional(),
+    onDeviceOcr: OnDeviceOcrSchema.optional(),
   })
   .refine((d) => Boolean(d.docType || d.documentType), {
     message: 'Either docType or documentType is required.',
@@ -213,15 +233,7 @@ Extract: isCleanAndSafe (seats clean and safe for riders), isPhysicalCard (real 
   }
 }
 
-/**
- * Calls Gemini Multimodal Vision with strict JSON responseSchema and applies
- * deterministic server-side normalization for CNICs, plates, and expiry dates.
- */
-export async function runStructuredGeminiExtraction(
-  docType: CanonicalDocType,
-  imageBase64: string,
-  mimeType: string
-): Promise<{
+export interface StructuredExtractionResult {
   extractedFields: Record<string, unknown>;
   fieldConfidence: Record<string, number>;
   confidence: number;
@@ -234,7 +246,17 @@ export async function runStructuredGeminiExtraction(
   qualityWarning: string | null;
   aiFailed: boolean;
   aiErrorDetail?: string;
-}> {
+}
+
+/**
+ * Calls Gemini Multimodal Vision with strict JSON responseSchema and applies
+ * deterministic server-side normalization for CNICs, plates, and expiry dates.
+ */
+export async function runStructuredGeminiExtraction(
+  docType: CanonicalDocType,
+  imageBase64: string,
+  mimeType: string
+): Promise<StructuredExtractionResult> {
   const cleanBase64 = cleanBase64Input(imageBase64);
   const decodedBytes = Buffer.from(cleanBase64, 'base64').length;
   if (decodedBytes < 2048) {
@@ -326,31 +348,45 @@ export async function runStructuredGeminiExtraction(
     ): Promise<string> => {
       if (useVertexAi) {
         const vertex = getVertexAIClient();
-        const model = vertex.getGenerativeModel({
-          model: modelName,
-          systemInstruction: { role: 'system', parts: [{ text: systemInstruction }] },
-          generationConfig: {
+        const invokeVertex = async (includeThinkingBudget: boolean): Promise<string> => {
+          const genConfig: Record<string, unknown> = {
             maxOutputTokens: 4096,
             temperature: 0.1,
             responseMimeType: 'application/json',
+            ...(includeThinkingBudget ? { thinkingConfig: { thinkingBudget: 256 } } : {}),
             ...(withSchema
               ? { responseSchema: DOCUMENT_RESPONSE_SCHEMAS[docType] as unknown as VertexResponseSchema }
               : {}),
-          },
-        });
-        const resp = await model.generateContent({
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                { text: promptText },
-                { inlineData: { data: cleanBase64, mimeType: resolvedMime } },
-              ],
-            },
-          ],
-        });
-        const parts = resp.response.candidates?.[0]?.content?.parts || [];
-        return parts.map((p) => ('text' in p && typeof p.text === 'string' ? p.text : '')).join('');
+          };
+          const model = vertex.getGenerativeModel({
+            model: modelName,
+            systemInstruction: { role: 'system', parts: [{ text: systemInstruction }] },
+            generationConfig: genConfig as never,
+          });
+          const resp = await model.generateContent({
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { text: promptText },
+                  { inlineData: { data: cleanBase64, mimeType: resolvedMime } },
+                ],
+              },
+            ],
+          });
+          const parts = resp.response.candidates?.[0]?.content?.parts || [];
+          return parts.map((p) => ('text' in p && typeof p.text === 'string' ? p.text : '')).join('');
+        };
+
+        try {
+          return await invokeVertex(true);
+        } catch (thinkingErr: unknown) {
+          const tMsg = thinkingErr instanceof Error ? thinkingErr.message : String(thinkingErr);
+          if (/thinking|unknown name|invalid json payload|thinkingConfig/i.test(tMsg)) {
+            return await invokeVertex(false);
+          }
+          throw thinkingErr;
+        }
       }
 
       const client = getGeminiClient();
@@ -568,6 +604,69 @@ export interface PersistVerificationParams {
   downloadUrl?: string;
   submittedFields?: z.infer<typeof SubmittedFieldsSchema>;
   force?: boolean;
+  deviceSupportsOnDeviceMl?: boolean;
+  onDeviceOcr?: z.input<typeof OnDeviceOcrSchema>;
+}
+
+/**
+ * Evaluates whether a clear Pakistani Smart NIC scan extracted on-device via
+ * ML Kit satisfies all deterministic NADRA rules so Vertex AI can be skipped ($0 cost).
+ */
+export function tryEvaluateOnDeviceCnicFastPath(
+  docType: CanonicalDocType,
+  deviceSupportsOnDeviceMl?: boolean,
+  onDeviceOcr?: z.input<typeof OnDeviceOcrSchema>
+): StructuredExtractionResult | null {
+  if (docType !== 'cnic_front' && docType !== 'cnic_back') return null;
+  if (deviceSupportsOnDeviceMl !== true || !onDeviceOcr) return null;
+  const conf = onDeviceOcr.onDeviceConfidence ?? 0;
+  if (conf < 0.85 || onDeviceOcr.hasNadraMarkers !== true) return null;
+
+  const expectedSide = docType === 'cnic_front' ? 'front' : 'back';
+  if (onDeviceOcr.detectedSide !== expectedSide) return null;
+
+  const cnicCheck = validatePakistaniCnicStructure(onDeviceOcr.cnicNumber ?? null);
+  if (!cnicCheck.valid || !cnicCheck.normalized) return null;
+
+  const isLifetime = onDeviceOcr.isLifetime === true;
+  if (isExpiredDate(onDeviceOcr.expiryDate ?? null, isLifetime)) return null;
+
+  const extractedFields: Record<string, unknown> = {
+    isPakistaniCnic: true,
+    detectedSide: expectedSide,
+    hasNadraEmblemOrQr: true,
+    cnicNumber: cnicCheck.normalized,
+    fullName: onDeviceOcr.fullName ?? null,
+    fatherName: onDeviceOcr.fatherName ?? null,
+    gender: onDeviceOcr.gender ?? cnicCheck.gender ?? null,
+    dateOfBirth: onDeviceOcr.dateOfBirth ?? null,
+    issueDate: onDeviceOcr.issueDate ?? null,
+    expiryDate: onDeviceOcr.expiryDate ?? null,
+    isLifetime,
+    presentAddress: onDeviceOcr.presentAddress ?? null,
+    permanentAddress: onDeviceOcr.permanentAddress ?? null,
+    isPhysicalCard: true,
+    glareOrBlurDetected: false,
+    isExpired: false,
+    confidence: conf,
+  };
+
+  return {
+    extractedFields,
+    fieldConfidence: {
+      cnicNumber: conf,
+      overall: conf,
+    },
+    confidence: conf,
+    isPakistaniCnic: true,
+    detectedSide: expectedSide,
+    hasNadraEmblemOrQr: true,
+    isPhysicalCard: true,
+    glareOrBlurDetected: false,
+    isExpired: false,
+    qualityWarning: null,
+    aiFailed: false,
+  };
 }
 
 /**
@@ -579,7 +678,18 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
   allDocumentsVerified: boolean;
   cnicStatus: string;
 }> {
-  const { driverId, docType, imageBase64, mimeType, storagePath, downloadUrl, submittedFields, force } = params;
+  const {
+    driverId,
+    docType,
+    imageBase64,
+    mimeType,
+    storagePath,
+    downloadUrl,
+    submittedFields,
+    force,
+    deviceSupportsOnDeviceMl,
+    onDeviceOcr,
+  } = params;
   const firestoreDocId = toFirestoreDocId(docType);
 
   const driverRef = db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).doc(driverId);
@@ -633,7 +743,21 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       : null;
   const minConfidence = calibrationConfig?.minConfidenceThreshold ?? 0.8;
 
-  const extraction = await runStructuredGeminiExtraction(docType, imageBase64, mimeType);
+  const fastPathExtraction = tryEvaluateOnDeviceCnicFastPath(
+    docType,
+    deviceSupportsOnDeviceMl,
+    onDeviceOcr
+  );
+  const usedOnDeviceFastPath = fastPathExtraction !== null;
+  if (usedOnDeviceFastPath) {
+    logger.info(
+      { driverId, docType, confidence: fastPathExtraction.confidence },
+      'Verified CNIC via $0 on-device ML Kit fast path (skipped Vertex AI)'
+    );
+  }
+  const extraction =
+    fastPathExtraction ??
+    (await runStructuredGeminiExtraction(docType, imageBase64, mimeType));
   const ef = extraction.extractedFields;
   const submitted = submittedFields || {};
 
@@ -901,10 +1025,10 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       storagePath: storagePath || null,
       ...(validDownloadUrl ? { downloadUrl: validDownloadUrl } : {}),
       isVerified: status === 'VERIFIED',
-      verificationMode: 'AUTONOMOUS_AI',
+      verificationMode: usedOnDeviceFastPath ? 'ON_DEVICE_ML_VERIFIED' : 'AUTONOMOUS_AI',
       verifiedAt: status === 'VERIFIED' ? FieldValue.serverTimestamp() : null,
       updatedAt: FieldValue.serverTimestamp(),
-      aiModel: AI_CONFIG.MODEL_NAME,
+      aiModel: usedOnDeviceFastPath ? 'on_device_ml_kit' : AI_CONFIG.MODEL_NAME,
     }),
     { merge: true }
   );
@@ -1155,6 +1279,8 @@ export const verifyDriverDocument = onCall(
         storagePath: data.storagePath,
         downloadUrl: data.downloadUrl,
         submittedFields: submitted,
+        deviceSupportsOnDeviceMl: data.deviceSupportsOnDeviceMl,
+        onDeviceOcr: data.onDeviceOcr,
       });
 
       return {

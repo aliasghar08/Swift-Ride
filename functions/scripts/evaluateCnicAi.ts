@@ -13,6 +13,7 @@ import {
   detectImageMimeType,
   parseJsonWithFenceStrip,
   runStructuredGeminiExtraction,
+  tryEvaluateOnDeviceCnicFastPath,
 } from '../src/modules/ai/verifyDriverDocument';
 
 interface CnicEvalVector {
@@ -296,6 +297,37 @@ async function main() {
   if (resolveCnicModelName('projects/123/locations/us-central1/models/custom-cnic') !==
       'projects/123/locations/us-central1/models/custom-cnic') {
     failures.push('[MODEL] FINETUNED_CNIC_MODEL override was not respected');
+  }
+
+  // Verify $0 on-device ML Kit fast path vs Cloud AI fallback
+  const fastPass = tryEvaluateOnDeviceCnicFastPath('cnic_front', true, {
+    onDeviceConfidence: 0.92,
+    hasNadraMarkers: true,
+    detectedSide: 'front',
+    cnicNumber: '35202-1234567-1',
+    fullName: 'TARIQ MEHMOOD',
+    expiryDate: '2032-08-15',
+  });
+  if (!fastPass || fastPass.extractedFields.cnicNumber !== '35202-1234567-1') {
+    failures.push('[FAST_PATH] Expected high-confidence supported on-device Smart NIC to bypass Vertex AI');
+  }
+  const unsupportedFallback = tryEvaluateOnDeviceCnicFastPath('cnic_front', false, {
+    onDeviceConfidence: 0.95,
+    hasNadraMarkers: true,
+    detectedSide: 'front',
+    cnicNumber: '35202-1234567-1',
+  });
+  if (unsupportedFallback !== null) {
+    failures.push('[FALLBACK] Expected unsupported device to fall back to Vertex AI');
+  }
+  const lowConfFallback = tryEvaluateOnDeviceCnicFastPath('cnic_front', true, {
+    onDeviceConfidence: 0.72,
+    hasNadraMarkers: true,
+    detectedSide: 'front',
+    cnicNumber: '35202-1234567-1',
+  });
+  if (lowConfFallback !== null) {
+    failures.push('[FALLBACK] Expected low-confidence on-device OCR (<0.85) to fall back to Vertex AI');
   }
 
   // Verify calibrated prompt handles glossy polycarbonate SNIC surfaces and all 4 rotations

@@ -507,9 +507,12 @@ class DriverProvider extends ChangeNotifier {
     required DriverDocumentType type,
     required String imageBase64,
     Uint8List? rawBytes,
+    String? imagePath,
     String? downloadUrl,
     String mimeType = 'image/jpeg',
     Map<String, String>? expectedData,
+    bool? deviceSupportsOnDeviceMl,
+    Map<String, dynamic>? onDeviceOcr,
   }) async {
     final uid = _driverProfile.userId;
     if (uid.isEmpty) return null;
@@ -525,9 +528,12 @@ class DriverProvider extends ChangeNotifier {
         type: type,
         imageBase64: imageBase64,
         rawBytes: rawBytes,
+        imagePath: imagePath,
         downloadUrl: downloadUrl,
         mimeType: mimeType,
         expectedData: expectedData,
+        deviceSupportsOnDeviceMl: deviceSupportsOnDeviceMl,
+        onDeviceOcr: onDeviceOcr,
       );
 
       _documentsByType[type.code] = doc;

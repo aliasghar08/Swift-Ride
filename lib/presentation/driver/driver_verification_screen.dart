@@ -920,6 +920,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
         type: type,
         imageBase64: base64Image,
         rawBytes: bytes,
+        imagePath: file.path,
         mimeType: mimeType,
         expectedData: expected,
       );

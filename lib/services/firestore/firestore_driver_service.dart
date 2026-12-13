@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/network/network_connectivity_service.dart';
+import '../ml/on_device_cnic_ocr_service.dart';
 import '../../core/services/runtime_device_profiler.dart';
 import '../../core/utils/geohash_util.dart';
 import '../../core/utils/vehicle_validator.dart';
@@ -665,14 +666,32 @@ class FirestoreDriverService {
     required DriverDocumentType type,
     required String imageBase64,
     Uint8List? rawBytes,
+    String? imagePath,
     String? downloadUrl,
     String? storagePath,
     String mimeType = 'image/jpeg',
     Map<String, String>? expectedData,
+    bool? deviceSupportsOnDeviceMl,
+    Map<String, dynamic>? onDeviceOcr,
   }) async {
     final hasInternet = await _connectivity.hasInternetConnection();
     if (!hasInternet) {
       throw const NoInternetException();
+    }
+
+    bool? resolvedDeviceSupported = deviceSupportsOnDeviceMl;
+    Map<String, dynamic>? resolvedOnDeviceOcr = onDeviceOcr;
+    if (resolvedOnDeviceOcr == null &&
+        imagePath != null &&
+        imagePath.isNotEmpty &&
+        (type == DriverDocumentType.cnicFront ||
+            type == DriverDocumentType.cnicBack)) {
+      final ocrRes = await OnDeviceCnicOcrService.instance.analyze(
+        imagePath,
+        expectedSide: type == DriverDocumentType.cnicFront ? 'front' : 'back',
+      );
+      resolvedDeviceSupported ??= ocrRes.deviceSupported;
+      resolvedOnDeviceOcr = ocrRes.toJson();
     }
 
     String? resolvedUrl = downloadUrl;
@@ -721,6 +740,8 @@ class FirestoreDriverService {
       storagePath: resolvedPath,
       mimeType: mimeType,
       expectedData: expectedData,
+      deviceSupportsOnDeviceMl: resolvedDeviceSupported,
+      onDeviceOcr: resolvedOnDeviceOcr,
     );
   }
 
@@ -735,6 +756,8 @@ class FirestoreDriverService {
     String? storagePath,
     String mimeType = 'image/jpeg',
     Map<String, String>? expectedData,
+    bool? deviceSupportsOnDeviceMl,
+    Map<String, dynamic>? onDeviceOcr,
   }) async {
     final hasInternet = await _connectivity.hasInternetConnection();
     if (!hasInternet) {
@@ -830,6 +853,9 @@ class FirestoreDriverService {
           if (storagePath != null && storagePath.isNotEmpty) 'storagePath': storagePath,
           'submittedFields': ?expectedData,
           'expectedData': ?expectedData,
+          if (deviceSupportsOnDeviceMl != null)
+            'deviceSupportsOnDeviceMl': deviceSupportsOnDeviceMl,
+          if (onDeviceOcr != null) 'onDeviceOcr': onDeviceOcr,
         },
         const Duration(seconds: 60),
       );

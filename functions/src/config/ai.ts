@@ -17,7 +17,6 @@ export const AI_CONFIG = {
       process.env.VERTEX_AI_MODEL || process.env.GEMINI_MODEL || 'gemini-4-hydrogen',
       'gemini-4-hydrogen',
       'gemini-4-neon',
-      'gemini-4-carbon',
     ])
   ),
   FINETUNED_CNIC_MODEL: process.env.FINETUNED_CNIC_MODEL || '',

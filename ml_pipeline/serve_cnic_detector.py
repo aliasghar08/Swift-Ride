@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
 3-Model Self-Trained NADRA Verification & Bilingual OCR Server:
-  1. Dual-Head EfficientNet-B0 (Card Class + 4-Angle TTA Orientation)
-  2. MobileNetV3-Small FPN Zone Detector (nadra_zone_detector.onnx)
-  3. Bilingual English + Urdu ResNet-BiLSTM-CTC OCR (nadra_crnn_bilingual.onnx)
+1. Dual-Head EfficientNet-B0 (Orientation-Weighted Card Class + 4-Angle TTA)
+2. Card Deskew + MobileNetV3-Small FPN Zone Detector (nadra_zone_detector.onnx)
+3. Multi-Crop Bilingual English + Urdu ResNet-BiLSTM-CTC OCR (nadra_crnn_bilingual.onnx)
 """
 
 import base64
@@ -92,7 +92,7 @@ def _load_models() -> None:
 
 _load_models()
 
-app = FastAPI(title="SwiftRide 3-Model Self-Trained NADRA Suite", version="3.0.0")
+app = FastAPI(title="SwiftRide 3-Model Self-Trained NADRA Suite", version="3.1.0")
 
 
 class PredictRequest(BaseModel):
@@ -106,6 +106,23 @@ def _normalize_urdu_digits(raw: str) -> str:
     return raw.translate(trans)
 
 
+def _repair_cnic_digits(raw: str) -> str:
+    """Maps common CTC visual lookalikes in numeric CNIC strips before regex validation."""
+    s = _normalize_urdu_digits(raw)
+    confusables = str.maketrans({
+        "O": "0", "o": "0", "Q": "0", "D": "0",
+        "I": "1", "l": "1", "|": "1", "!": "1",
+        "Z": "2", "z": "2",
+        "S": "5", "s": "5",
+        "G": "6", "b": "6",
+        "T": "7",
+        "B": "8",
+        "g": "9", "q": "9",
+    })
+    s = s.translate(confusables)
+    return re.sub(r"[^0-9\-]", "", s)
+
+
 def _compute_blur_and_brightness(img: Image.Image) -> Tuple[float, float]:
     gray = img.convert("L")
     arr = np.asarray(gray, dtype=np.float32)
@@ -116,44 +133,94 @@ def _compute_blur_and_brightness(img: Image.Image) -> Tuple[float, float]:
     return blur_score, brightness
 
 
-def _run_4_angle_tta(img: Image.Image) -> Tuple[str, float, Dict[str, float], int]:
-    if _MODEL is None:
-        return "cnic_front", 0.85, {"cnic_front": 0.85, "cnic_back": 0.05, "screen_spoof": 0.05, "non_cnic": 0.05}, 0
-
+def _run_4_angle_tta(img: Image.Image) -> Tuple[str, float, Dict[str, float], int, Image.Image]:
     rgb = img.convert("RGB")
-    views = [
-        _NORM_TF(rgb),
-        _NORM_TF(rgb.rotate(-90, expand=True)),
-        _NORM_TF(rgb.rotate(180, expand=True)),
-        _NORM_TF(rgb.rotate(-270, expand=True)),
+    if _MODEL is None:
+        return "cnic_front", 0.85, {"cnic_front": 0.85, "cnic_back": 0.05, "screen_spoof": 0.05, "non_cnic": 0.05}, 0, rgb
+
+    rotated_pils = [
+        rgb,
+        rgb.rotate(-90, expand=True),
+        rgb.rotate(180, expand=True),
+        rgb.rotate(-270, expand=True),
     ]
-    batch = torch.stack(views, dim=0).to(_DEVICE)
+    batch = torch.stack([_NORM_TF(v) for v in rotated_pils], dim=0).to(_DEVICE)
 
     with torch.no_grad():
         cls_logits, orient_logits = _MODEL(batch)
         cls_probs = torch.softmax(cls_logits, dim=1)
         orient_probs = torch.softmax(orient_logits, dim=1)
-        mean_cls_probs = cls_probs.mean(dim=0).cpu().tolist()
-        orient_idx = int(torch.argmax(orient_probs[0]).item())
-        detected_deg = ORIENTATIONS[orient_idx]
 
-    prob_map = {cls_name: round(float(p), 4) for cls_name, p in zip(CLASSES, mean_cls_probs)}
-    best_idx = int(np.argmax(mean_cls_probs))
-    return CLASSES[best_idx], float(mean_cls_probs[best_idx]), prob_map, detected_deg
+        view_weights = orient_probs[0]
+        upright_idx = int(torch.argmax(view_weights).item())
+        detected_deg = ORIENTATIONS[upright_idx]
+
+        weighted_cls = (view_weights.unsqueeze(1) * cls_probs).sum(dim=0)
+        blended_cls = (0.85 * weighted_cls + 0.15 * cls_probs[upright_idx]).cpu().tolist()
+
+    prob_map = {cls_name: round(float(p), 4) for cls_name, p in zip(CLASSES, blended_cls)}
+    best_idx = int(np.argmax(blended_cls))
+    return CLASSES[best_idx], float(blended_cls[best_idx]), prob_map, detected_deg, rotated_pils[upright_idx]
 
 
-def _rotate_upright(rgb: Image.Image, detected_deg: int) -> Image.Image:
-    if detected_deg == 90:
-        return rgb.rotate(90, expand=True)
-    if detected_deg == 180:
-        return rgb.rotate(180, expand=True)
-    if detected_deg == 270:
-        return rgb.rotate(270, expand=True)
-    return rgb
+def _localize_and_deskew_card(upright: Image.Image) -> Image.Image:
+    """
+    Detects the rectangular CNIC card boundary in scene-composed images and warps it
+    to an axis-aligned 460x290 card frame so Zone Detector coordinates align cleanly.
+    """
+    rgb_arr = np.asarray(upright, dtype=np.uint8)
+    h, w = rgb_arr.shape[:2]
+    gray = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2GRAY)
+    blur = cv2.GaussianBlur(gray, (5, 5), 0)
+
+    edges = cv2.Canny(blur, 40, 130)
+    edges = cv2.dilate(edges, np.ones((3, 3), np.uint8), iterations=1)
+    contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    best_rect = None
+    best_area = 0.0
+    img_area = float(w * h)
+
+    for cnt in contours:
+        area = cv2.contourArea(cnt)
+        if area < 0.35 * img_area or area > 0.98 * img_area:
+            continue
+        rect = cv2.minAreaRect(cnt)
+        rw, rh = rect[1]
+        if rw < 10 or rh < 10:
+            continue
+        long_side, short_side = max(rw, rh), min(rw, rh)
+        aspect = long_side / short_side
+        if 1.35 <= aspect <= 1.85 and area > best_area:
+            best_area = area
+            best_rect = rect
+
+    if best_rect is None:
+        return upright
+
+    box = cv2.boxPoints(best_rect).astype(np.float32)
+    s = box.sum(axis=1)
+    diff = np.diff(box, axis=1).reshape(-1)
+    ordered = np.zeros((4, 2), dtype=np.float32)
+    ordered[0] = box[np.argmin(s)]
+    ordered[2] = box[np.argmax(s)]
+    ordered[1] = box[np.argmin(diff)]
+    ordered[3] = box[np.argmax(diff)]
+
+    dx = ordered[1][0] - ordered[0][0]
+    dy = ordered[1][1] - ordered[0][1]
+    angle_deg = abs(float(np.degrees(np.arctan2(dy, dx))))
+    if angle_deg > 18.0:
+        return upright
+
+    dst_w, dst_h = 460, 290
+    dst_pts = np.array([[0, 0], [dst_w - 1, 0], [dst_w - 1, dst_h - 1], [0, dst_h - 1]], dtype=np.float32)
+    M = cv2.getPerspectiveTransform(ordered, dst_pts)
+    warped = cv2.warpPerspective(rgb_arr, M, (dst_w, dst_h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return Image.fromarray(warped, mode="RGB")
 
 
 def _greedy_ctc_decode(logits: np.ndarray) -> Tuple[str, float]:
-    # logits shape: [1, T, V]
     row_logits = logits[0]
     exp_l = np.exp(row_logits - np.max(row_logits, axis=-1, keepdims=True))
     probs = exp_l / np.sum(exp_l, axis=-1, keepdims=True)
@@ -174,25 +241,34 @@ def _greedy_ctc_decode(logits: np.ndarray) -> Tuple[str, float]:
     return text, conf
 
 
+def _decode_crop(card_img: Image.Image, box: Tuple[int, int, int, int]) -> Tuple[str, float]:
+    assert _CRNN_SESS is not None
+    crop = card_img.crop(box).convert("L").resize((OCR_W, OCR_H), Image.Resampling.BICUBIC)
+    c_arr = ((np.asarray(crop, dtype=np.float32) / 255.0) - 0.5) / 0.5
+    logits = _CRNN_SESS.run(None, {"strip": c_arr[None, None, ...]})[0]
+    return _greedy_ctc_decode(logits)
+
+
 def _run_zone_and_crnn_ocr(upright: Image.Image) -> Tuple[Dict[str, Any], float]:
     if _ZONE_SESS is None or _CRNN_SESS is None or not _CRNN_VOCAB:
         return {}, 0.0
 
-    z_img = upright.convert("RGB").resize((ZONE_SIZE, ZONE_SIZE), Image.Resampling.BICUBIC)
+    card_img = _localize_and_deskew_card(upright)
+    z_img = card_img.convert("RGB").resize((ZONE_SIZE, ZONE_SIZE), Image.Resampling.BICUBIC)
     z_arr = np.asarray(z_img, dtype=np.float32) / 255.0
     mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
     std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
     z_arr = ((z_arr - mean) / std).transpose(2, 0, 1)[None, ...]
 
-    zones_out = _ZONE_SESS.run(None, {"image": z_arr})[0][0]  # [6, 5]
-    iw, ih = upright.size
+    zones_out = _ZONE_SESS.run(None, {"image": z_arr})[0][0]
+    iw, ih = card_img.size
     raw_fields: Dict[str, str] = {}
     confs: List[float] = []
 
-    for cls_idx, zone_name in enumerate(ZONE_CLASSES[:5]):  # 5 text zones
+    for cls_idx, zone_name in enumerate(ZONE_CLASSES[:5]):
         cx, cy, w, h = zones_out[cls_idx, 1:5]
-        pad_x = max(0.02, float(w) * 0.08)
-        pad_y = max(0.015, float(h) * 0.20)
+        pad_x = max(0.015, float(w) * 0.06)
+        pad_y = max(0.008, float(h) * 0.09)
         x1 = max(0, int((float(cx) - float(w) / 2.0 - pad_x) * iw))
         y1 = max(0, int((float(cy) - float(h) / 2.0 - pad_y) * ih))
         x2 = min(iw, int((float(cx) + float(w) / 2.0 + pad_x) * iw))
@@ -200,19 +276,33 @@ def _run_zone_and_crnn_ocr(upright: Image.Image) -> Tuple[Dict[str, Any], float]
         if x2 - x1 < 8 or y2 - y1 < 4:
             continue
 
-        crop = upright.crop((x1, y1, x2, y2)).convert("L").resize((OCR_W, OCR_H), Image.Resampling.BICUBIC)
-        c_arr = ((np.asarray(crop, dtype=np.float32) / 255.0) - 0.5) / 0.5
-        c_tensor = c_arr[None, None, ...]  # [1, 1, 32, 320]
-        logits = _CRNN_SESS.run(None, {"strip": c_tensor})[0]
-        txt, conf = _greedy_ctc_decode(logits)
+        txt, conf = _decode_crop(card_img, (x1, y1, x2, y2))
+
+        if zone_name == "cnic_number":
+            repaired = _repair_cnic_digits(txt)
+            if not re.search(r"([1-7]\d{4})-?(\d{7})-?(\d)", repaired) or conf < 0.85:
+                dy_shift = max(2, int((y2 - y1) * 0.14))
+                dx_pad = max(3, int((x2 - x1) * 0.04))
+                candidates = [
+                    (max(0, x1 - dx_pad), y1, min(iw, x2 + dx_pad), y2),
+                    (x1, max(0, y1 - dy_shift), x2, max(y1 + 6, y2 - dy_shift)),
+                    (x1, min(ih - 6, y1 + dy_shift), x2, min(ih, y2 + dy_shift)),
+                ]
+                best_txt, best_conf, best_valid = txt, conf, bool(re.search(r"([1-7]\d{4})-?(\d{7})-?(\d)", repaired))
+                for c_box in candidates:
+                    c_txt, c_conf = _decode_crop(card_img, c_box)
+                    c_valid = bool(re.search(r"([1-7]\d{4})-?(\d{7})-?(\d)", _repair_cnic_digits(c_txt)))
+                    if (c_valid and not best_valid) or (c_valid == best_valid and c_conf > best_conf):
+                        best_txt, best_conf, best_valid = c_txt, c_conf, c_valid
+                txt, conf = best_txt, best_conf
+
         txt = _normalize_urdu_digits(txt)
         raw_fields[zone_name] = txt
         if conf > 0:
             confs.append(conf)
 
-    # Normalize structured fields
-    cnic_raw = raw_fields.get("cnic_number", "")
-    cnic_match = re.search(r"([1-7]\d{4})-?(\d{7})-?(\d)", cnic_raw)
+    cnic_repaired = _repair_cnic_digits(raw_fields.get("cnic_number", ""))
+    cnic_match = re.search(r"([1-7]\d{4})-?(\d{7})-?(\d)", cnic_repaired)
     cnic_norm = f"{cnic_match.group(1)}-{cnic_match.group(2)}-{cnic_match.group(3)}" if cnic_match else None
     gender = None
     if cnic_norm:
@@ -256,12 +346,19 @@ def predict(req: PredictRequest):
 
     blur_score, brightness_score = _compute_blur_and_brightness(raw_img)
 
-    # Run illumination-invariant + budget-camera OpenCV preprocessing before 3-model inference
     raw_bgr = cv2.cvtColor(np.asarray(raw_img, dtype=np.uint8), cv2.COLOR_RGB2BGR)
     norm_bgr, norm_metrics = normalize_for_cnic_inference(raw_bgr)
     norm_img = Image.fromarray(cv2.cvtColor(norm_bgr, cv2.COLOR_BGR2RGB))
 
-    predicted_class, confidence, prob_map, detected_deg = _run_4_angle_tta(norm_img)
+    predicted_class, confidence, prob_map, detected_deg, upright_img = _run_4_angle_tta(norm_img)
+
+    spoof_threshold = 0.93 if brightness_score < 0.20 else 0.80
+    if predicted_class == "screen_spoof" and confidence < spoof_threshold:
+        cnic_candidates = {k: prob_map[k] for k in ("cnic_front", "cnic_back", "non_cnic")}
+        best_alt = max(cnic_candidates, key=cnic_candidates.get)
+        if cnic_candidates[best_alt] >= 0.15:
+            predicted_class = best_alt
+            confidence = float(cnic_candidates[best_alt])
 
     is_blurry = blur_score < MIN_BLUR_VARIANCE
     is_spoof = predicted_class == "screen_spoof"
@@ -275,13 +372,12 @@ def predict(req: PredictRequest):
     extracted_fields: Dict[str, Any] = {}
     ocr_confidence = 0.0
     if predicted_class == "cnic_front":
-        upright = _rotate_upright(norm_img, detected_deg)
-        extracted_fields, ocr_confidence = _run_zone_and_crnn_ocr(upright)
+        extracted_fields, ocr_confidence = _run_zone_and_crnn_ocr(upright_img)
 
     rejection_reason: Optional[str] = None
     if is_blurry:
         rejection_reason = "Image is too blurry for reliable CNIC extraction. Hold steady in good lighting."
-    elif is_spoof and confidence >= 0.80:
+    elif is_spoof and confidence >= spoof_threshold:
         rejection_reason = "Screen photo or photocopy detected. Please photograph your original physical CNIC card."
     elif predicted_class == "non_cnic":
         rejection_reason = "Not a valid Pakistani CNIC. Please capture a clear photo of your original NADRA CNIC."

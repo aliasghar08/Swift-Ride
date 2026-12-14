@@ -439,6 +439,10 @@ def predict(req: PredictRequest):
     ocr_confidence = 0.0
     if predicted_class == "cnic_front":
         extracted_fields, ocr_confidence = _run_zone_and_crnn_ocr(upright_img)
+        if not extracted_fields.get("cnicNumber"):
+            alt_fields, alt_conf = _run_zone_and_crnn_ocr(upright_img.rotate(180, expand=True))
+            if alt_fields.get("cnicNumber") or alt_conf > ocr_confidence:
+                extracted_fields, ocr_confidence = alt_fields, alt_conf
 
     rejection_reason: Optional[str] = None
     if is_blurry:

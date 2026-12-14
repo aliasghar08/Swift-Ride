@@ -11,8 +11,9 @@ RUN pip install --no-cache-dir --upgrade pip && \
       --index-url https://download.pytorch.org/whl/cpu \
       torch torchvision && \
     pip install --no-cache-dir \
-      fastapi uvicorn pydantic pillow numpy onnxruntime
+      fastapi uvicorn pydantic pillow numpy onnxruntime opencv-python-headless
 
+COPY illumination_normalizer.py /app/illumination_normalizer.py
 COPY serve_cnic_detector.py /app/serve_cnic_detector.py
 COPY dist /app/dist
 

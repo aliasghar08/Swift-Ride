@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import cv2
 import numpy as np
 import onnxruntime as ort
 import torch
@@ -22,6 +23,8 @@ from fastapi import FastAPI
 from PIL import Image, ImageFilter
 from pydantic import BaseModel
 from torchvision import models, transforms
+
+from illumination_normalizer import normalize_for_cnic_inference
 
 CLASSES = ["cnic_front", "cnic_back", "screen_spoof", "non_cnic"]
 ORIENTATIONS = [0, 90, 180, 270]
@@ -249,10 +252,16 @@ def healthz():
 def predict(req: PredictRequest):
     clean_b64 = req.imageBase64.split(";base64,")[-1].strip()
     raw_bytes = base64.b64decode(clean_b64)
-    img = Image.open(io.BytesIO(raw_bytes))
+    raw_img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
 
-    blur_score, brightness_score = _compute_blur_and_brightness(img)
-    predicted_class, confidence, prob_map, detected_deg = _run_4_angle_tta(img)
+    blur_score, brightness_score = _compute_blur_and_brightness(raw_img)
+
+    # Run illumination-invariant + budget-camera OpenCV preprocessing before 3-model inference
+    raw_bgr = cv2.cvtColor(np.asarray(raw_img, dtype=np.uint8), cv2.COLOR_RGB2BGR)
+    norm_bgr, norm_metrics = normalize_for_cnic_inference(raw_bgr)
+    norm_img = Image.fromarray(cv2.cvtColor(norm_bgr, cv2.COLOR_BGR2RGB))
+
+    predicted_class, confidence, prob_map, detected_deg = _run_4_angle_tta(norm_img)
 
     is_blurry = blur_score < MIN_BLUR_VARIANCE
     is_spoof = predicted_class == "screen_spoof"
@@ -266,7 +275,7 @@ def predict(req: PredictRequest):
     extracted_fields: Dict[str, Any] = {}
     ocr_confidence = 0.0
     if predicted_class == "cnic_front":
-        upright = _rotate_upright(img.convert("RGB"), detected_deg)
+        upright = _rotate_upright(norm_img, detected_deg)
         extracted_fields, ocr_confidence = _run_zone_and_crnn_ocr(upright)
 
     rejection_reason: Optional[str] = None
@@ -296,5 +305,6 @@ def predict(req: PredictRequest):
         "rejectionReason": rejection_reason,
         "extractedFields": extracted_fields,
         "ocrConfidence": ocr_confidence,
+        "preprocessingMetrics": norm_metrics,
         "modelSuite": "m1_pro_self_trained_v1",
     }

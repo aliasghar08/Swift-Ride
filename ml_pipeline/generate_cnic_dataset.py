@@ -21,8 +21,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+
+from illumination_normalizer import normalize_for_cnic_inference
 
 CLASSES = ["cnic_front", "cnic_back", "screen_spoof", "non_cnic"]
 ORIENTATIONS = [0, 90, 180, 270]
@@ -672,6 +675,71 @@ def _transform_box_after_compose(
     )
 
 
+def apply_budget_and_extreme_lighting(
+    img: Image.Image,
+    scenario: str,
+    rng: random.Random,
+) -> Image.Image:
+    """Applies extreme lighting or budget 5-8MP camera degradations for training & stress testing."""
+    arr = np.asarray(img, dtype=np.float32)
+    h, w, _ = arr.shape
+
+    if scenario == "night_dim":
+        factor = rng.uniform(0.25, 0.40)
+        arr *= factor
+        noise = np.random.default_rng(rng.randint(0, 999999)).normal(0.0, rng.uniform(8.0, 14.0), size=arr.shape)
+        arr = np.clip(arr + noise, 0, 255).astype(np.uint8)
+        return Image.fromarray(arr, mode="RGB")
+
+    if scenario == "harsh_sunlight":
+        factor = rng.uniform(1.45, 1.65)
+        arr = np.clip(arr * factor, 0, 255).astype(np.uint8)
+        return ImageEnhance.Contrast(Image.fromarray(arr, mode="RGB")).enhance(0.82)
+
+    if scenario == "split_shadow":
+        split_ratio = rng.uniform(0.40, 0.60)
+        xs = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :, None]
+        mask = np.clip((xs - split_ratio) * 8.0, 0.0, 1.0)
+        if rng.random() < 0.5:
+            mask = 1.0 - mask
+        shade = 0.28 + 0.72 * mask
+        arr = np.clip(arr * shade, 0, 255).astype(np.uint8)
+        return Image.fromarray(arr, mode="RGB")
+
+    if scenario == "warm_tungsten":
+        arr[:, :, 0] *= rng.uniform(1.18, 1.32)
+        arr[:, :, 1] *= rng.uniform(0.98, 1.08)
+        arr[:, :, 2] *= rng.uniform(0.58, 0.72)
+        return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), mode="RGB")
+
+    if scenario == "cool_led":
+        arr[:, :, 0] *= rng.uniform(0.72, 0.85)
+        arr[:, :, 1] *= rng.uniform(0.92, 1.02)
+        arr[:, :, 2] *= rng.uniform(1.18, 1.32)
+        return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), mode="RGB")
+
+    if scenario == "specular_glare":
+        glare = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        gdraw = ImageDraw.Draw(glare)
+        gx, gy = rng.randint(int(w * 0.2), int(w * 0.8)), rng.randint(int(h * 0.2), int(h * 0.8))
+        gr = rng.randint(max(18, int(min(w, h) * 0.12)), max(30, int(min(w, h) * 0.24)))
+        gdraw.ellipse([gx - gr, gy - gr, gx + gr, gy + gr], fill=(255, 255, 248, rng.randint(105, 165)))
+        glare = glare.filter(ImageFilter.GaussianBlur(radius=12))
+        return Image.alpha_composite(img.convert("RGBA"), glare).convert("RGB")
+
+    if scenario == "budget_5mp":
+        dw, dh = rng.choice([(480, 300), (640, 400)])
+        small = img.resize((dw, dh), Image.Resampling.BILINEAR)
+        small = small.filter(ImageFilter.GaussianBlur(radius=rng.uniform(0.6, 1.1)))
+        buf = io.BytesIO()
+        small.save(buf, format="JPEG", quality=rng.randint(18, 35))
+        buf.seek(0)
+        recomp = Image.open(buf).convert("RGB")
+        return recomp.resize((w, h), Image.Resampling.BICUBIC)
+
+    return img
+
+
 def generate_zone_dataset(
     out_dir: str | Path = "ml_pipeline/data/zones",
     num_cards: int = 4000,
@@ -708,9 +776,15 @@ def generate_zone_dataset(
         scene.paste(rotated, (paste_x, paste_y), rotated)
         composed = scene.convert("RGB")
 
-        mode = rng.choices(["clean", "harsh_lighting", "low_quality"], weights=[0.55, 0.25, 0.20], k=1)[0]
-        final_img = _apply_quality_degradation(composed, mode, rng)
-        images[i] = np.asarray(final_img, dtype=np.uint8)
+        scenario = rng.choices(
+            ["clean", "night_dim", "harsh_sunlight", "split_shadow", "warm_tungsten", "cool_led", "specular_glare", "budget_5mp"],
+            weights=[0.25, 0.14, 0.10, 0.12, 0.10, 0.08, 0.09, 0.12],
+            k=1,
+        )[0]
+        degraded = apply_budget_and_extreme_lighting(composed, scenario, rng)
+        bgr = cv2.cvtColor(np.asarray(degraded, dtype=np.uint8), cv2.COLOR_RGB2BGR)
+        norm_bgr, _ = normalize_for_cnic_inference(bgr)
+        images[i] = cv2.cvtColor(norm_bgr, cv2.COLOR_BGR2RGB)
 
         for cls_idx, base_box in enumerate(_BASE_FRONT_BOXES):
             boxes[i, cls_idx] = _transform_box_after_compose(
@@ -806,8 +880,14 @@ def generate_ocr_strips_dataset(
 
         arr = np.asarray(strip_img, dtype=np.int16)
         if rng.random() < 0.50:
-            noise = np.random.default_rng(rng.randint(0, 999999)).integers(-8, 9, size=(OCR_HEIGHT, OCR_WIDTH))
+            noise = np.random.default_rng(rng.randint(0, 999999)).integers(-10, 11, size=(OCR_HEIGHT, OCR_WIDTH))
             arr = np.clip(arr + noise, 0, 255)
+        if rng.random() < 0.35:
+            # Extreme low-contrast or dark/bright lighting + CLAHE normalization
+            gamma_scale = rng.choice([rng.uniform(0.35, 0.55), rng.uniform(1.30, 1.50)])
+            arr = np.clip(arr.astype(np.float32) * gamma_scale, 0, 255).astype(np.uint8)
+            clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(4, 2))
+            arr = clahe.apply(arr)
         strips[i] = arr.astype(np.uint8)
 
     out_path = dest / "ocr_strips_dataset.npz"

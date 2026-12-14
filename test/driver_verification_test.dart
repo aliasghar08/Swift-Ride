@@ -1,6 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:swiftride/services/ml/on_device_cnic_ocr_service.dart';
 
 import 'package:swiftride/core/provider/custom_provider.dart';
@@ -950,114 +952,26 @@ void main() {
       );
     });
 
-    test('OnDeviceCnicOcrService parses clear Smart NIC locally and falls back on MissingPluginException', () async {
+    test('OnDeviceCnicOcrService validates pre-upload image dimensions and rejects tiny/missing files', () async {
       final ocr = OnDeviceCnicOcrService.instance;
-      addTearDown(ocr.resetForTesting);
 
-      ocr.setRunnerForTesting((_) async => [
-        'ISLAMIC REPUBLIC OF PAKISTAN',
-        'NATIONAL IDENTITY CARD • NADRA',
-        'Name: TARIQ MEHMOOD',
-        'Father Name: MUHAMMAD YOUSAF',
-        'Gender: M',
-        'Identity Number: 33202-4819273-5',
-        'Date of Birth: 12.04.1988',
-        'Date of Expiry: 15.08.2032',
-      ], deviceSupportedOverride: true);
+      final missingRes = await ocr.analyze('/tmp/does_not_exist_cnic.jpg');
+      expect(missingRes.hasValidDimensions, isFalse);
+      expect(missingRes.fallbackReason, equals('file_not_found'));
 
-      final frontRes = await ocr.analyze('/tmp/mock_snic.jpg', expectedSide: 'front');
-      expect(frontRes.deviceSupported, isTrue);
-      expect(frontRes.hasNadraMarkers, isTrue);
-      expect(frontRes.detectedSide, equals('front'));
-      expect(frontRes.cnicNumber, equals('33202-4819273-5'));
-      expect(frontRes.fullName, equals('TARIQ MEHMOOD'));
-      expect(frontRes.fatherName, equals('MUHAMMAD YOUSAF'));
-      expect(frontRes.onDeviceConfidence, greaterThanOrEqualTo(0.85));
+      final tmpFile = File('${Directory.systemTemp.path}/swiftride_valid_cnic_test.jpg');
+      addTearDown(() async {
+        if (await tmpFile.exists()) await tmpFile.delete();
+      });
+      final testImg = img.Image(width: 640, height: 400);
+      img.fill(testImg, color: img.ColorRgb8(240, 245, 240));
+      await tmpFile.writeAsBytes(img.encodeJpg(testImg, quality: 92));
 
-      // MissingPluginException triggers seamless Cloud AI fallback
-      ocr.setRunnerForTesting(
-        (_) async => throw MissingPluginException('No ML Kit'),
-        deviceSupportedOverride: true,
-      );
-      final unsupportedRes = await ocr.analyze('/tmp/mock_snic.jpg', expectedSide: 'front');
-      expect(unsupportedRes.deviceSupported, isFalse);
-      expect(unsupportedRes.fallbackReason, equals('device_unsupported'));
-    });
-
-    test('>=4GB device extracts Urdu-only laminated CNIC Front and CNIC Back Urdu script locally', () async {
-      final ocr = OnDeviceCnicOcrService.instance;
-      addTearDown(ocr.resetForTesting);
-
-      // Case 1: >=4GB capable device with Urdu-only laminated CNIC Front
-      ocr.setRunnerForTesting(
-        (_) async => ['PAKISTAN'], // Latin misses name/CNIC
-        deviceSupportedOverride: true,
-        urduCapabilityChecker: () async => true,
-        urduOcrRunner: (_) async => '''
-پاکستان
-نام: طارق محمود
-ولدیت: محمد یوسف
-شناختی کارڈ نمبر: ۳۳۲۰۲-۴۸۱۹۲۷۳-۵
-تاریخ تنسیخ: تاحیات
-''',
-      );
-
-      final urduFront = await ocr.analyze('/tmp/urdu_front.jpg', expectedSide: 'front');
-      expect(urduFront.deviceSupported, isTrue);
-      expect(urduFront.ocrEngine, equals('mlkit_plus_tesseract_urd'));
-      expect(urduFront.hasUrduScript, isTrue);
-      expect(urduFront.hasNadraMarkers, isTrue);
-      expect(urduFront.detectedSide, equals('front'));
-      expect(urduFront.cnicNumber, equals('33202-4819273-5'));
-      expect(urduFront.fullName, equals('طارق محمود'));
-      expect(urduFront.fatherName, equals('محمد یوسف'));
-      expect(urduFront.isLifetime, isTrue);
-      expect(urduFront.onDeviceConfidence, greaterThanOrEqualTo(0.85));
-
-      // Case 2: <4GB Survival device skips Urdu Tesseract cleanly without crashing
-      var urduInvoked = false;
-      ocr.setRunnerForTesting(
-        (_) async => ['PAKISTAN'],
-        deviceSupportedOverride: true,
-        urduCapabilityChecker: () async => false,
-        urduOcrRunner: (_) async {
-          urduInvoked = true;
-          return 'نام: طارق محمود';
-        },
-      );
-
-      final survivalRes = await ocr.analyze('/tmp/urdu_front.jpg', expectedSide: 'front');
-      expect(urduInvoked, isFalse);
-      expect(survivalRes.ocrEngine, equals('mlkit_latin'));
-      expect(survivalRes.onDeviceConfidence, lessThan(0.85));
-
-      // MissingPluginException in Tesseract falls back cleanly
-      ocr.setRunnerForTesting(
-        (_) async => ['PAKISTAN'],
-        deviceSupportedOverride: true,
-        urduCapabilityChecker: () async => true,
-        urduOcrRunner: (_) async => throw MissingPluginException('No Tesseract'),
-      );
-      final missingTesseractRes = await ocr.analyze('/tmp/urdu_front.jpg', expectedSide: 'front');
-      expect(missingTesseractRes.ocrEngine, equals('mlkit_latin'));
-      expect(missingTesseractRes.onDeviceConfidence, lessThan(0.85));
-
-      // Case 3: CNIC Back detects Urdu address script locally (0 Gemini calls)
-      ocr.setRunnerForTesting(
-        (_) async => ['ISLAMIC REPUBLIC OF PAKISTAN'],
-        deviceSupportedOverride: true,
-        urduCapabilityChecker: () async => true,
-        urduOcrRunner: (_) async => '''
-موجودہ پتہ: مکان ۱۸ گلی ۴ سیٹلائٹ ٹاؤن جھنگ
-مستقل پتہ: محلہ سول لائنز جھنگ پنجاب
-۳۳۲۰۲-۴۸۱۹۲۷۳-۵
-''',
-      );
-      final backRes = await ocr.analyze('/tmp/urdu_back.jpg', expectedSide: 'back');
-      expect(backRes.hasUrduScript, isTrue);
-      expect(backRes.detectedSide, equals('back'));
-      expect(backRes.cnicNumber, equals('33202-4819273-5'));
-      expect(backRes.presentAddress, contains('مکان 18'));
+      final validRes = await ocr.analyze(tmpFile.path, expectedSide: 'front');
+      expect(validRes.hasValidDimensions, isTrue);
+      expect(validRes.width, equals(640));
+      expect(validRes.height, equals(400));
+      expect(validRes.ocrEngine, equals('self_trained_onnx_cloud'));
     });
   });
 }

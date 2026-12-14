@@ -614,6 +614,218 @@ def generate_dataset(total_samples: int = 6000, seed: int = 2026) -> List[CnicSa
     return samples
 
 
+ZONE_CLASSES = ["cnic_number", "full_name", "father_name", "dob", "issue_expiry", "emv_or_qr"]
+ZONE_SIZE = 320
+OCR_HEIGHT = 32
+OCR_WIDTH = 320
+
+# Base pixel boxes on 460x290 CNIC Front card: (x1, y1, x2, y2)
+_BASE_FRONT_BOXES: list[tuple[int, int, int, int]] = [
+    (20, 171, 218, 195),   # 0: cnic_number
+    (76, 66, 330, 86),     # 1: full_name
+    (76, 98, 330, 118),    # 2: father_name
+    (20, 215, 130, 234),   # 3: dob
+    (20, 251, 138, 269),   # 4: issue_expiry
+    (18, 56, 70, 108),     # 5: emv_or_qr
+]
+
+
+def _transform_box_after_compose(
+    box: tuple[int, int, int, int],
+    cw: int,
+    ch: int,
+    target_w: int,
+    target_h: int,
+    tilt_deg: float,
+    paste_x: int,
+    paste_y: int,
+    rot_w: int,
+    rot_h: int,
+) -> tuple[float, float, float, float]:
+    """Computes normalized [cx, cy, w, h] in ZONE_SIZE x ZONE_SIZE after resize + rotate + paste."""
+    sx = target_w / cw
+    sy = target_h / ch
+    x1, y1, x2, y2 = box[0] * sx, box[1] * sy, box[2] * sx, box[3] * sy
+    corners = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+
+    # PIL Image.rotate(tilt_deg, expand=True) rotates counter-clockwise around image center
+    rad = math.radians(-tilt_deg)
+    cos_a, sin_a = math.cos(rad), math.sin(rad)
+    cx_src, cy_src = target_w / 2.0, target_h / 2.0
+    cx_dst, cy_dst = rot_w / 2.0, rot_h / 2.0
+
+    xs, ys = [], []
+    for px, py in corners:
+        dx, dy = px - cx_src, py - cy_src
+        rx = dx * cos_a - dy * sin_a + cx_dst + paste_x
+        ry = dx * sin_a + dy * cos_a + cy_dst + paste_y
+        xs.append(max(0.0, min(float(ZONE_SIZE), rx)))
+        ys.append(max(0.0, min(float(ZONE_SIZE), ry)))
+
+    bx1, bx2 = min(xs), max(xs)
+    by1, by2 = min(ys), max(ys)
+    return (
+        ((bx1 + bx2) / 2.0) / ZONE_SIZE,
+        ((by1 + by2) / 2.0) / ZONE_SIZE,
+        max(1e-3, (bx2 - bx1) / ZONE_SIZE),
+        max(1e-3, (by2 - by1) / ZONE_SIZE),
+    )
+
+
+def generate_zone_dataset(
+    out_dir: str | Path = "ml_pipeline/data/zones",
+    num_cards: int = 4000,
+    seed: int = 2026,
+) -> Path:
+    """Generates 320x320 upright & mildly tilted NADRA cards with exact 6-class bounding boxes."""
+    rng = random.Random(seed)
+    dest = Path(out_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+
+    images = np.zeros((num_cards, ZONE_SIZE, ZONE_SIZE, 3), dtype=np.uint8)
+    boxes = np.zeros((num_cards, len(ZONE_CLASSES), 4), dtype=np.float32)
+
+    for i in range(num_cards):
+        card, _ = _render_cnic_front_card(rng)
+        cw, ch = card.size
+        scale = rng.uniform(0.72, 0.95)
+        tilt = rng.uniform(-12.0, 12.0)
+
+        target_w = int(ZONE_SIZE * scale)
+        target_h = max(40, int(target_w * (ch / cw)))
+        resized = card.resize((target_w, target_h), Image.Resampling.BICUBIC).convert("RGBA")
+        if abs(tilt) > 0.2:
+            rotated = resized.rotate(tilt, expand=True, resample=Image.Resampling.BICUBIC)
+        else:
+            rotated = resized
+            tilt = 0.0
+
+        rot_w, rot_h = rotated.size
+        paste_x = (ZONE_SIZE - rot_w) // 2 + rng.randint(-10, 10)
+        paste_y = (ZONE_SIZE - rot_h) // 2 + rng.randint(-10, 10)
+
+        scene = _random_background(rng, ZONE_SIZE, ZONE_SIZE).convert("RGBA")
+        scene.paste(rotated, (paste_x, paste_y), rotated)
+        composed = scene.convert("RGB")
+
+        mode = rng.choices(["clean", "harsh_lighting", "low_quality"], weights=[0.55, 0.25, 0.20], k=1)[0]
+        final_img = _apply_quality_degradation(composed, mode, rng)
+        images[i] = np.asarray(final_img, dtype=np.uint8)
+
+        for cls_idx, base_box in enumerate(_BASE_FRONT_BOXES):
+            boxes[i, cls_idx] = _transform_box_after_compose(
+                base_box, cw, ch, target_w, target_h, tilt, paste_x, paste_y, rot_w, rot_h
+            )
+
+    out_path = dest / "zones_dataset.npz"
+    np.savez_compressed(out_path, images=images, boxes=boxes)
+    return out_path
+
+
+_EN_FIRST = [
+    "TARIQ", "BILAL", "USMAN", "AYESHA", "ZAINAB", "HAMZA", "SALMAN", "ALI", "UMER", "FAHAD",
+    "SAAD", "HASSAN", "MUHAMMAD", "ABDUL", "GHULAM", "KHALID", "IMRAN", "KAMRAN", "FARHAN", "NOMAN",
+]
+_EN_LAST = [
+    "MEHMOOD", "AHMED", "KHAN", "NOOR", "BIBI", "ALI", "RAZA", "REHMAN", "RASOOL", "AKRAM",
+    "MAHMOOD", "YOUSAF", "SIDDIQUI", "QURESHI", "MALIK", "BHATTI", "CHAUDHRY", "SHEIKH",
+]
+_UR_NAMES = [
+    "طارق محمود", "محمد یوسف", "عثمان خان", "عائشہ نور", "زینب بی بی", "حمزہ علی",
+    "سلمان رضا", "بلال احمد", "عبدالرحمن", "غلام رسول", "محمد اکرم", "خالد محمود",
+    "علی رضا", "عمر فاروق", "فہد ملک", "سعد قریشی", "حسن شیح", "عمران بھٹی",
+]
+_UR_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
+
+
+def _to_urdu_digits(s: str) -> str:
+    return "".join(_UR_DIGITS[int(c)] if "0" <= c <= "9" else c for c in s)
+
+
+def generate_ocr_strips_dataset(
+    out_dir: str | Path = "ml_pipeline/data/ocr_strips",
+    num_strips: int = 60000,
+    seed: int = 2026,
+) -> Path:
+    """Generates 60,000 32x320 bilingual English + Urdu text strips with exact ground truth."""
+    rng = random.Random(seed + 1)
+    dest = Path(out_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+
+    strips = np.zeros((num_strips, OCR_HEIGHT, OCR_WIDTH), dtype=np.uint8)
+    labels: list[str] = []
+
+    for i in range(num_strips):
+        kind = rng.choices(["cnic", "en_name", "ur_name", "date"], weights=[0.32, 0.33, 0.20, 0.15], k=1)[0]
+        is_urdu = False
+        if kind == "cnic":
+            prov = rng.choice(["1", "2", "3", "4", "5", "6", "7"])
+            text = f"{prov}{rng.randint(1000,9999)}-{rng.randint(1000000,9999999)}-{rng.randint(0,9)}"
+            if rng.random() < 0.25:
+                text = _to_urdu_digits(text)
+                is_urdu = True
+        elif kind == "en_name":
+            text = f"{rng.choice(_EN_FIRST)} {rng.choice(_EN_LAST)}"
+        elif kind == "ur_name":
+            text = rng.choice(_UR_NAMES)
+            is_urdu = True
+        else:
+            r_d = rng.random()
+            if r_d < 0.18:
+                text = "Lifetime"
+            elif r_d < 0.28:
+                text = "تاحیات"
+                is_urdu = True
+            else:
+                text = f"{rng.randint(1,28):02d}.{rng.randint(1,12):02d}.{rng.randint(1965,2035)}"
+
+        labels.append(text)
+
+        # Render strip with NADRA pale green/cream tint + subtle security wave
+        bg_val = rng.randint(218, 248)
+        strip_img = Image.new("L", (OCR_WIDTH, OCR_HEIGHT), bg_val)
+        draw = ImageDraw.Draw(strip_img)
+        if rng.random() < 0.65:
+            wave_val = max(160, bg_val - rng.randint(16, 28))
+            phase = rng.uniform(0, math.pi * 2)
+            for wy in (8, 16, 24):
+                pts = [(x, wy + 2.0 * math.sin(x * 0.06 + phase)) for x in range(0, OCR_WIDTH, 8)]
+                draw.line(pts, fill=wave_val, width=1)
+
+        font_size = rng.randint(15, 20) if not is_urdu else rng.randint(14, 18)
+        font = get_font(font_size, bold=(not is_urdu and rng.random() < 0.7), urdu=is_urdu)
+        ink = rng.randint(8, 45)
+        tx = rng.randint(6, 24)
+        ty = rng.randint(2, 7)
+        draw.text((tx, ty), text, font=font, fill=ink)
+
+        if rng.random() < 0.35:
+            strip_img = strip_img.rotate(rng.uniform(-2.5, 2.5), fillcolor=bg_val, resample=Image.Resampling.BICUBIC)
+        if rng.random() < 0.30:
+            strip_img = strip_img.filter(ImageFilter.GaussianBlur(radius=rng.uniform(0.4, 1.0)))
+
+        arr = np.asarray(strip_img, dtype=np.int16)
+        if rng.random() < 0.50:
+            noise = np.random.default_rng(rng.randint(0, 999999)).integers(-8, 9, size=(OCR_HEIGHT, OCR_WIDTH))
+            arr = np.clip(arr + noise, 0, 255)
+        strips[i] = arr.astype(np.uint8)
+
+    out_path = dest / "ocr_strips_dataset.npz"
+    np.savez_compressed(out_path, strips=strips, labels=np.array(labels, dtype=object))
+    return out_path
+
+
+def generate_ocr_and_zone_datasets(
+    out_dir: str | Path = "ml_pipeline/data",
+    num_cards: int = 4000,
+    num_strips: int = 60000,
+) -> tuple[Path, Path]:
+    base = Path(out_dir)
+    z_path = generate_zone_dataset(base / "zones", num_cards=num_cards)
+    o_path = generate_ocr_strips_dataset(base / "ocr_strips", num_strips=num_strips)
+    return z_path, o_path
+
+
 if __name__ == "__main__":
     paths = export_preview_samples()
     print(f"Exported {len(paths)} preview samples to ml_pipeline/dist/preview_samples/")

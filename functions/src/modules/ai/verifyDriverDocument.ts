@@ -248,6 +248,8 @@ export interface StructuredExtractionResult {
   qualityWarning: string | null;
   aiFailed: boolean;
   aiErrorDetail?: string;
+  selfTrainedOnnxVerified?: boolean;
+  modelSuite?: string;
 }
 
 /**
@@ -303,6 +305,17 @@ export async function runStructuredGeminiExtraction(
           isSpoof?: boolean;
           sideMatch?: boolean;
           rejectionReason?: string | null;
+          ocrConfidence?: number;
+          modelSuite?: string;
+          extractedFields?: {
+            cnicNumber?: string | null;
+            fullName?: string | null;
+            fatherName?: string | null;
+            dateOfBirth?: string | null;
+            expiryDate?: string | null;
+            isLifetime?: boolean;
+            gender?: string | null;
+          };
         };
         if (typeof det.detectedRotationDeg === 'number') {
           detectedRotationDeg = det.detectedRotationDeg;
@@ -312,14 +325,63 @@ export async function runStructuredGeminiExtraction(
             docType,
             predictedClass: det.predictedClass,
             confidence: det.confidence,
+            ocrConfidence: det.ocrConfidence,
+            modelSuite: det.modelSuite,
             detectedRotationDeg,
             isBlurry: det.isBlurry,
             isSpoof: det.isSpoof,
             sideMatch: det.sideMatch,
             accepted: det.accepted,
           },
-          'Advisory CNIC_DETECTOR_URL telemetry (proceeding to Gemini Vision OCR)'
+          'Self-trained 3-model ONNX CNIC detector telemetry'
         );
+
+        // If our self-trained 3-model ONNX suite extracted a valid CNIC Front with >= 0.75 OCR confidence,
+        // skip Vertex AI completely ($0 LLM cost).
+        const detOcrConf = typeof det.ocrConfidence === 'number' ? det.ocrConfidence : 0;
+        const detFields = det.extractedFields || {};
+        if (
+          docType === 'cnic_front' &&
+          det.accepted !== false &&
+          det.predictedClass === 'cnic_front' &&
+          detOcrConf >= 0.75
+        ) {
+          const cnicCheck = validatePakistaniCnicStructure(detFields.cnicNumber ?? null);
+          const isLifetime = detFields.isLifetime === true;
+          const expired = isExpiredDate(detFields.expiryDate ?? null, isLifetime);
+          if (cnicCheck.valid && cnicCheck.normalized && !expired) {
+            return {
+              extractedFields: {
+                isPakistaniCnic: true,
+                detectedSide: 'front',
+                hasNadraEmblemOrQr: true,
+                cnicNumber: cnicCheck.normalized,
+                fullName: detFields.fullName ?? null,
+                fatherName: detFields.fatherName ?? null,
+                gender: detFields.gender ?? cnicCheck.gender ?? null,
+                dateOfBirth: detFields.dateOfBirth ?? null,
+                expiryDate: detFields.expiryDate ?? null,
+                isLifetime,
+                isPhysicalCard: true,
+                glareOrBlurDetected: false,
+                isExpired: false,
+                confidence: detOcrConf,
+              },
+              fieldConfidence: { cnicNumber: detOcrConf, overall: detOcrConf },
+              confidence: detOcrConf,
+              isPakistaniCnic: true,
+              detectedSide: 'front',
+              hasNadraEmblemOrQr: true,
+              isPhysicalCard: true,
+              glareOrBlurDetected: false,
+              isExpired: false,
+              qualityWarning: null,
+              aiFailed: false,
+              selfTrainedOnnxVerified: true,
+              modelSuite: det.modelSuite || 'm1_pro_self_trained_v1',
+            };
+          }
+        }
       }
     } catch (detErr: unknown) {
       const detMsg = detErr instanceof Error ? detErr.message : String(detErr);
@@ -1106,16 +1168,20 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       isVerified: status === 'VERIFIED',
       verificationMode: isCnicBackRulePath
         ? 'CNIC_BACK_RULE_VERIFIED'
-        : usedOnDeviceFastPath
-          ? 'ON_DEVICE_ML_VERIFIED'
-          : 'AUTONOMOUS_AI',
+        : extraction.selfTrainedOnnxVerified
+          ? 'SELF_TRAINED_ONNX_VERIFIED'
+          : usedOnDeviceFastPath
+            ? 'ON_DEVICE_ML_VERIFIED'
+            : 'AUTONOMOUS_AI',
       verifiedAt: status === 'VERIFIED' ? FieldValue.serverTimestamp() : null,
       updatedAt: FieldValue.serverTimestamp(),
       aiModel: isCnicBackRulePath
         ? 'rule_engine'
-        : usedOnDeviceFastPath
-          ? (onDeviceOcr?.ocrEngine ?? 'on_device_ml_kit')
-          : AI_CONFIG.MODEL_NAME,
+        : extraction.selfTrainedOnnxVerified
+          ? (extraction.modelSuite || 'm1_pro_self_trained_v1')
+          : usedOnDeviceFastPath
+            ? (onDeviceOcr?.ocrEngine ?? 'on_device_ml_kit')
+            : AI_CONFIG.MODEL_NAME,
     }),
     { merge: true }
   );

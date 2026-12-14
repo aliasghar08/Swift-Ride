@@ -336,15 +336,18 @@ export async function runStructuredGeminiExtraction(
           'Self-trained 3-model ONNX CNIC detector telemetry'
         );
 
-        // If our self-trained 3-model ONNX suite extracted a valid CNIC Front with >= 0.75 OCR confidence,
-        // skip Vertex AI completely ($0 LLM cost).
+        // If our self-trained 3-model ONNX suite extracted a valid CNIC Front with >= 0.58 OCR confidence,
+        // valid 5-7-1 NADRA number, unexpired date, and non-empty fullName, skip Vertex AI completely ($0 LLM cost).
         const detOcrConf = typeof det.ocrConfidence === 'number' ? det.ocrConfidence : 0;
         const detFields = det.extractedFields || {};
+        const hasFullName =
+          typeof detFields.fullName === 'string' && detFields.fullName.trim().length >= 2;
         if (
           docType === 'cnic_front' &&
           det.accepted !== false &&
           det.predictedClass === 'cnic_front' &&
-          detOcrConf >= 0.75
+          detOcrConf >= 0.58 &&
+          hasFullName
         ) {
           const cnicCheck = validatePakistaniCnicStructure(detFields.cnicNumber ?? null);
           const isLifetime = detFields.isLifetime === true;

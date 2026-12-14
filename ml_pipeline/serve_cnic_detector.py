@@ -107,7 +107,7 @@ def _normalize_urdu_digits(raw: str) -> str:
 
 
 def _repair_cnic_digits(raw: str) -> str:
-    """Maps common CTC visual lookalikes in numeric CNIC strips before regex validation."""
+    """Maps common CTC visual lookalikes in numeric CNIC strips and recovers hyphenless 13-digit CNICs."""
     s = _normalize_urdu_digits(raw)
     confusables = str.maketrans({
         "O": "0", "o": "0", "Q": "0", "D": "0",
@@ -120,7 +120,14 @@ def _repair_cnic_digits(raw: str) -> str:
         "g": "9", "q": "9",
     })
     s = s.translate(confusables)
-    return re.sub(r"[^0-9\-]", "", s)
+    cleaned = re.sub(r"[^0-9\-]", "", s)
+    if re.search(r"([1-7]\d{4})-(\d{7})-(\d)", cleaned):
+        return cleaned
+    digits_only = re.sub(r"[^0-9]", "", cleaned)
+    m13 = re.search(r"([1-7]\d{4})(\d{7})(\d)", digits_only)
+    if m13:
+        return f"{m13.group(1)}-{m13.group(2)}-{m13.group(3)}"
+    return cleaned
 
 
 def _compute_blur_and_brightness(img: Image.Image) -> Tuple[float, float]:
@@ -163,10 +170,54 @@ def _run_4_angle_tta(img: Image.Image) -> Tuple[str, float, Dict[str, float], in
     return CLASSES[best_idx], float(blended_cls[best_idx]), prob_map, detected_deg, rotated_pils[upright_idx]
 
 
+def _estimate_text_line_skew_deg(gray: np.ndarray) -> float:
+    """Estimates card skew from horizontal text-band contours when whole-card edges are obscured."""
+    thresh = cv2.adaptiveThreshold(
+        gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 25, 11
+    )
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (18, 3))
+    dilated = cv2.dilate(thresh, kernel, iterations=1)
+    contours, _ = cv2.findContours(dilated, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    angles: List[float] = []
+    for cnt in contours:
+        if cv2.contourArea(cnt) < 80:
+            continue
+        rect = cv2.minAreaRect(cnt)
+        rw, rh = rect[1]
+        if rw < 15 and rh < 15:
+            continue
+        ang = float(rect[2])
+        if rw < rh:
+            ang = ang - 90.0
+        if ang > 45.0:
+            ang -= 90.0
+        elif ang < -45.0:
+            ang += 90.0
+        if -22.0 <= ang <= 22.0:
+            angles.append(ang)
+    return float(np.median(angles)) if angles else 0.0
+
+
+def _embed_in_padded_zone_canvas(card_img: Image.Image) -> Image.Image:
+    """Embeds rectified card in a 320x320 padded canvas matching zone-detector training scale (~0.84)."""
+    cw, ch = card_img.size
+    target_w = int(ZONE_SIZE * 0.84)
+    target_h = max(40, int(target_w * (ch / max(1, cw))))
+    if target_h > ZONE_SIZE - 16:
+        target_h = ZONE_SIZE - 16
+        target_w = max(40, int(target_h * (cw / max(1, ch))))
+    resized = card_img.convert("RGB").resize((target_w, target_h), Image.Resampling.BICUBIC)
+    canvas = Image.new("RGB", (ZONE_SIZE, ZONE_SIZE), (128, 128, 128))
+    px = (ZONE_SIZE - target_w) // 2
+    py = (ZONE_SIZE - target_h) // 2
+    canvas.paste(resized, (px, py))
+    return canvas
+
+
 def _localize_and_deskew_card(upright: Image.Image) -> Image.Image:
     """
-    Detects the rectangular CNIC card boundary in scene-composed images and warps it
-    to an axis-aligned 460x290 card frame so Zone Detector coordinates align cleanly.
+    Detects the rectangular CNIC card boundary (with text-line skew fallback for split
+    shadows or dark edges) and warps it to an axis-aligned 460x290 card frame.
     """
     rgb_arr = np.asarray(upright, dtype=np.uint8)
     h, w = rgb_arr.shape[:2]
@@ -196,6 +247,11 @@ def _localize_and_deskew_card(upright: Image.Image) -> Image.Image:
             best_rect = rect
 
     if best_rect is None:
+        skew_deg = _estimate_text_line_skew_deg(gray)
+        if abs(skew_deg) > 1.0:
+            mat = cv2.getRotationMatrix2D((w / 2.0, h / 2.0), skew_deg, 1.0)
+            rotated = cv2.warpAffine(rgb_arr, mat, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+            return Image.fromarray(rotated, mode="RGB")
         return upright
 
     box = cv2.boxPoints(best_rect).astype(np.float32)
@@ -210,7 +266,7 @@ def _localize_and_deskew_card(upright: Image.Image) -> Image.Image:
     dx = ordered[1][0] - ordered[0][0]
     dy = ordered[1][1] - ordered[0][1]
     angle_deg = abs(float(np.degrees(np.arctan2(dy, dx))))
-    if angle_deg > 18.0:
+    if angle_deg > 22.0:
         return upright
 
     dst_w, dst_h = 460, 290
@@ -241,10 +297,18 @@ def _greedy_ctc_decode(logits: np.ndarray) -> Tuple[str, float]:
     return text, conf
 
 
-def _decode_crop(card_img: Image.Image, box: Tuple[int, int, int, int]) -> Tuple[str, float]:
+def _decode_crop(card_img: Image.Image, box: Tuple[int, int, int, int], use_adaptive_fusion: bool = False) -> Tuple[str, float]:
     assert _CRNN_SESS is not None
     crop = card_img.crop(box).convert("L").resize((OCR_W, OCR_H), Image.Resampling.BICUBIC)
-    c_arr = ((np.asarray(crop, dtype=np.float32) / 255.0) - 0.5) / 0.5
+    norm_u8 = np.asarray(crop, dtype=np.uint8)
+    if use_adaptive_fusion:
+        adap_u8 = cv2.adaptiveThreshold(
+            norm_u8, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 19, 8
+        )
+        fused = (0.65 * norm_u8.astype(np.float32) + 0.35 * adap_u8.astype(np.float32))
+        c_arr = (fused / 255.0 - 0.5) / 0.5
+    else:
+        c_arr = (norm_u8.astype(np.float32) / 255.0 - 0.5) / 0.5
     logits = _CRNN_SESS.run(None, {"strip": c_arr[None, None, ...]})[0]
     return _greedy_ctc_decode(logits)
 
@@ -254,14 +318,14 @@ def _run_zone_and_crnn_ocr(upright: Image.Image) -> Tuple[Dict[str, Any], float]
         return {}, 0.0
 
     card_img = _localize_and_deskew_card(upright)
-    z_img = card_img.convert("RGB").resize((ZONE_SIZE, ZONE_SIZE), Image.Resampling.BICUBIC)
+    z_img = _embed_in_padded_zone_canvas(card_img)
     z_arr = np.asarray(z_img, dtype=np.float32) / 255.0
     mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
     std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
     z_arr = ((z_arr - mean) / std).transpose(2, 0, 1)[None, ...]
 
     zones_out = _ZONE_SESS.run(None, {"image": z_arr})[0][0]
-    iw, ih = card_img.size
+    iw, ih = z_img.size
     raw_fields: Dict[str, str] = {}
     confs: List[float] = []
 
@@ -276,7 +340,7 @@ def _run_zone_and_crnn_ocr(upright: Image.Image) -> Tuple[Dict[str, Any], float]
         if x2 - x1 < 8 or y2 - y1 < 4:
             continue
 
-        txt, conf = _decode_crop(card_img, (x1, y1, x2, y2))
+        txt, conf = _decode_crop(z_img, (x1, y1, x2, y2))
 
         if zone_name == "cnic_number":
             repaired = _repair_cnic_digits(txt)
@@ -284,13 +348,15 @@ def _run_zone_and_crnn_ocr(upright: Image.Image) -> Tuple[Dict[str, Any], float]
                 dy_shift = max(2, int((y2 - y1) * 0.14))
                 dx_pad = max(3, int((x2 - x1) * 0.04))
                 candidates = [
-                    (max(0, x1 - dx_pad), y1, min(iw, x2 + dx_pad), y2),
-                    (x1, max(0, y1 - dy_shift), x2, max(y1 + 6, y2 - dy_shift)),
-                    (x1, min(ih - 6, y1 + dy_shift), x2, min(ih, y2 + dy_shift)),
+                    ((x1, y1, x2, y2), True),
+                    ((max(0, x1 - dx_pad), y1, min(iw, x2 + dx_pad), y2), False),
+                    ((max(0, x1 - dx_pad), y1, min(iw, x2 + dx_pad), y2), True),
+                    ((x1, max(0, y1 - dy_shift), x2, max(y1 + 6, y2 - dy_shift)), False),
+                    ((x1, min(ih - 6, y1 + dy_shift), x2, min(ih, y2 + dy_shift)), False),
                 ]
                 best_txt, best_conf, best_valid = txt, conf, bool(re.search(r"([1-7]\d{4})-?(\d{7})-?(\d)", repaired))
-                for c_box in candidates:
-                    c_txt, c_conf = _decode_crop(card_img, c_box)
+                for c_box, use_adap in candidates:
+                    c_txt, c_conf = _decode_crop(z_img, c_box, use_adaptive_fusion=use_adap)
                     c_valid = bool(re.search(r"([1-7]\d{4})-?(\d{7})-?(\d)", _repair_cnic_digits(c_txt)))
                     if (c_valid and not best_valid) or (c_valid == best_valid and c_conf > best_conf):
                         best_txt, best_conf, best_valid = c_txt, c_conf, c_valid

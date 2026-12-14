@@ -878,17 +878,32 @@ def generate_ocr_strips_dataset(
         if rng.random() < 0.30:
             strip_img = strip_img.filter(ImageFilter.GaussianBlur(radius=rng.uniform(0.4, 1.0)))
 
-        arr = np.asarray(strip_img, dtype=np.int16)
         if rng.random() < 0.50:
-            noise = np.random.default_rng(rng.randint(0, 999999)).integers(-10, 11, size=(OCR_HEIGHT, OCR_WIDTH))
-            arr = np.clip(arr + noise, 0, 255)
-        if rng.random() < 0.35:
-            # Extreme low-contrast or dark/bright lighting + CLAHE normalization
-            gamma_scale = rng.choice([rng.uniform(0.35, 0.55), rng.uniform(1.30, 1.50)])
-            arr = np.clip(arr.astype(np.float32) * gamma_scale, 0, 255).astype(np.uint8)
-            clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(4, 2))
-            arr = clahe.apply(arr)
-        strips[i] = arr.astype(np.uint8)
+            # Apply extreme lighting + defocus + budget JPEG compression followed by normalize_for_cnic_inference
+            scen = rng.choice(["night_dim", "harsh_sunlight", "split_shadow", "budget_5mp"])
+            rgb_strip = strip_img.convert("RGB")
+            if scen == "budget_5mp":
+                small_s = rgb_strip.resize((160, 16), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(radius=0.6))
+                s_buf = io.BytesIO()
+                small_s.save(s_buf, format="JPEG", quality=rng.randint(18, 40))
+                s_buf.seek(0)
+                rgb_strip = Image.open(s_buf).convert("RGB").resize((OCR_WIDTH, OCR_HEIGHT), Image.Resampling.BICUBIC)
+            else:
+                rgb_strip = apply_budget_and_extreme_lighting(rgb_strip, scen, rng)
+                if rng.random() < 0.5:
+                    s_buf = io.BytesIO()
+                    rgb_strip.save(s_buf, format="JPEG", quality=rng.randint(22, 42))
+                    s_buf.seek(0)
+                    rgb_strip = Image.open(s_buf).convert("RGB")
+            bgr_strip = cv2.cvtColor(np.asarray(rgb_strip, dtype=np.uint8), cv2.COLOR_RGB2BGR)
+            norm_bgr_s, _ = normalize_for_cnic_inference(bgr_strip)
+            strips[i] = cv2.cvtColor(norm_bgr_s, cv2.COLOR_BGR2GRAY)
+        else:
+            arr = np.asarray(strip_img, dtype=np.int16)
+            if rng.random() < 0.50:
+                noise = np.random.default_rng(rng.randint(0, 999999)).integers(-8, 9, size=(OCR_HEIGHT, OCR_WIDTH))
+                arr = np.clip(arr + noise, 0, 255)
+            strips[i] = arr.astype(np.uint8)
 
     out_path = dest / "ocr_strips_dataset.npz"
     np.savez_compressed(out_path, strips=strips, labels=np.array(labels, dtype=object))

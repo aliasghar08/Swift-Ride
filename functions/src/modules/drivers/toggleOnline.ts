@@ -80,7 +80,29 @@ export const toggleOnline = onCall(
     }
 
     const isVerified = driverData?.isVerified === true;
-    const isCnicVerified = driverData?.cnicStatus === 'verified';
+    let isCnicVerified = driverData?.cnicStatus === 'verified';
+    if (!isCnicVerified && data.isOnline) {
+      const [frontSnap, backSnap] = await Promise.all([
+        driverRef.collection('documents').doc('CNIC_FRONT').get(),
+        driverRef.collection('documents').doc('CNIC_BACK').get(),
+      ]);
+      const frontVerified = frontSnap.data()?.status === 'VERIFIED';
+      const backVerified = backSnap.data()?.status === 'VERIFIED';
+      if (frontVerified && backVerified) {
+        isCnicVerified = true;
+        await driverRef.set(
+          {
+            cnicStatus: 'verified',
+            cnicFrontStatus: 'VERIFIED',
+            cnicBackStatus: 'VERIFIED',
+            cnicRejectionReason: null,
+            cnicVerifiedAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+    }
     const isLicenseVerified = driverData?.licenseStatus === 'verified';
     const completedRides = Number(driverData?.totalRides ?? 0);
     const firstOnlineRaw = driverData?.firstOnlineAt;

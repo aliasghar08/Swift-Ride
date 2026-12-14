@@ -973,5 +973,86 @@ void main() {
       expect(validRes.height, equals(400));
       expect(validRes.ocrEngine, equals('self_trained_onnx_cloud'));
     });
+
+    testWidgets('Shows 1/2 CNIC Front Verified banner and unlocks isCnicVerified only when both sides are verified', (tester) async {
+      final authProv = AuthProvider(
+        initialUser: AppUser(
+          id: 'cap_cnic_progress_1',
+          phone: '+923001234567',
+          fullName: 'Muhammad Hanif',
+          role: UserRole.driver,
+          createdAt: DateTime.now(),
+        ),
+        initialRole: UserRole.driver,
+      );
+      final driverProv = DriverProvider(
+        initialProfile: DriverProfile.empty(userId: 'cap_cnic_progress_1'),
+      );
+      driverProv.setDocumentsForTesting([
+        const DriverDocumentModel(
+          id: 'CNIC_FRONT',
+          type: DriverDocumentType.cnicFront,
+          status: DocVerificationStatus.verified,
+          confidence: 0.94,
+          extractedFields: AiExtractedFields(
+            idNumber: '33202-4819273-5',
+            fullName: 'Muhammad Hanif',
+          ),
+        ),
+      ]);
+
+      expect(driverProv.isCnicFrontVerified, isTrue);
+      expect(driverProv.isCnicBackVerified, isFalse);
+      expect(driverProv.isCnicVerified, isFalse);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CustomChangeNotifierProvider<AuthProvider>(
+            notifier: authProv,
+            child: CustomChangeNotifierProvider<DriverProvider>(
+              notifier: driverProv,
+              child: const DriverVerificationScreen(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('CNIC Front Verified (1/2) • Verify CNIC Back to Go Online'),
+        findsOneWidget,
+      );
+
+      driverProv.setDocumentsForTesting([
+        const DriverDocumentModel(
+          id: 'CNIC_FRONT',
+          type: DriverDocumentType.cnicFront,
+          status: DocVerificationStatus.verified,
+          confidence: 0.94,
+          extractedFields: AiExtractedFields(
+            idNumber: '33202-4819273-5',
+            fullName: 'Muhammad Hanif',
+          ),
+        ),
+        const DriverDocumentModel(
+          id: 'CNIC_BACK',
+          type: DriverDocumentType.cnicBack,
+          status: DocVerificationStatus.verified,
+          confidence: 0.91,
+          extractedFields: AiExtractedFields(
+            idNumber: '33202-4819273-5',
+            presentAddress: 'Satellite Town, Jhang',
+          ),
+        ),
+      ]);
+      await tester.pumpAndSettle();
+
+      expect(driverProv.isCnicBackVerified, isTrue);
+      expect(driverProv.isCnicVerified, isTrue);
+      expect(
+        find.text('2/2 CNIC Verified • Ready to Go Online'),
+        findsOneWidget,
+      );
+    });
   });
 }

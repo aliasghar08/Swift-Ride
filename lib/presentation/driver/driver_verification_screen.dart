@@ -434,6 +434,64 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
     }
   }
 
+  Widget _buildCnicProgressBanner(
+    DriverProvider driverProv,
+    ResponsiveLayoutHelper layout,
+    dynamic c,
+  ) {
+    final frontOk = driverProv.isCnicFrontVerified;
+    final backOk = driverProv.isCnicBackVerified;
+    final bothOk = driverProv.isCnicVerified || (frontOk && backOk);
+
+    final Color accent;
+    final IconData icon;
+    final String text;
+
+    if (bothOk) {
+      accent = AppTheme.emeraldGreen;
+      icon = Icons.verified_rounded;
+      text = '2/2 CNIC Verified • Ready to Go Online';
+    } else if (frontOk && !backOk) {
+      accent = AppTheme.primaryBlue;
+      icon = Icons.info_outline_rounded;
+      text = 'CNIC Front Verified (1/2) • Verify CNIC Back to Go Online';
+    } else if (!frontOk && backOk) {
+      accent = AppTheme.primaryBlue;
+      icon = Icons.info_outline_rounded;
+      text = 'CNIC Back Verified (1/2) • Verify CNIC Front to Go Online';
+    } else {
+      accent = AppTheme.amberWarning;
+      icon = Icons.badge_outlined;
+      text = '0/2 CNIC Verified • Upload Front & Back to Go Online';
+    }
+
+    return Container(
+      key: const Key('cnic_progress_banner'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: accent.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: accent, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: layout.fontSize(12.5),
+                fontWeight: FontWeight.w700,
+                color: c.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildFetchedCnicDetailsCard(
     DriverProvider driverProv,
     dynamic c,
@@ -929,6 +987,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
         setState(() {
           _isVerifyingType[type] = false;
           if (resultDoc != null && resultDoc.isVerified) {
+            _scanQualityWarning = null;
             final ef = resultDoc.extractedFields;
             final extractedId = ef.idNumber;
             if ((type == DriverDocumentType.cnicFront ||
@@ -1614,6 +1673,8 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                 ),
               ],
             ),
+            const SizedBox(height: 10),
+            _buildCnicProgressBanner(driverProv, layout, c),
             const SizedBox(height: 10),
             _buildDocCard(
               type: DriverDocumentType.cnicFront,

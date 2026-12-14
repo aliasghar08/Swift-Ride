@@ -35,13 +35,23 @@ const SubmittedFieldsSchema = z.object({
 });
 
 const OnDeviceOcrSchema = z.object({
-  deviceSupported: z.boolean().optional(),
-  fallbackReason: z.string().optional(),
-  onDeviceConfidence: z.number().min(0).max(1).default(0),
-  hasNadraMarkers: z.boolean().default(false),
-  hasUrduScript: z.boolean().optional(),
-  ocrEngine: z.enum(['mlkit_latin', 'mlkit_plus_tesseract_urd']).optional(),
-  detectedSide: z.enum(['front', 'back', 'unknown']).default('unknown'),
+  deviceSupported: z.boolean().optional().nullable(),
+  fallbackReason: z.string().optional().nullable(),
+  hasValidDimensions: z.boolean().optional().nullable(),
+  width: z.number().optional().nullable(),
+  height: z.number().optional().nullable(),
+  onDeviceConfidence: z.number().min(0).max(1).optional().nullable().default(0),
+  confidence: z.number().min(0).max(1).optional().nullable(),
+  hasNadraMarkers: z.boolean().optional().nullable().default(false),
+  hasUrduScript: z.boolean().optional().nullable(),
+  ocrEngine: z
+    .union([
+      z.enum(['self_trained_onnx_cloud', 'mlkit_latin', 'mlkit_plus_tesseract_urd']),
+      z.string(),
+    ])
+    .optional()
+    .nullable(),
+  detectedSide: z.enum(['front', 'back', 'unknown']).optional().nullable().default('unknown'),
   cnicNumber: z.string().nullable().optional(),
   fullName: z.string().nullable().optional(),
   fatherName: z.string().nullable().optional(),
@@ -49,12 +59,13 @@ const OnDeviceOcrSchema = z.object({
   dateOfBirth: z.string().nullable().optional(),
   issueDate: z.string().nullable().optional(),
   expiryDate: z.string().nullable().optional(),
-  isLifetime: z.boolean().optional(),
+  isLifetime: z.boolean().optional().nullable(),
   presentAddress: z.string().nullable().optional(),
   permanentAddress: z.string().nullable().optional(),
+  rawText: z.string().optional().nullable(),
 });
 
-const VerifyDriverDocumentSchema = z
+export const VerifyDriverDocumentSchema = z
   .object({
     action: z.enum(['extract', 'verify']).default('verify'),
     driverId: z.string().min(1).optional(),
@@ -1574,6 +1585,16 @@ export const saveEditedCnicDetails = onCall(
       driverPatch.cnicStatus = 'pending';
       driverPatch.verificationStatus = 'NEEDS_REVIEW';
       driverPatch.isVerified = false;
+    } else if (
+      frontData.status === 'VERIFIED' &&
+      backData.status === 'VERIFIED' &&
+      driverData.cnicStatus !== 'verified'
+    ) {
+      driverPatch.cnicStatus = 'verified';
+      driverPatch.cnicFrontStatus = 'VERIFIED';
+      driverPatch.cnicBackStatus = 'VERIFIED';
+      driverPatch.cnicRejectionReason = null;
+      driverPatch.cnicVerifiedAt = FieldValue.serverTimestamp();
     }
 
     const batch = db.batch();

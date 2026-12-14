@@ -10,6 +10,7 @@ import {
   DEFAULT_CNIC_CALIBRATION_CONFIG,
 } from '../src/modules/ai/cnicCalibration';
 import {
+  VerifyDriverDocumentSchema,
   detectImageMimeType,
   evaluateCnicBackRulePath,
   parseJsonWithFenceStrip,
@@ -398,6 +399,27 @@ async function main() {
     if (origGeminiKey !== undefined) {
       process.env.GEMINI_API_KEY = origGeminiKey;
     }
+  }
+
+  // Verify VerifyDriverDocumentSchema accepts ocrEngine: 'self_trained_onnx_cloud' & client dimension fields
+  const schemaParsed = VerifyDriverDocumentSchema.safeParse({
+    docType: 'cnic_back',
+    imageBase64: largeJpegB64,
+    mimeType: 'image/jpeg',
+    onDeviceOcr: {
+      deviceSupported: true,
+      hasValidDimensions: true,
+      width: 1200,
+      height: 800,
+      onDeviceConfidence: 0.0,
+      hasNadraMarkers: false,
+      hasUrduScript: false,
+      ocrEngine: 'self_trained_onnx_cloud',
+      detectedSide: 'unknown',
+    },
+  });
+  if (!schemaParsed.success) {
+    failures.push(`[SCHEMA] VerifyDriverDocumentSchema rejected self_trained_onnx_cloud: ${schemaParsed.error.message}`);
   }
 
   const precision = tp + fp > 0 ? tp / (tp + fp) : 0;

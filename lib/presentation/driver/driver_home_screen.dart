@@ -332,21 +332,33 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
         });
   }
 
-  Widget _buildCnicWarningBanner(BuildContext context, DriverProfile driver) {
-    final status = driver.cnicStatus;
+  Widget _buildCnicWarningBanner(
+    BuildContext context,
+    DriverProfile driver,
+    DriverProvider driverProv,
+  ) {
+    final status = driverProv.isCnicVerified ? 'verified' : driver.cnicStatus;
     final isRejected = status == 'rejected';
     final isPending = status == 'pending';
+    final frontOnly =
+        driverProv.isCnicFrontVerified && !driverProv.isCnicBackVerified;
+    final backOnly =
+        !driverProv.isCnicFrontVerified && driverProv.isCnicBackVerified;
     final Color accent = isRejected
         ? Colors.redAccent
-        : isPending
+        : (isPending || frontOnly || backOnly)
             ? Colors.lightBlueAccent
             : Colors.amber;
 
     final String message = isRejected
         ? 'CNIC Verification Rejected: ${driver.cnicRejectionReason ?? "Please re-upload clear CNIC photos."}'
-        : isPending
-            ? 'CNIC Verification In Progress — You will be notified once cleared to drive.'
-            : 'Mandatory CNIC Verification Required — Verify your Pakistani CNIC to go online and accept rides.';
+        : frontOnly
+            ? 'CNIC Front Verified (1/2) — Verify CNIC Back to Go Online.'
+            : backOnly
+                ? 'CNIC Back Verified (1/2) — Verify CNIC Front to Go Online.'
+                : isPending
+                    ? 'CNIC Verification In Progress — You will be notified once cleared to drive.'
+                    : 'Mandatory CNIC Verification Required — Verify your Pakistani CNIC to go online and accept rides.';
 
     final String ctaLabel = isRejected
         ? 'Re-Upload CNIC'
@@ -1407,12 +1419,18 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                           }
                                         } else {
                                           if (AppConstants.kRequireDriverVerification &&
-                                              (driver.cnicStatus != 'verified' ||
+                                              (!driverProv.isCnicVerified ||
                                                   (!driver.isVerified &&
                                                       !driverProv.hasPassedAiVerification))) {
                                             await CnicRequiredDialog.show(
                                               context,
-                                              cnicStatus: driver.cnicStatus,
+                                              cnicStatus: driverProv.isCnicVerified
+                                                  ? 'verified'
+                                                  : driver.cnicStatus,
+                                              cnicFrontVerified:
+                                                  driverProv.isCnicFrontVerified,
+                                              cnicBackVerified:
+                                                  driverProv.isCnicBackVerified,
                                               rejectionReason: driver.cnicRejectionReason,
                                               onVerifyNow: () {
                                                 Navigator.of(context).push(
@@ -1579,8 +1597,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                 ],
                               ),
                               SizedBox(height: layout.isHeightCompact ? 6 : 8),
-                              if (driver.cnicStatus != 'verified')
-                                _buildCnicWarningBanner(context, driver),
+                              if (!driverProv.isCnicVerified)
+                                _buildCnicWarningBanner(context, driver, driverProv),
                               // Streamlined Horizontal Quick Actions Row
                               SingleChildScrollView(
                                 scrollDirection: Axis.horizontal,

@@ -6,17 +6,23 @@ class CnicRequiredDialog extends StatelessWidget {
   const CnicRequiredDialog({
     super.key,
     required this.cnicStatus,
+    this.cnicFrontVerified = false,
+    this.cnicBackVerified = false,
     this.rejectionReason,
     required this.onVerifyNow,
   });
 
   final String cnicStatus;
+  final bool cnicFrontVerified;
+  final bool cnicBackVerified;
   final String? rejectionReason;
   final VoidCallback onVerifyNow;
 
   static Future<void> show(
     BuildContext context, {
     required String cnicStatus,
+    bool cnicFrontVerified = false,
+    bool cnicBackVerified = false,
     String? rejectionReason,
     required VoidCallback onVerifyNow,
   }) {
@@ -25,6 +31,8 @@ class CnicRequiredDialog extends StatelessWidget {
       barrierDismissible: true,
       builder: (_) => CnicRequiredDialog(
         cnicStatus: cnicStatus,
+        cnicFrontVerified: cnicFrontVerified,
+        cnicBackVerified: cnicBackVerified,
         rejectionReason: rejectionReason,
         onVerifyNow: onVerifyNow,
       ),
@@ -89,7 +97,11 @@ class CnicRequiredDialog extends StatelessWidget {
             Text(
               isRejected && (rejectionReason?.isNotEmpty ?? false)
                   ? rejectionReason!
-                  : 'For passenger and captain safety across Pakistan, every driver must verify their NADRA 13-digit CNIC before going online or bidding on rides.',
+                  : cnicFrontVerified && !cnicBackVerified
+                      ? 'Your CNIC Front is verified (1/2). Please upload and verify your CNIC Back to go online and accept rides.'
+                      : !cnicFrontVerified && cnicBackVerified
+                          ? 'Your CNIC Back is verified (1/2). Please upload and verify your CNIC Front to go online and accept rides.'
+                          : 'For passenger and captain safety across Pakistan, every driver must verify their NADRA 13-digit CNIC before going online or bidding on rides.',
               style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.82),
                 fontSize: 13.5,

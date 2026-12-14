@@ -288,9 +288,17 @@ class DriverProvider extends ChangeNotifier {
     return (prof != null && prof.isNotEmpty) ? prof : null;
   }
 
-  bool get cnicFrontVerified => cnicFrontDoc?.isVerified == true;
+  bool get cnicFrontVerified =>
+      cnicFrontDoc?.isVerified == true ||
+      _driverProfile.cnicFrontStatus?.toUpperCase() == 'VERIFIED';
 
-  bool get cnicBackVerified => cnicBackDoc?.isVerified == true;
+  bool get cnicBackVerified =>
+      cnicBackDoc?.isVerified == true ||
+      _driverProfile.cnicBackStatus?.toUpperCase() == 'VERIFIED';
+
+  bool get isCnicFrontVerified => cnicFrontVerified;
+
+  bool get isCnicBackVerified => cnicBackVerified;
 
   bool get isCnicVerified =>
       (cnicFrontVerified && cnicBackVerified) ||
@@ -450,6 +458,15 @@ class DriverProvider extends ChangeNotifier {
           !_driverProfile.isVerified &&
           hasPassedAiVerification) {
         _driverProfile = _driverProfile.copyWith(isVerified: true);
+      }
+      if (cnicFrontVerified &&
+          cnicBackVerified &&
+          _driverProfile.cnicStatus != 'verified') {
+        _driverProfile = _driverProfile.copyWith(
+          cnicStatus: 'verified',
+          cnicFrontStatus: 'VERIFIED',
+          cnicBackStatus: 'VERIFIED',
+        );
       }
       notifyListeners();
     });

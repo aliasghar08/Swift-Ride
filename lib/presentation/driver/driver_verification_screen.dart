@@ -2,10 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/network/network_connectivity_service.dart';
+import '../../services/auth_service.dart';
+import '../../services/firestore/firestore_driver_service.dart';
 import '../../services/native/native_media_service.dart';
+import '../auth/phone_auth_screen.dart';
 
 import '../../core/provider/custom_provider.dart';
 import '../../core/theme/app_theme.dart';
@@ -27,10 +31,12 @@ import '../view_models/responsive_layout_helper.dart';
 /// via Google Gemini AI with persistent Firestore storage.
 class DriverVerificationScreen extends StatefulWidget {
   final NetworkConnectivityService? connectivityService;
+  final Directory? durableRootOverride;
 
   const DriverVerificationScreen({
     super.key,
     this.connectivityService,
+    this.durableRootOverride,
   });
 
   /// Returns the badge label for the AI Verification Verdict modal.
@@ -48,13 +54,19 @@ class DriverVerificationScreen extends StatefulWidget {
       _DriverVerificationScreenState();
 }
 
-class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
+class _DriverVerificationScreenState extends State<DriverVerificationScreen>
+    with WidgetsBindingObserver {
+  static const String _staleFileMessage =
+      'Selected photo is no longer available on device. Please select it again.';
+
   final Map<DriverDocumentType, File?> _selectedFiles = {};
   final Map<DriverDocumentType, bool> _isVerifyingType = {};
   bool _initialized = false;
   DriverProvider? _listeningDriverProv;
   StreamSubscription<bool>? _connectivitySub;
   bool _isOnline = true;
+  String? _staleFileWarning;
+  bool _isAuthMissing = false;
 
   NetworkConnectivityService get _connectivity =>
       widget.connectivityService ?? NetworkConnectivityService.instance;
@@ -113,10 +125,99 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
         setState(() => _isOnline = online);
       }
     });
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_checkAuthStatusOnOpen());
+    });
+  }
+
+  Future<void> _checkAuthStatusOnOpen() async {
+    if (!mounted) return;
+    var firebaseReady = false;
+    try {
+      firebaseReady = Firebase.apps.isNotEmpty;
+    } catch (_) {}
+    if (!firebaseReady) return;
+    AuthProvider? auth;
+    try {
+      auth = CustomChangeNotifierProvider.of<AuthProvider>(context);
+    } catch (_) {}
+    final user = await AuthService.ensureFirebaseUserForUpload(
+      phoneNumber: auth?.currentUser.phone,
+    );
+    if (!mounted) return;
+    setState(() {
+      _isAuthMissing = user == null;
+    });
+  }
+
+  Future<void> _openPhoneSignIn() async {
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (routeCtx) => PhoneAuthScreen(
+          onAuthSuccess: () {
+            if (Navigator.of(routeCtx).canPop()) {
+              Navigator.of(routeCtx).pop();
+            }
+          },
+        ),
+      ),
+    );
+    if (mounted) {
+      await _checkAuthStatusOnOpen();
+    }
+  }
+
+  void _showSignInRequiredPrompt() {
+    if (!mounted) return;
+    setState(() => _isAuthMissing = true);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('Please sign in to verify your CNIC.'),
+        backgroundColor: AppTheme.sunsetCoral,
+        action: SnackBarAction(
+          label: 'Sign In',
+          textColor: Colors.white,
+          onPressed: _openPhoneSignIn,
+        ),
+      ),
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_validateSelectedFilesOnDisk());
+    }
+  }
+
+  Future<void> _validateSelectedFilesOnDisk() async {
+    final missingTypes = <DriverDocumentType>[];
+    for (final entry in _selectedFiles.entries.toList()) {
+      final file = entry.value;
+      if (file != null && !await file.exists()) {
+        missingTypes.add(entry.key);
+      }
+    }
+    if (missingTypes.isEmpty || !mounted) return;
+    setState(() {
+      for (final t in missingTypes) {
+        _selectedFiles[t] = null;
+      }
+      _staleFileWarning = _staleFileMessage;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(_staleFileMessage),
+        backgroundColor: AppTheme.sunsetCoral,
+      ),
+    );
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _connectivitySub?.cancel();
     _listeningDriverProv?.removeListener(_hydrateControllersFromProvider);
     _makeController.dispose();
@@ -415,12 +516,10 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
         jpegQuality: isIdDoc ? 92 : 85,
       );
       if (path != null && mounted) {
-        final file = File(path);
-        setState(() {
-          _selectedFiles[type] = file;
-          _unlockedDocs.remove(type);
-        });
-        await _verifyWithAi(type, driverProv, auth);
+        await _persistAndSelectPickedFile(type, path);
+        if (mounted) {
+          await _verifyWithAi(type, driverProv, auth);
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -433,6 +532,50 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
       }
     }
   }
+
+  Future<void> _persistAndSelectPickedFile(
+    DriverDocumentType type,
+    String sourcePath,
+  ) async {
+    final previousFile = _selectedFiles[type];
+    final durableFile = await NativeMediaService.instance.persistPickedFile(
+      sourcePath,
+      durableRootOverride: widget.durableRootOverride,
+    );
+    if (previousFile != null && previousFile.path != durableFile.path) {
+      await NativeMediaService.instance.deleteDurableFileIfExists(previousFile);
+    }
+    if (!mounted) return;
+    setState(() {
+      _selectedFiles[type] = durableFile;
+      _staleFileWarning = null;
+      _unlockedDocs.remove(type);
+    });
+  }
+
+  @visibleForTesting
+  Future<void> selectPickedFileForTesting(
+    DriverDocumentType type,
+    String sourcePath,
+  ) =>
+      _persistAndSelectPickedFile(type, sourcePath);
+
+  @visibleForTesting
+  void setRawSelectedFileForTesting(DriverDocumentType type, File file) {
+    if (!mounted) return;
+    setState(() {
+      _selectedFiles[type] = file;
+      _staleFileWarning = null;
+    });
+  }
+
+  @visibleForTesting
+  Future<void> verifyDocumentForTesting(
+    DriverDocumentType type,
+    DriverProvider driverProv,
+    AuthProvider auth,
+  ) =>
+      _verifyWithAi(type, driverProv, auth);
 
   Widget _buildCnicProgressBanner(
     DriverProvider driverProv,
@@ -586,6 +729,38 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                 _scanQualityWarning!,
                 style: const TextStyle(
                   color: AppTheme.amberWarning,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            if (_isAuthMissing) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Please sign in to verify your CNIC.',
+                      style: TextStyle(
+                        color: AppTheme.sunsetCoral,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _openPhoneSignIn,
+                    child: const Text('Sign In'),
+                  ),
+                ],
+              ),
+            ],
+            if (_staleFileWarning != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _staleFileWarning!,
+                style: const TextStyle(
+                  color: AppTheme.sunsetCoral,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
@@ -917,6 +1092,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
     DriverProvider driverProv,
     AuthProvider auth,
   ) async {
+    if (_isVerifyingType[type] == true) return;
     final online = await _connectivity.hasInternetConnection();
     if (!online) {
       if (mounted) {
@@ -939,8 +1115,42 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
       return;
     }
 
+    if (!await file.exists()) {
+      if (mounted) {
+        setState(() {
+          _selectedFiles[type] = null;
+          _staleFileWarning = _staleFileMessage;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(_staleFileMessage),
+            backgroundColor: AppTheme.sunsetCoral,
+          ),
+        );
+      }
+      return;
+    }
+
     final consented = await AiConsentDialog.ensureConsent(context);
     if (!consented || !mounted) return;
+    if (_isVerifyingType[type] == true) return;
+
+    var firebaseReady = false;
+    try {
+      firebaseReady = Firebase.apps.isNotEmpty;
+    } catch (_) {}
+    if (firebaseReady) {
+      final fbUser = await AuthService.ensureFirebaseUserForUpload(
+        phoneNumber: auth.currentUser.phone,
+      );
+      if (fbUser == null) {
+        _showSignInRequiredPrompt();
+        return;
+      }
+      if (mounted && _isAuthMissing) {
+        setState(() => _isAuthMissing = false);
+      }
+    }
 
     setState(() {
       _isVerifyingType[type] = true;
@@ -981,6 +1191,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
         imagePath: file.path,
         mimeType: mimeType,
         expectedData: expected,
+        phoneNumber: auth.currentUser.phone,
       );
 
       if (mounted) {
@@ -988,6 +1199,8 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
           _isVerifyingType[type] = false;
           if (resultDoc != null && resultDoc.isVerified) {
             _scanQualityWarning = null;
+            _staleFileWarning = null;
+            _selectedFiles[type] = null;
             final ef = resultDoc.extractedFields;
             final extractedId = ef.idNumber;
             if ((type == DriverDocumentType.cnicFront ||
@@ -1039,6 +1252,10 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
           }
         });
 
+        if (resultDoc != null && resultDoc.isVerified) {
+          unawaited(NativeMediaService.instance.deleteDurableFileIfExists(file));
+        }
+
         if (resultDoc != null) {
           _showAiResultSheet(resultDoc);
         } else if (driverProv.lastErrorWasOffline) {
@@ -1059,7 +1276,9 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
         setState(() {
           _isVerifyingType[type] = false;
         });
-        if (NetworkConnectivityService.isNetworkException(e)) {
+        if (e is DriverAuthRequiredException) {
+          _showSignInRequiredPrompt();
+        } else if (NetworkConnectivityService.isNetworkException(e)) {
           setState(() => _isOnline = false);
           await _showOfflineErrorDialog(type, driverProv, auth);
         } else {
@@ -1086,7 +1305,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) {
-        return Padding(
+        return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
             layout.scale(20),
             layout.scale(16),
@@ -2863,7 +3082,18 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
       ),
     );
 
-    final localFile = _selectedFiles[type];
+    var localFile = _selectedFiles[type];
+    if (localFile != null && !localFile.existsSync()) {
+      localFile = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _selectedFiles[type] != null) {
+          setState(() {
+            _selectedFiles[type] = null;
+            _staleFileWarning = _staleFileMessage;
+          });
+        }
+      });
+    }
     final isVerifying = _isVerifyingType[type] ?? false;
 
     Color statusColor;
@@ -3007,9 +3237,14 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen> {
                     onPressed: isVerifying
                         ? null
                         : () {
+                            final oldFile = _selectedFiles[type];
                             setState(() {
                               _selectedFiles[type] = null;
                             });
+                            unawaited(
+                              NativeMediaService.instance
+                                  .deleteDurableFileIfExists(oldFile),
+                            );
                           },
                     child: const Text('Change'),
                   ),

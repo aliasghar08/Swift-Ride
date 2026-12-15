@@ -116,6 +116,74 @@ class AuthService {
     '+15550100002',
   };
 
+  /// Ensures a live Firebase Auth user is hydrated and its ID token is force-refreshed
+  /// before sensitive cloud operations (e.g. KYC Storage upload / `verifyDriverDocument`).
+  ///
+  /// 1. Awaits `authStateChanges().first` (up to 3s) if `currentUser` is momentarily null
+  ///    during cold-start session restoration.
+  /// 2. If still null and [phoneNumber] is a reviewer/demo number, signs in via
+  ///    `signInDemoUser` (with email/password fallback).
+  /// 3. Force-refreshes the ID token (`getIdToken(true)`) when a user is present.
+  static Future<User?> ensureFirebaseUserForUpload({String? phoneNumber}) async {
+    try {
+      if (Firebase.apps.isEmpty) return null;
+      final auth = FirebaseAuth.instance;
+      var user = auth.currentUser;
+      user ??= await auth
+          .authStateChanges()
+          .first
+          .timeout(const Duration(seconds: 3), onTimeout: () => auth.currentUser);
+
+      if (user == null &&
+          phoneNumber != null &&
+          phoneNumber.trim().isNotEmpty &&
+          isReviewerDemoNumber(phoneNumber)) {
+        try {
+          final res = await CloudFunctionsClient.instance.call<JsonMap>(
+            'signInDemoUser',
+            {'phoneNumber': phoneNumber.trim(), 'otp': '123456'},
+          );
+          final customToken = res['customToken'] as String?;
+          if (customToken != null && customToken.isNotEmpty) {
+            final cred = await auth.signInWithCustomToken(customToken);
+            user = cred.user;
+          }
+        } catch (_) {
+          final digits = phoneNumber.replaceAll(RegExp(r'\D'), '');
+          if (digits.isNotEmpty) {
+            final demoEmail = 'demo_$digits@swiftride.test';
+            const demoPass = 'SwiftRideDemo#2026';
+            try {
+              user = (await auth.signInWithEmailAndPassword(
+                email: demoEmail,
+                password: demoPass,
+              ))
+                  .user;
+            } on FirebaseAuthException catch (e) {
+              if (e.code == 'user-not-found' || e.code == 'invalid-credential') {
+                try {
+                  user = (await auth.createUserWithEmailAndPassword(
+                    email: demoEmail,
+                    password: demoPass,
+                  ))
+                      .user;
+                } catch (_) {}
+              }
+            } catch (_) {}
+          }
+        }
+        user ??= auth.currentUser;
+      }
+
+      if (user != null) {
+        await user.getIdToken(true);
+      }
+      return user;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Checks whether [phoneNumber] is a designated App Store Review / QA demo number.
   static bool isReviewerDemoNumber(String phoneNumber) {
     final digits = phoneNumber.replaceAll(RegExp(r'\D'), '');

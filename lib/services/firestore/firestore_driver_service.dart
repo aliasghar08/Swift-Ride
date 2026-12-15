@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../native/cloud_functions_client.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:image/image.dart' as img;
 
 import '../../core/constants/app_constants.dart';
 import '../../core/network/network_connectivity_service.dart';
@@ -16,7 +18,18 @@ import '../../domain/models/driver_profile_model.dart';
 import '../../domain/models/driver_document_model.dart';
 import '../../domain/models/driver_vehicle_model.dart';
 import '../../domain/models/vehicle_info_model.dart';
+import '../auth_service.dart';
 import '../firebase_storage_service.dart';
+
+/// Thrown when an unauthenticated user attempts a cloud KYC upload/verification.
+class DriverAuthRequiredException implements Exception {
+  final String message;
+  const DriverAuthRequiredException([
+    this.message = 'Please sign in to verify your CNIC.',
+  ]);
+  @override
+  String toString() => message;
+}
 
 typedef JsonMap = Map<String, dynamic>;
 
@@ -673,10 +686,21 @@ class FirestoreDriverService {
     Map<String, String>? expectedData,
     bool? deviceSupportsOnDeviceMl,
     Map<String, dynamic>? onDeviceOcr,
+    String? phoneNumber,
   }) async {
     final hasInternet = await _connectivity.hasInternetConnection();
     if (!hasInternet) {
       throw const NoInternetException();
+    }
+
+    if (imagePath != null && imagePath.isNotEmpty && downloadUrl == null) {
+      final sourceFile = File(imagePath);
+      if (!await sourceFile.exists()) {
+        throw StateError(
+          'Selected photo is no longer available on device. Please select it again.',
+        );
+      }
+      rawBytes ??= await sourceFile.readAsBytes();
     }
 
     bool? resolvedDeviceSupported = deviceSupportsOnDeviceMl;
@@ -694,55 +718,102 @@ class FirestoreDriverService {
       resolvedOnDeviceOcr = ocrRes.toJson();
     }
 
+    String effectiveDriverId = driverId;
+    var firebaseReady = false;
+    try {
+      firebaseReady = Firebase.apps.isNotEmpty;
+    } catch (_) {}
+    if (firebaseReady) {
+      final authUser = await AuthService.ensureFirebaseUserForUpload(
+        phoneNumber: phoneNumber,
+      );
+      if (authUser == null) {
+        throw const DriverAuthRequiredException();
+      }
+      effectiveDriverId = authUser.uid;
+    }
+
+    String effectiveMimeType =
+        mimeType.trim().isEmpty || mimeType == 'application/octet-stream'
+            ? 'image/jpeg'
+            : mimeType;
+    Uint8List? uploadBytes = rawBytes;
+    if (uploadBytes != null && uploadBytes.length > 2 * 1024 * 1024) {
+      uploadBytes = _compressImageBelow2Mb(uploadBytes);
+      effectiveMimeType = 'image/jpeg';
+    }
+
     String? resolvedUrl = downloadUrl;
     String? resolvedPath = storagePath ??
-        'drivers/$driverId/documents/${type.code.toLowerCase()}.jpg';
+        'drivers/$effectiveDriverId/documents/${type.code.toLowerCase()}.jpg';
 
-    if (rawBytes != null && rawBytes.length > 900 * 1024) {
+    if (uploadBytes != null && uploadBytes.length > 900 * 1024) {
       debugPrint(
-        '[FirestoreDriverService] Large document image (${(rawBytes.length / 1024).round()} KB); ensure picker downscales to max 1600px JPEG.',
+        '[FirestoreDriverService] Large document image (${(uploadBytes.length / 1024).round()} KB); ensure picker downscales to max 1600px JPEG.',
       );
     }
 
-    if (resolvedUrl == null && rawBytes != null) {
+    if (resolvedUrl == null && uploadBytes != null) {
       final storage = FirebaseStorageService();
       if (type == DriverDocumentType.vehicleFront) {
         resolvedUrl = await storage.uploadVehiclePhoto(
-          driverId: driverId,
+          driverId: effectiveDriverId,
           photoType: 'front',
-          bytes: rawBytes,
-          mimeType: mimeType,
+          bytes: uploadBytes,
+          mimeType: effectiveMimeType,
         );
-        resolvedPath = 'drivers/$driverId/vehicle/front.jpg';
+        resolvedPath = 'drivers/$effectiveDriverId/vehicle/front.jpg';
       } else if (type == DriverDocumentType.vehicleInterior) {
         resolvedUrl = await storage.uploadVehiclePhoto(
-          driverId: driverId,
+          driverId: effectiveDriverId,
           photoType: 'interior',
-          bytes: rawBytes,
-          mimeType: mimeType,
+          bytes: uploadBytes,
+          mimeType: effectiveMimeType,
         );
-        resolvedPath = 'drivers/$driverId/vehicle/interior.jpg';
+        resolvedPath = 'drivers/$effectiveDriverId/vehicle/interior.jpg';
       } else {
         resolvedUrl = await storage.uploadDriverDocument(
-          driverId: driverId,
+          driverId: effectiveDriverId,
           type: type,
-          bytes: rawBytes,
-          mimeType: mimeType,
+          bytes: uploadBytes,
+          mimeType: effectiveMimeType,
         );
+        resolvedPath =
+            'drivers/$effectiveDriverId/documents/${type.code}.jpg';
       }
     }
 
     return submitAndVerifyDocument(
-      driverId: driverId,
+      driverId: effectiveDriverId,
       type: type,
       imageBase64: imageBase64,
       downloadUrl: resolvedUrl,
       storagePath: resolvedPath,
-      mimeType: mimeType,
+      mimeType: effectiveMimeType,
       expectedData: expectedData,
       deviceSupportsOnDeviceMl: resolvedDeviceSupported,
       onDeviceOcr: resolvedOnDeviceOcr,
     );
+  }
+
+  static Uint8List _compressImageBelow2Mb(Uint8List rawBytes) {
+    try {
+      final decoded = img.decodeImage(rawBytes);
+      if (decoded == null) return rawBytes;
+      var working = decoded;
+      if (working.width > 1600 || working.height > 1600) {
+        working = working.width >= working.height
+            ? img.copyResize(working, width: 1600)
+            : img.copyResize(working, height: 1600);
+      }
+      var encoded = Uint8List.fromList(img.encodeJpg(working, quality: 82));
+      if (encoded.length > 2 * 1024 * 1024) {
+        encoded = Uint8List.fromList(img.encodeJpg(working, quality: 65));
+      }
+      return encoded;
+    } catch (_) {
+      return rawBytes;
+    }
   }
 
   /// Submits a document for AI inspection via Gemini Cloud Function (`verifyDriverDocument`).
@@ -758,6 +829,7 @@ class FirestoreDriverService {
     Map<String, String>? expectedData,
     bool? deviceSupportsOnDeviceMl,
     Map<String, dynamic>? onDeviceOcr,
+    String? phoneNumber,
   }) async {
     final hasInternet = await _connectivity.hasInternetConnection();
     if (!hasInternet) {

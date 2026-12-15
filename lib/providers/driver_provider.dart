@@ -597,6 +597,7 @@ class DriverProvider extends ChangeNotifier {
     Map<String, String>? expectedData,
     bool? deviceSupportsOnDeviceMl,
     Map<String, dynamic>? onDeviceOcr,
+    String? phoneNumber,
   }) async {
     final uid = _driverProfile.userId;
     if (uid.isEmpty) return null;
@@ -618,6 +619,7 @@ class DriverProvider extends ChangeNotifier {
         expectedData: expectedData,
         deviceSupportsOnDeviceMl: deviceSupportsOnDeviceMl,
         onDeviceOcr: onDeviceOcr,
+        phoneNumber: phoneNumber,
       );
 
       _documentsByType[type.code] = doc;

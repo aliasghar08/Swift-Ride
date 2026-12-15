@@ -2801,6 +2801,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                     ('all', 'All'),
                     ('rides', 'Rides'),
                     ('cargo', 'Cargo ≤ 20kg'),
+                    ('scheduled', 'Scheduled'),
                   ])
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
@@ -2897,6 +2898,24 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (request.isScheduled) ...[
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: AppTheme.accentCyan.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              'SCHEDULED${request.isIntercity ? " • INTERCITY" : ""}${request.corridorTag != null ? " (${request.corridorTag})" : ""} • ${request.emptySeats}/${request.totalSeats} seats open',
+                              style: TextStyle(
+                                color: AppTheme.accentCyan,
+                                fontSize: layout.fontSize(11),
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
                         if (request.isCargo && request.cargoDetails != null) ...[
                           Container(
                             margin: const EdgeInsets.only(bottom: 8),

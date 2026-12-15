@@ -21,6 +21,7 @@ export {
   updateRideStatus,
   cancelRide,
   getRideHistory,
+  scheduledRideReminders,
 } from './modules/rides';
 
 // 3. Drivers Module
@@ -57,6 +58,8 @@ export {
   getAdminRides,
   getDriverDocuments,
   runAutonomousVerificationSweep,
+  adminReviewDriverVerification,
+  adminUpdateConfigAndCampaigns,
 } from './modules/admin';
 
 // 8. Firestore Reactive Triggers

@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../services/passenger_preferences_service.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../../core/provider/custom_provider.dart';
 import '../../core/services/runtime_device_profiler.dart';
@@ -18,7 +19,9 @@ import '../common/native_ad_card_widget.dart';
 /// Screen displaying the user's historical trips with complete location, route,
 /// fare, and timestamp metadata queried via Firestore composite indexes.
 class RideHistoryScreen extends StatefulWidget {
-  const RideHistoryScreen({super.key});
+  const RideHistoryScreen({super.key, this.onBookAgain});
+
+  final void Function(RideModel ride)? onBookAgain;
 
   @override
   State<RideHistoryScreen> createState() => _RideHistoryScreenState();
@@ -502,6 +505,68 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
               ],
             ),
           ),
+          if (CustomChangeNotifierProvider.of<AuthProvider>(context).currentUser.id !=
+                  ride.driverId &&
+              ride.status == RideStatus.completed) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                OutlinedButton.icon(
+                  key: const Key('book_again_btn'),
+                  onPressed: () {
+                    if (widget.onBookAgain != null) {
+                      widget.onBookAgain!(ride);
+                    }
+                    Navigator.of(context).pop(ride);
+                  },
+                  icon: const Icon(Icons.replay_rounded, size: 15),
+                  label: Text(
+                    ride.isCargo ? 'Send Cargo Again' : 'Book Again',
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: AppTheme.accentCyan,
+                  ),
+                ),
+                if (ride.driverId != null && ride.driverId!.isNotEmpty)
+                  ListenableBuilder(
+                    listenable: PassengerPreferencesService.instance,
+                    builder: (ctx, _) {
+                      final isFav = PassengerPreferencesService.instance
+                          .preferencesFor(ride.riderId)
+                          .isFavoriteDriver(ride.driverId);
+                      return OutlinedButton.icon(
+                        key: const Key('favorite_captain_toggle'),
+                        onPressed: () => PassengerPreferencesService.instance
+                            .toggleFavoriteDriver(ride.riderId, ride.driverId!),
+                        icon: Icon(
+                          isFav ? Icons.star_rounded : Icons.star_border_rounded,
+                          size: 15,
+                          color: AppTheme.amberWarning,
+                        ),
+                        label: Text(
+                          isFav ? 'Favorite Captain' : 'Favorite',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.amberWarning,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          side: BorderSide(
+                            color: AppTheme.amberWarning.withValues(alpha: 0.5),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );

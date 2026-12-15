@@ -48,6 +48,10 @@ const RequestRideSchema = z.object({
   stops: z.array(RideStopSchema).max(3).optional().default([]),
   bookingType: z.enum(['ride', 'cargo']).optional().default('ride'),
   cargoDetails: CargoDetailsSchema.nullable().optional(),
+  isScheduled: z.boolean().optional().default(false),
+  scheduledAt: z.string().nullable().optional(),
+  isIntercity: z.boolean().optional().default(false),
+  corridorTag: z.string().max(80).nullable().optional(),
 });
 
 export const requestRide = onCall(
@@ -55,6 +59,28 @@ export const requestRide = onCall(
   async (request) => {
     const caller = await assertAuthenticated(request);
     const data = validateInput(RequestRideSchema, request.data);
+
+    let parsedScheduledAt: Date | null = null;
+    if (data.isScheduled) {
+      if (!data.scheduledAt) {
+        throw new HttpsError('invalid-argument', 'scheduledAt is required for scheduled rides.');
+      }
+      const ms = Date.parse(data.scheduledAt);
+      if (!Number.isFinite(ms)) {
+        throw new HttpsError('invalid-argument', 'Invalid scheduledAt timestamp.');
+      }
+      const nowMs = Date.now();
+      const minMs = nowMs + 25 * 60 * 1000;
+      const maxMs = nowMs + 7 * 24 * 60 * 60 * 1000;
+      if (ms < minMs || ms > maxMs) {
+        throw new HttpsError(
+          'invalid-argument',
+          'Scheduled rides must be between 30 minutes and 7 days from now.'
+        );
+      }
+      parsedScheduledAt = new Date(ms);
+    }
+    const isIntercity = data.isIntercity || data.distanceKm >= 35;
 
     if (data.bookingType === 'cargo') {
       if (!data.cargoDetails || data.cargoDetails.weightKg <= 0 || data.cargoDetails.weightKg > 25) {
@@ -155,6 +181,10 @@ export const requestRide = onCall(
       shareToken: trackingToken,
       trackingToken,
       pin,
+      isScheduled: data.isScheduled,
+      scheduledAt: parsedScheduledAt ? parsedScheduledAt.toISOString() : null,
+      isIntercity,
+      corridorTag: data.corridorTag ?? null,
       bookingType: data.bookingType,
       ...(data.bookingType === 'cargo' && data.cargoDetails
         ? {

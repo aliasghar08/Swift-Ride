@@ -153,11 +153,22 @@ class RideProvider extends ChangeNotifier {
     List<RideStop> stops = const [],
     String bookingType = 'ride',
     CargoDetails? cargoDetails,
+    bool isScheduled = false,
+    DateTime? scheduledAt,
+    bool isIntercity = false,
+    String? corridorTag,
   }) async {
     if (Firebase.apps.isEmpty) {
       _setError('Ride requests need an internet connection.');
       return null;
     }
+    if (isScheduled) {
+      if (scheduledAt == null || !RideModel.isValidScheduledTime(scheduledAt)) {
+        _setError('Scheduled rides must be 30 minutes to 7 days from now.');
+        return null;
+      }
+    }
+    final effectiveIntercity = isIntercity || distanceKm >= 35.0;
     if (bookingType == 'cargo') {
       if (cargoDetails == null || !CargoDetails.isValidWeight(cargoDetails.weightKg)) {
         _setError('Cargo weight must be between 0.1 kg and 25.0 kg.');
@@ -211,6 +222,10 @@ class RideProvider extends ChangeNotifier {
           if (stops.isNotEmpty) 'stops': stops.map((s) => s.toMap()).toList(),
           'bookingType': bookingType,
           if (cargoDetails != null) 'cargoDetails': cargoDetails.toMap(),
+          'isScheduled': isScheduled,
+          if (scheduledAt != null) 'scheduledAt': scheduledAt.toIso8601String(),
+          'isIntercity': effectiveIntercity,
+          if (corridorTag != null) 'corridorTag': corridorTag,
         },
       );
 
@@ -245,6 +260,10 @@ class RideProvider extends ChangeNotifier {
         stops: stops,
         bookingType: bookingType,
         cargoDetails: cargoDetails,
+        isScheduled: isScheduled,
+        scheduledAt: scheduledAt,
+        isIntercity: effectiveIntercity,
+        corridorTag: corridorTag,
       );
       if (directRideId != null) return directRideId;
 
@@ -273,6 +292,10 @@ class RideProvider extends ChangeNotifier {
         stops: stops,
         bookingType: bookingType,
         cargoDetails: cargoDetails,
+        isScheduled: isScheduled,
+        scheduledAt: scheduledAt,
+        isIntercity: effectiveIntercity,
+        corridorTag: corridorTag,
       );
       if (directRideId != null) return directRideId;
       _setError('We could not reach SwiftRide. Check your connection and try again.');
@@ -300,6 +323,10 @@ class RideProvider extends ChangeNotifier {
     List<RideStop> stops = const [],
     String bookingType = 'ride',
     CargoDetails? cargoDetails,
+    bool isScheduled = false,
+    DateTime? scheduledAt,
+    bool isIntercity = false,
+    String? corridorTag,
   }) async {
     final rideId = 'ride_${DateTime.now().millisecondsSinceEpoch}';
     final pin = (1000 + (DateTime.now().microsecondsSinceEpoch % 9000)).toString();
@@ -337,6 +364,10 @@ class RideProvider extends ChangeNotifier {
       stops: stops,
       bookingType: bookingType,
       cargoDetails: effectiveCargo,
+      isScheduled: isScheduled,
+      scheduledAt: scheduledAt,
+      isIntercity: isIntercity,
+      corridorTag: corridorTag,
     );
 
     try {
@@ -519,6 +550,7 @@ class RideProvider extends ChangeNotifier {
       if (!isDriverEligibleForCargo(r, driver)) return false;
       if (filter == 'rides') return !r.isCargo;
       if (filter == 'cargo') return r.isCargo;
+      if (filter == 'scheduled') return r.isScheduled;
       return true;
     }).toList();
   }

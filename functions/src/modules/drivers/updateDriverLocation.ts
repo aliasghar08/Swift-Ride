@@ -71,6 +71,21 @@ export const updateDriverLocation = onCall(
           updatedAt: timestamp,
         },
       });
+
+      const publicToken =
+        (rideSnap.data()?.trackingToken as string | undefined) ||
+        (rideSnap.data()?.shareToken as string | undefined);
+      if (publicToken) {
+        await rtdb
+          .ref(`public_tracking/${publicToken}`)
+          .update({
+            driverLat: data.lat,
+            driverLng: data.lng,
+            driverHeading: data.heading,
+            updatedAt: timestamp,
+          })
+          .catch(() => {});
+      }
     }
 
     return { success: true, timestamp };

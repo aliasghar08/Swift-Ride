@@ -5,3 +5,4 @@ export { acceptPoolOffer } from './acceptPoolOffer';
 export { updateRideStatus } from './updateRideStatus';
 export { cancelRide } from './cancelRide';
 export { getRideHistory } from './getRideHistory';
+export { scheduledRideReminders } from './scheduledRideReminders';

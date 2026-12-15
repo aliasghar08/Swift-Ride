@@ -6,3 +6,7 @@ export {
   getDriverDocuments,
   runAutonomousVerificationSweep,
 } from './verifyDriver';
+export {
+  adminReviewDriverVerification,
+  adminUpdateConfigAndCampaigns,
+} from './adminOperations';

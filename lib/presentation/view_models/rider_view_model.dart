@@ -86,10 +86,29 @@ class RiderViewModel extends ChangeNotifier {
   bool _hasPickupFromGps = false;
   String _bookingType = 'ride';
   CargoDetails? _pendingCargoDetails;
+  bool _isScheduled = false;
+  DateTime? _scheduledAt;
+  String? _corridorTag;
 
   String get bookingType => _bookingType;
   bool get isCargoMode => _bookingType == 'cargo';
   CargoDetails? get pendingCargoDetails => _pendingCargoDetails;
+  bool get isScheduled => _isScheduled;
+  DateTime? get scheduledAt => _scheduledAt;
+  String? get corridorTag => _corridorTag;
+
+  void setSchedule({
+    required bool isScheduled,
+    DateTime? scheduledAt,
+    String? corridorTag,
+  }) {
+    _isScheduled = isScheduled;
+    _scheduledAt = isScheduled
+        ? (scheduledAt ?? DateTime.now().add(const Duration(minutes: 45)))
+        : null;
+    _corridorTag = corridorTag;
+    notifyListeners();
+  }
 
   void setBookingType(String type) {
     final next = type == 'cargo' ? 'cargo' : 'ride';
@@ -1036,6 +1055,10 @@ class RiderViewModel extends ChangeNotifier {
           .toList(),
       bookingType: effectiveBookingType,
       cargoDetails: effectiveBookingType == 'cargo' ? effectiveCargo : null,
+      isScheduled: _isScheduled,
+      scheduledAt: _scheduledAt,
+      isIntercity: _estimatedDistanceKm >= 35.0 || (_corridorTag?.isNotEmpty ?? false),
+      corridorTag: _corridorTag,
     );
 
     if (rideId == null) {

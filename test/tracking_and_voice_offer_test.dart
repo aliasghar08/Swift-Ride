@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swiftride/domain/models/cargo_details_model.dart';
 import 'package:swiftride/domain/models/location_point_model.dart';
+import 'package:swiftride/domain/models/passenger_preferences_model.dart';
 import 'package:swiftride/domain/models/ride_model.dart';
 import 'package:swiftride/services/driver_voice_offer_service.dart';
+import 'package:swiftride/services/passenger_preferences_service.dart';
 
 void main() {
   group('Public Live Tracking (/track?token=...) Tests', () {
@@ -132,6 +134,36 @@ void main() {
 
       expect(await service.announceOfferIfEligible(ride2, netProfitPkr: 240), isTrue);
       expect(spoken.length, 2);
+    });
+  });
+
+  group('Saved Places & Favorite Captains Tests', () {
+    test('SavedPlace and PassengerPreferences serialize and toggle favoriteDriverIds', () async {
+      const uid = 'pass_pref_1';
+      final prefsService = PassengerPreferencesService.instance;
+      await prefsService.savePlace(
+        uid,
+        const SavedPlace(
+          id: 'home',
+          label: 'Home',
+          address: 'Satellite Town, Jhang',
+          lat: 31.27,
+          lng: 72.33,
+        ),
+      );
+      await prefsService.toggleFavoriteDriver(uid, 'drv_fav_1');
+
+      final prefs = prefsService.preferencesFor(uid);
+      expect(prefs.savedPlaces.length, 1);
+      expect(prefs.savedPlaces.first.label, 'Home');
+      expect(prefs.isFavoriteDriver('drv_fav_1'), isTrue);
+
+      final roundtrip = PassengerPreferences.fromMap(prefs.toMap());
+      expect(roundtrip.savedPlaces.first.address, 'Satellite Town, Jhang');
+      expect(roundtrip.isFavoriteDriver('drv_fav_1'), isTrue);
+
+      await prefsService.toggleFavoriteDriver(uid, 'drv_fav_1');
+      expect(prefsService.preferencesFor(uid).isFavoriteDriver('drv_fav_1'), isFalse);
     });
   });
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'admin_operations_screen.dart';
 import '../../core/provider/custom_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/design_tokens.dart';
@@ -99,6 +100,17 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         fontWeight: FontWeight.w800,
                         color: c.textPrimary,
                       ),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      key: const Key('open_operations_console_btn'),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const AdminOperationsScreen(),
+                        ),
+                      ),
+                      icon: const Icon(Icons.tune_rounded, size: 16),
+                      label: const Text('Open Fleet & Campaign Operations Console'),
                     ),
                     const SizedBox(height: 2),
                     Text(

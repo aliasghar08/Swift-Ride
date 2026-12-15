@@ -149,10 +149,14 @@ export const onRideCreated = onDocumentCreated(
       return found;
     };
 
-    // Progressive two-tier geohash dispatch (Tier 1 -> Tier 2 if < 5 drivers)
+    // Progressive two-tier geohash dispatch (Tier 1 -> Tier 2; 15 km for scheduled/intercity)
+    const effectiveTier2RadiusKm =
+      rideData.isIntercity === true || rideData.isScheduled === true
+        ? Math.max(tier2RadiusKm, 15)
+        : tier2RadiusKm;
     let matchingDrivers = await queryDriversWithinRadius(tier1RadiusKm);
-    if (matchingDrivers.length < 5 && tier2RadiusKm > tier1RadiusKm) {
-      matchingDrivers = await queryDriversWithinRadius(tier2RadiusKm);
+    if (matchingDrivers.length < 5 && effectiveTier2RadiusKm > tier1RadiusKm) {
+      matchingDrivers = await queryDriversWithinRadius(effectiveTier2RadiusKm);
     }
 
     // 3. Sort drivers by distance and take top 20

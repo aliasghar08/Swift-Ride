@@ -756,6 +756,16 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    match /system_config/promo_campaigns {
+      allow read: if isRealUser();
+      allow write: if isAdmin();
+    }
+
+    match /system_config/fuel_rates {
+      allow read: if isRealUser();
+      allow write: if isAdmin();
+    }
+
     // Feedback Reports & Driver Verification Appeals
     match /feedback_reports/{reportId} {
       allow read: if isAuthenticated() &&

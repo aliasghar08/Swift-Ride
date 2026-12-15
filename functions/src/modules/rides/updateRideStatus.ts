@@ -252,13 +252,17 @@ export const updateRideStatus = onCall(
     });
     const publicToken = (rideData.trackingToken as string | undefined) || (rideData.shareToken as string | undefined);
     if (publicToken) {
-      await rtdb
-        .ref(`public_tracking/${publicToken}`)
-        .update({
-          status: data.status,
-          updatedAt: Date.now(),
-        })
-        .catch(() => {});
+      if (data.status === 'COMPLETED') {
+        await rtdb.ref(`public_tracking/${publicToken}`).remove().catch(() => {});
+      } else {
+        await rtdb
+          .ref(`public_tracking/${publicToken}`)
+          .update({
+            status: data.status,
+            updatedAt: Date.now(),
+          })
+          .catch(() => {});
+      }
     }
 
     return {

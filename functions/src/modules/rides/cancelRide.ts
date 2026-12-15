@@ -54,7 +54,11 @@ export const cancelRide = onCall(
       timestamp: Date.now(),
     });
 
-    // Expire public shared trip token immediately on cancellation
+    // Expire public shared trip token & remove public_tracking immediately on cancellation
+    const publicToken = (rideData.trackingToken as string | undefined) || (rideData.shareToken as string | undefined);
+    if (publicToken) {
+      await rtdb.ref(`public_tracking/${publicToken}`).remove().catch(() => {});
+    }
     if (rideData.shareToken) {
       await db.collection(APP_CONSTANTS.COLLECTIONS.SHARED_TRIPS).doc(rideData.shareToken).update({
         expiresAt: FieldValue.serverTimestamp(),

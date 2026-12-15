@@ -341,6 +341,16 @@ class RideModel {
   final int currentStopIndex;
   final String bookingType; // 'ride' | 'cargo'
   final CargoDetails? cargoDetails;
+  final bool isScheduled;
+  final DateTime? scheduledAt;
+  final bool isIntercity;
+  final String? corridorTag;
+
+  static bool isValidScheduledTime(DateTime scheduledAt, {DateTime? now}) {
+    final ref = now ?? DateTime.now();
+    final diff = scheduledAt.difference(ref);
+    return diff >= const Duration(minutes: 25) && diff <= const Duration(days: 7);
+  }
 
   bool get isCargo => bookingType == 'cargo';
   String? get effectiveTrackingToken =>
@@ -408,6 +418,10 @@ class RideModel {
     this.currentStopIndex = 0,
     this.bookingType = 'ride',
     this.cargoDetails,
+    this.isScheduled = false,
+    this.scheduledAt,
+    this.isIntercity = false,
+    this.corridorTag,
   })  : remainingSeats = remainingSeats ?? (4 - bookedSeats),
         soloMaxFare = soloMaxFare ?? (acceptedFare ?? offeredFare),
         currentEffectiveFare = currentEffectiveFare ?? (soloMaxFare ?? (acceptedFare ?? offeredFare));
@@ -460,6 +474,10 @@ class RideModel {
     int? currentStopIndex,
     String? bookingType,
     CargoDetails? cargoDetails,
+    bool? isScheduled,
+    DateTime? scheduledAt,
+    bool? isIntercity,
+    String? corridorTag,
   }) {
     return RideModel(
       id: id ?? this.id,
@@ -506,6 +524,10 @@ class RideModel {
       currentStopIndex: currentStopIndex ?? this.currentStopIndex,
       bookingType: bookingType ?? this.bookingType,
       cargoDetails: cargoDetails ?? this.cargoDetails,
+      isScheduled: isScheduled ?? this.isScheduled,
+      scheduledAt: scheduledAt ?? this.scheduledAt,
+      isIntercity: isIntercity ?? this.isIntercity,
+      corridorTag: corridorTag ?? this.corridorTag,
     );
   }
 
@@ -554,6 +576,10 @@ class RideModel {
         if (stops.isNotEmpty || currentStopIndex > 0) 'currentStopIndex': currentStopIndex,
         'bookingType': bookingType,
         if (cargoDetails != null) 'cargoDetails': cargoDetails!.toMap(),
+        'isScheduled': isScheduled,
+        if (scheduledAt != null) 'scheduledAt': scheduledAt!.toIso8601String(),
+        'isIntercity': isIntercity,
+        if (corridorTag != null) 'corridorTag': corridorTag,
       };
 
   static double _parseDouble(dynamic val, [double fallback = 0.0]) {
@@ -683,6 +709,10 @@ class RideModel {
       cargoDetails: map['cargoDetails'] is Map
           ? CargoDetails.fromMap(Map<String, dynamic>.from(map['cargoDetails'] as Map))
           : null,
+      isScheduled: map['isScheduled'] == true,
+      scheduledAt: _parseNullableDateTime(map['scheduledAt']),
+      isIntercity: map['isIntercity'] == true,
+      corridorTag: map['corridorTag']?.toString(),
     );
   }
 }

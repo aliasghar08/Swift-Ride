@@ -42,8 +42,10 @@ import 'route_preview_screen.dart';
 import '../widgets/trip_economics_sheet.dart';
 import '../widgets/shared_trip_economics_sheet.dart';
 import '../auth/phone_auth_screen.dart';
+import '../../domain/models/passenger_preferences_model.dart';
 import '../../services/ad_service.dart';
 import '../../services/native/native_storage_service.dart';
+import '../../services/passenger_preferences_service.dart';
 import '../../services/ride_chat_service.dart';
 import '../widgets/ride_chat_sheet.dart';
 import 'widgets/cargo_details_sheet.dart';
@@ -2379,6 +2381,82 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   ),
                 ],
               ),
+              Builder(
+                builder: (context) {
+                  final uid = CustomChangeNotifierProvider.of<AuthProvider>(context).currentUser.id;
+                  final prefs = PassengerPreferencesService.instance.preferencesFor(uid);
+                  return Padding(
+                    key: const Key('saved_places_chips_row'),
+                    padding: const EdgeInsets.only(top: 6),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final label in const ['Home', 'Work', 'Shop'])
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ActionChip(
+                                visualDensity: VisualDensity.compact,
+                                avatar: Icon(
+                                  label == 'Home'
+                                      ? Icons.home_rounded
+                                      : label == 'Work'
+                                          ? Icons.work_rounded
+                                          : Icons.storefront_rounded,
+                                  size: 14,
+                                  color: AppTheme.accentCyan,
+                                ),
+                                label: Text(
+                                  label,
+                                  style: TextStyle(
+                                    fontSize: layout.fontSize(11),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                onPressed: () {
+                                  final match = prefs.savedPlaces
+                                      .where((p) => p.label == label)
+                                      .toList();
+                                  if (match.isNotEmpty) {
+                                    final p = match.first;
+                                    _viewModel.setDestination(
+                                      LocationPoint(
+                                        latitude: p.lat,
+                                        longitude: p.lng,
+                                        address: p.address,
+                                      ),
+                                    );
+                                  } else if (_viewModel.dropoffLocation != null) {
+                                    final d = _viewModel.dropoffLocation!;
+                                    PassengerPreferencesService.instance.savePlace(
+                                      uid,
+                                      SavedPlace(
+                                        id: 'place_${label.toLowerCase()}',
+                                        label: label,
+                                        address: d.address,
+                                        lat: d.latitude,
+                                        lng: d.longitude,
+                                      ),
+                                    );
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('Saved "$label": ${d.address}')),
+                                    );
+                                  } else {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text('Pick a destination first, then tap "$label" to save it.'),
+                                      ),
+                                    );
+                                  }
+                                },
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
               if (_viewModel.canAddTransitStop) ...[
                 const SizedBox(height: 6),
                 Align(
@@ -3105,6 +3183,70 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                           ),
                         ),
                         SizedBox(height: layout.scale(10)),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Wrap(
+                            key: const Key('schedule_ride_pill_row'),
+                            spacing: 6,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              ChoiceChip(
+                                visualDensity: VisualDensity.compact,
+                                label: const Text('Now', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                                selected: !_viewModel.isScheduled,
+                                onSelected: (_) => setState(() => _viewModel.setSchedule(isScheduled: false)),
+                              ),
+                              ChoiceChip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(
+                                  _viewModel.isScheduled && _viewModel.scheduledAt != null
+                                      ? 'Scheduled (${_viewModel.scheduledAt!.hour.toString().padLeft(2, '0')}:${_viewModel.scheduledAt!.minute.toString().padLeft(2, '0')})'
+                                      : 'Schedule',
+                                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                ),
+                                selected: _viewModel.isScheduled,
+                                selectedColor: AppTheme.accentCyan.withValues(alpha: 0.25),
+                                onSelected: (_) async {
+                                  final now = DateTime.now();
+                                  final pickedDate = await showDatePicker(
+                                    context: context,
+                                    initialDate: now,
+                                    firstDate: now,
+                                    lastDate: now.add(const Duration(days: 7)),
+                                  );
+                                  if (pickedDate == null || !context.mounted) return;
+                                  final pickedTime = await showTimePicker(
+                                    context: context,
+                                    initialTime: TimeOfDay.fromDateTime(now.add(const Duration(minutes: 45))),
+                                  );
+                                  if (pickedTime == null || !mounted) return;
+                                  final dt = DateTime(
+                                    pickedDate.year,
+                                    pickedDate.month,
+                                    pickedDate.day,
+                                    pickedTime.hour,
+                                    pickedTime.minute,
+                                  );
+                                  setState(() => _viewModel.setSchedule(isScheduled: true, scheduledAt: dt));
+                                },
+                              ),
+                              if (_viewModel.isScheduled)
+                                for (final corridor in const ['Jhang ↔ Faisalabad', 'Lahore ↔ Islamabad'])
+                                  ActionChip(
+                                    visualDensity: VisualDensity.compact,
+                                    label: Text(corridor, style: const TextStyle(fontSize: 10.5)),
+                                    onPressed: () => setState(
+                                      () => _viewModel.setSchedule(
+                                        isScheduled: true,
+                                        scheduledAt: _viewModel.scheduledAt,
+                                        corridorTag: corridor,
+                                      ),
+                                    ),
+                                  ),
+                            ],
+                          ),
+                        ),
                         StaggeredEntryWidget(
                           index: 2,
                           child: Container(
@@ -5127,6 +5269,46 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                           color: Colors.orange,
                         ),
                       ),
+                      if (PassengerPreferencesService.instance
+                          .preferencesFor(
+                            CustomChangeNotifierProvider.of<AuthProvider>(context)
+                                .currentUser
+                                .id,
+                          )
+                          .isFavoriteDriver(offer.driverId)) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          key: const Key('favorite_captain_badge'),
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: AppTheme.amberWarning.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                              color: AppTheme.amberWarning.withValues(alpha: 0.45),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.star_rounded,
+                                color: AppTheme.amberWarning,
+                                size: 10,
+                              ),
+                              const SizedBox(width: 2.5),
+                              Text(
+                                'Favorite Captain',
+                                style: TextStyle(
+                                  fontSize: layout.fontSize(9),
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.amberWarning,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       if (offer.isVerifiedCaptain) ...[
                         const SizedBox(width: 6),
                         Container(

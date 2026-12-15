@@ -4,7 +4,8 @@ service firebase.storage {
 
     // Helper functions
     function isAuthenticated() {
-      return request.auth != null;
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
 
     function isOwner(userId) {
@@ -64,6 +65,14 @@ service firebase.storage {
       allow write: if isAuthenticated() && (isOwner(driverId) || isAdmin())
         && request.resource.size < 15 * 1024 * 1024
         && (isDocument() || isVideo());
+    }
+
+    // Legacy / alternate driver_documents bucket prefix
+    match /driver_documents/{userId}/{allPaths=**} {
+      allow read: if isAuthenticated() && (isOwner(userId) || isAdmin());
+      allow write: if isAuthenticated() && (isOwner(userId) || isAdmin())
+        && request.resource.size < 15 * 1024 * 1024
+        && isImage();
     }
 
     // 4. In-App Ride Chat Media (Photos, Location Snapshots, Voice Notes, Short Videos)

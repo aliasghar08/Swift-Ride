@@ -78,7 +78,7 @@ export const VerifyDriverDocumentSchema = z
     submittedFields: SubmittedFieldsSchema.optional(),
     expectedData: SubmittedFieldsSchema.optional(),
     deviceSupportsOnDeviceMl: z.boolean().optional(),
-    onDeviceOcr: OnDeviceOcrSchema.optional(),
+    onDeviceOcr: OnDeviceOcrSchema.optional().nullable(),
   })
   .refine((d) => Boolean(d.docType || d.documentType), {
     message: 'Either docType or documentType is required.',
@@ -1068,10 +1068,11 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       isNameMatch = a.includes(b) || b.includes(a);
     }
 
-    if (status === 'VERIFIED' && extraction.confidence < minConfidence) {
+    const effectiveMinConfidence = extraction.selfTrainedOnnxVerified ? 0.50 : minConfidence;
+    if (status === 'VERIFIED' && extraction.confidence < effectiveMinConfidence) {
       status = 'REJECTED';
       issues.push(
-        `Document clarity below ${(minConfidence * 100).toFixed(0)}% AI confidence threshold. Please retake in bright, even lighting.`
+        `Document clarity below ${(effectiveMinConfidence * 100).toFixed(0)}% AI confidence threshold. Please retake in bright, even lighting.`
       );
     }
 
@@ -1447,7 +1448,7 @@ export const verifyDriverDocument = onCall(
         downloadUrl: data.downloadUrl,
         submittedFields: submitted,
         deviceSupportsOnDeviceMl: data.deviceSupportsOnDeviceMl,
-        onDeviceOcr: data.onDeviceOcr,
+        onDeviceOcr: data.onDeviceOcr ?? undefined,
       });
 
       return {

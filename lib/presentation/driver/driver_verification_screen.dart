@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:firebase_auth/firebase_auth.dart' show User;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
@@ -32,11 +33,16 @@ import '../view_models/responsive_layout_helper.dart';
 class DriverVerificationScreen extends StatefulWidget {
   final NetworkConnectivityService? connectivityService;
   final Directory? durableRootOverride;
+  final Future<User?> Function({String? phoneNumber, String? expectedUid})?
+      ensureAuthOverride;
+  final Future<void> Function()? signInFlowOverride;
 
   const DriverVerificationScreen({
     super.key,
     this.connectivityService,
     this.durableRootOverride,
+    this.ensureAuthOverride,
+    this.signInFlowOverride,
   });
 
   /// Returns the badge label for the AI Verification Verdict modal.
@@ -137,37 +143,57 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen>
     try {
       firebaseReady = Firebase.apps.isNotEmpty;
     } catch (_) {}
-    if (!firebaseReady) return;
+    if (!firebaseReady && widget.ensureAuthOverride == null) return;
     AuthProvider? auth;
     try {
       auth = CustomChangeNotifierProvider.of<AuthProvider>(context);
     } catch (_) {}
-    final user = await AuthService.ensureFirebaseUserForUpload(
-      phoneNumber: auth?.currentUser.phone,
-    );
+    final user = widget.ensureAuthOverride != null
+        ? await widget.ensureAuthOverride!(
+            phoneNumber: auth?.currentUser.phone,
+            expectedUid: auth?.currentUser.id,
+          )
+        : await AuthService.ensureFirebaseUserForUpload(
+            phoneNumber: auth?.currentUser.phone,
+            expectedUid: auth?.currentUser.id,
+          );
     if (!mounted) return;
+    auth?.markRequiresReauth(user == null);
     setState(() {
       _isAuthMissing = user == null;
     });
+    if (user != null) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    }
   }
 
   Future<void> _openPhoneSignIn() async {
     if (!mounted) return;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (routeCtx) => PhoneAuthScreen(
-          onAuthSuccess: () {
-            if (Navigator.of(routeCtx).canPop()) {
-              Navigator.of(routeCtx).pop();
-            }
-          },
+    if (widget.signInFlowOverride != null) {
+      await widget.signInFlowOverride!();
+    } else {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (routeCtx) => PhoneAuthScreen(
+            onAuthSuccess: () {
+              if (Navigator.of(routeCtx).canPop()) {
+                Navigator.of(routeCtx).pop();
+              }
+            },
+          ),
         ),
-      ),
-    );
+      );
+    }
     if (mounted) {
       await _checkAuthStatusOnOpen();
     }
   }
+
+  @visibleForTesting
+  bool get isAuthMissingForTesting => _isAuthMissing;
+
+  @visibleForTesting
+  Future<void> openPhoneSignInForTesting() => _openPhoneSignIn();
 
   void _showSignInRequiredPrompt() {
     if (!mounted) return;
@@ -1131,6 +1157,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen>
       return;
     }
 
+    if (!mounted) return;
     final consented = await AiConsentDialog.ensureConsent(context);
     if (!consented || !mounted) return;
     if (_isVerifyingType[type] == true) return;
@@ -1139,14 +1166,22 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen>
     try {
       firebaseReady = Firebase.apps.isNotEmpty;
     } catch (_) {}
-    if (firebaseReady) {
-      final fbUser = await AuthService.ensureFirebaseUserForUpload(
-        phoneNumber: auth.currentUser.phone,
-      );
+    if (firebaseReady || widget.ensureAuthOverride != null) {
+      final fbUser = widget.ensureAuthOverride != null
+          ? await widget.ensureAuthOverride!(
+              phoneNumber: auth.currentUser.phone,
+              expectedUid: auth.currentUser.id,
+            )
+          : await AuthService.ensureFirebaseUserForUpload(
+              phoneNumber: auth.currentUser.phone,
+              expectedUid: auth.currentUser.id,
+            );
       if (fbUser == null) {
+        auth.markRequiresReauth(true);
         _showSignInRequiredPrompt();
         return;
       }
+      auth.markRequiresReauth(false);
       if (mounted && _isAuthMissing) {
         setState(() => _isAuthMissing = false);
       }
@@ -1159,7 +1194,12 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen>
     try {
       final bytes = await file.readAsBytes();
       final base64Image = base64Encode(bytes);
-      final mimeType = file.path.endsWith('.png') ? 'image/png' : 'image/jpeg';
+      final lowerPath = file.path.toLowerCase();
+      final mimeType = lowerPath.endsWith('.png')
+          ? 'image/png'
+          : lowerPath.endsWith('.webp')
+              ? 'image/webp'
+              : 'image/jpeg';
 
       final user = auth.currentUser;
       final driver = driverProv.driverProfile;
@@ -1892,6 +1932,37 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen>
                 ),
               ],
             ),
+            if (_isAuthMissing) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppTheme.sunsetCoral.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: AppTheme.sunsetCoral.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Please sign in to verify your CNIC.',
+                        style: TextStyle(
+                          color: AppTheme.sunsetCoral,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _openPhoneSignIn,
+                      child: const Text('Sign In'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
             _buildCnicProgressBanner(driverProv, layout, c),
             const SizedBox(height: 10),

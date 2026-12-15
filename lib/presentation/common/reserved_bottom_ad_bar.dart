@@ -46,9 +46,8 @@ class ReservedBottomAdBar extends StatelessWidget {
       rideProv = CustomChangeNotifierProvider.of<RideProvider>(context);
     } catch (_) {}
 
-    final mediaQuery = MediaQuery.of(context);
-    final isKeyboardOpen = mediaQuery.viewInsets.bottom > 0;
-    final bottomInset = mediaQuery.padding.bottom;
+    final isKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     final c = Theme.of(context).extension<AppColors>() ??
         (Theme.of(context).brightness == Brightness.dark ? AppColors.dark : AppColors.light);
@@ -63,9 +62,7 @@ class ReservedBottomAdBar extends StatelessWidget {
       ]),
       builder: (context, child) {
         final profiler = RuntimeDeviceProfiler.instance;
-        final isCriticalMemory =
-            profiler.tier == DevicePerformanceTier.survival &&
-            profiler.hasMemoryPressure;
+        final isCriticalMemory = profiler.isCriticalLowRam;
         final activeNativeCount = AdService.instance.activeNativeAdSurfaces.value;
 
         // Evaluate centralized bottom-banner policy (global default-ON, muted on Native-Ad surfaces
@@ -82,8 +79,11 @@ class ReservedBottomAdBar extends StatelessWidget {
 
         final shouldHide = isKeyboardOpen || isCriticalMemory || !policyAllows;
 
-        return SizedBox(
-          height: shouldHide ? 0.0 : totalHeight,
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: shouldHide ? 0.0 : totalHeight,
+            maxHeight: shouldHide ? 0.0 : double.infinity,
+          ),
           child: Offstage(
             offstage: shouldHide,
             child: child,
@@ -92,9 +92,11 @@ class ReservedBottomAdBar extends StatelessWidget {
       },
       child: Container(
         key: const Key('reserved_bottom_ad_bar'),
-        height: totalHeight,
         width: double.infinity,
-        constraints: const BoxConstraints(maxWidth: 600),
+        constraints: BoxConstraints(
+          maxWidth: 600,
+          minHeight: totalHeight,
+        ),
         padding: const EdgeInsets.only(top: 8.0),
         decoration: BoxDecoration(
           color: c.surface,
@@ -105,9 +107,10 @@ class ReservedBottomAdBar extends StatelessWidget {
         child: SafeArea(
           top: false,
           bottom: true,
-          child: SizedBox(
-            height: barHeight - 8.0,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: barHeight - 9.0),
             child: const Center(
+              heightFactor: 1.0,
               child: AdBannerWidget(
                 padding: EdgeInsets.zero,
               ),

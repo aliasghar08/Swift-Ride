@@ -148,7 +148,7 @@ class AdVisibilityPolicy {
 ///   and emergency SOS flows.
 /// - Adaptive banners only appear on static idle sheets (destination picker, khata summary).
 /// - Interstitials are disabled in favor of non-intrusive adaptive banners and native cards.
-class AdService {
+class AdService with WidgetsBindingObserver {
   AdService._();
   static final AdService instance = AdService._();
 
@@ -165,14 +165,39 @@ class AdService {
   static const String testIosBannerId = 'ca-app-pub-3940256099942544/2934735716';
   static const String testIosNativeId = 'ca-app-pub-3940256099942544/3986624511';
 
-  /// Exponential backoff delay schedule: 2s -> 5s -> 15s (max 3 retries).
-  static const List<int> retryBackoffSeconds = [2, 5, 15];
+  /// Exponential backoff delay schedule: 45s -> 90s (strict cap of max 2 retries).
+  static const List<int> retryBackoffSeconds = [45, 90];
 
   bool _initialized = false;
   bool get isInitialized => _initialized;
+  bool _isAppForeground = true;
+  bool get isAppForeground => _isAppForeground;
+  bool _observerRegistered = false;
   Future<void>? _initFuture;
   String? _lastAttStatus;
   String? get lastAttStatus => _lastAttStatus;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    _isAppForeground = resumed;
+    if (!resumed) {
+      _prewarmRetryTimer?.cancel();
+      _nativePrewarmRetryTimer?.cancel();
+    }
+  }
+
+  /// Lightweight reachability check to avoid burning ad requests while offline.
+  static Future<bool> hasNetworkConnectivity() async {
+    if (kIsWeb || NativeStorageService.isTestEnvironment) return true;
+    try {
+      final result = await InternetAddress.lookup('clients3.google.com')
+          .timeout(const Duration(seconds: 2));
+      return result.isNotEmpty && result.first.rawAddress.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// Reference count of currently visible Native-Ad surfaces (`RideHistoryScreen`,
   /// `TripEconomicsSheet`, `DriverKhataSheet`, `DriverDashboardScreen`).
@@ -408,6 +433,12 @@ class AdService {
   Future<void> _doInitialize() async {
     try {
       if (!Platform.isAndroid && !Platform.isIOS) return;
+      if (!_observerRegistered) {
+        try {
+          WidgetsBinding.instance.addObserver(this);
+          _observerRegistered = true;
+        } catch (_) {}
+      }
       if (Platform.isIOS) {
         final attStatus = await ensureIosAttCompleted();
         debugPrint('[AdService] iOS ATT resolved before MobileAds.initialize(): $attStatus (nonPersonalizedAds=${!isIosTrackingAuthorized})');
@@ -417,16 +448,24 @@ class AdService {
       final initStatus = await MobileAds.instance.initialize();
       _initialized = true;
       debugPrint('[AdService] MobileAds initialized successfully. Adapters count: ${initStatus.adapterStatuses.length}');
+      final notReadyAdapters = <String>[];
       initStatus.adapterStatuses.forEach((key, status) {
         final ready = status.state == AdapterInitializationState.ready;
+        if (!ready) {
+          notReadyAdapters.add('$key (${status.description})');
+        }
         debugPrint(
           '[AdService] Adapter [$key]: state=${status.state} (ready=$ready), desc=${status.description}',
         );
       });
-
-      // Background pre-warm first banner and first small native ad for instant 0ms display
-      prewarmBannerAd();
-      prewarmNativeAd();
+      if (notReadyAdapters.isNotEmpty) {
+        debugPrint(
+          '[AdService] WARNING: ${notReadyAdapters.length} mediation adapter(s) notReady: ${notReadyAdapters.join(', ')}',
+        );
+      }
+      // Do NOT pre-warm BannerAd or NativeAd on cold startup:
+      // - ReservedBottomAdBar mounts its own anchored adaptive BannerAd.
+      // - NativeAdCardWidget lazy-loads only when one of the 4 native-ad screens mounts.
     } catch (e) {
       _initFuture = null;
       debugPrint('[AdService] MobileAds initialization skipped or failed: $e');
@@ -446,6 +485,10 @@ class AdService {
     _isPrewarming = true;
     try {
       await ensureInitialized();
+      if (!_initialized || !_isAppForeground) {
+        _isPrewarming = false;
+        return;
+      }
       final unitId = bannerAdUnitId;
       AdSize size = AdSize.banner;
       if (width != null && width > 0) {
@@ -485,7 +528,7 @@ class AdService {
   }
 
   void _schedulePrewarmRetry({int? width, LoadAdError? error}) {
-    if (NativeStorageService.isTestEnvironment) return;
+    if (NativeStorageService.isTestEnvironment || !_isAppForeground) return;
     _prewarmRetryTimer?.cancel();
     if (_prewarmRetryCount >= retryBackoffSeconds.length) {
       debugPrint('[AdService] Max banner prewarm retries reached ($_prewarmRetryCount). Halting prewarm.');
@@ -494,7 +537,12 @@ class AdService {
     final delaySeconds = retryBackoffSeconds[_prewarmRetryCount];
     _prewarmRetryCount++;
     debugPrint('[AdService] Scheduling banner prewarm reload in ${delaySeconds}s (attempt $_prewarmRetryCount/${retryBackoffSeconds.length}, code=${error?.code}, domain=${error?.domain})');
-    _prewarmRetryTimer = Timer(Duration(seconds: delaySeconds), () {
+    _prewarmRetryTimer = Timer(Duration(seconds: delaySeconds), () async {
+      if (!_isAppForeground) return;
+      if (!await hasNetworkConnectivity()) {
+        debugPrint('[AdService] Skipping banner prewarm retry while offline.');
+        return;
+      }
       prewarmBannerAd(width: width);
     });
   }
@@ -512,6 +560,10 @@ class AdService {
     _isNativePrewarming = true;
     try {
       await ensureInitialized();
+      if (!_initialized || !_isAppForeground) {
+        _isNativePrewarming = false;
+        return;
+      }
       late final NativeAd prewarmAd;
       prewarmAd = NativeAd(
         adUnitId: nativeAdUnitId,
@@ -554,7 +606,7 @@ class AdService {
   }
 
   void _scheduleNativePrewarmRetry({bool isDark = true, LoadAdError? error}) {
-    if (NativeStorageService.isTestEnvironment) return;
+    if (NativeStorageService.isTestEnvironment || !_isAppForeground) return;
     _nativePrewarmRetryTimer?.cancel();
     if (_nativePrewarmRetryCount >= retryBackoffSeconds.length) {
       debugPrint(
@@ -567,7 +619,12 @@ class AdService {
     debugPrint(
       '[AdService] Scheduling native prewarm reload in ${delaySeconds}s (attempt $_nativePrewarmRetryCount/${retryBackoffSeconds.length}, code=${error?.code}, domain=${error?.domain})',
     );
-    _nativePrewarmRetryTimer = Timer(Duration(seconds: delaySeconds), () {
+    _nativePrewarmRetryTimer = Timer(Duration(seconds: delaySeconds), () async {
+      if (!_isAppForeground) return;
+      if (!await hasNetworkConnectivity()) {
+        debugPrint('[AdService] Skipping native prewarm retry while offline.');
+        return;
+      }
       prewarmNativeAd(isDark: isDark);
     });
   }

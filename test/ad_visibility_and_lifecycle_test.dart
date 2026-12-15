@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:swiftride/core/provider/custom_provider.dart';
+import 'package:swiftride/core/services/runtime_device_profiler.dart';
 import 'package:swiftride/domain/models/driver_profile_model.dart';
 import 'package:swiftride/domain/models/location_point_model.dart';
 import 'package:swiftride/domain/models/ride_model.dart';
@@ -540,6 +541,60 @@ void main() {
         expect(widget.templateType, TemplateType.medium);
         expect(NativeAdCardWidget.preferredAdHeightFor(widget.templateType), greaterThanOrEqualTo(320.0));
       }
+    });
+
+    test('Retry backoff enforces >= 45s delay and strict cap of max 2 retries', () {
+      expect(AdService.retryBackoffSeconds.length, lessThanOrEqualTo(2));
+      expect(AdService.retryBackoffSeconds.length, 2);
+      for (final delay in AdService.retryBackoffSeconds) {
+        expect(delay, greaterThanOrEqualTo(45));
+      }
+      expect(
+        AdService.retryBackoffSeconds[1],
+        greaterThan(AdService.retryBackoffSeconds[0]),
+      );
+    });
+
+    test('AdService does not wastefully prewarm BannerAd or NativeAd on init', () async {
+      final service = AdService.instance;
+      await service.ensureInitialized();
+      expect(service.prewarmedBannerAd, isNull);
+      expect(service.prewarmedNativeAd, isNull);
+    });
+
+    test('AdService pauses background retries when app lifecycle is backgrounded', () {
+      final service = AdService.instance;
+      service.didChangeAppLifecycleState(AppLifecycleState.paused);
+      expect(service.isAppForeground, isFalse);
+      service.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      expect(service.isAppForeground, isTrue);
+    });
+
+    test('RuntimeDeviceProfiler.isCriticalLowRam only triggers strictly below 450 MB', () {
+      final profiler = RuntimeDeviceProfiler.instance;
+      profiler.resetForTesting();
+
+      // Healthy 800 MB free RAM even with survival/memory pressure flag -> NOT critical low RAM
+      profiler.setSnapshotForTesting(
+        const DeviceHealthSnapshot(
+          totalRamBytes: 4000000000,
+          availRamBytes: 800000000,
+        ),
+        hasMemoryPressure: true,
+      );
+      expect(profiler.tier, DevicePerformanceTier.survival);
+      expect(profiler.isCriticalLowRam, isFalse);
+
+      // Critically low < 450 MB free RAM -> triggers critical low RAM
+      profiler.setSnapshotForTesting(
+        const DeviceHealthSnapshot(
+          totalRamBytes: 4000000000,
+          availRamBytes: 350000000,
+        ),
+      );
+      expect(profiler.isCriticalLowRam, isTrue);
+
+      profiler.resetForTesting();
     });
   });
 }

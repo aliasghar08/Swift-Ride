@@ -36,13 +36,30 @@
 -keep class * extends androidx.work.InputMerger { *; }
 -keep class androidx.work.WorkManagerInitializer { *; }
 
-# 4. Google Mobile Ads (AdMob) & UMP Consent SDK
+# 4. Google Mobile Ads (AdMob), UMP Consent SDK & Mediation Adapters
 -keep class com.google.android.gms.ads.** { *; }
 -keep class com.google.ads.** { *; }
+-keep class com.google.ads.mediation.** { *; }
 -keep class com.google.android.ump.** { *; }
 -dontwarn com.google.android.gms.ads.**
 -dontwarn com.google.android.gms.internal.ads.**
 -dontwarn com.google.android.ump.**
+
+# 4b. Bundled Mediation Adapter SDKs (Meta, InMobi, Liftoff/Vungle, Mintegral, Pangle, Moloco, AppLovin)
+-keep class com.facebook.ads.** { *; }
+-dontwarn com.facebook.ads.**
+-keep class com.inmobi.** { *; }
+-dontwarn com.inmobi.**
+-keep class com.vungle.** { *; }
+-dontwarn com.vungle.**
+-keep class com.mbridge.** { *; }
+-dontwarn com.mbridge.**
+-keep class com.bytedance.sdk.** { *; }
+-dontwarn com.bytedance.sdk.**
+-keep class com.moloco.** { *; }
+-dontwarn com.moloco.**
+-keep class com.applovin.** { *; }
+-dontwarn com.applovin.**
 
 # 5. Google Play Core / Deferred Components
 -dontwarn com.google.android.play.core.**

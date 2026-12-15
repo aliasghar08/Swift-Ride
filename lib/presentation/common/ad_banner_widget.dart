@@ -26,30 +26,43 @@ class AdBannerWidget extends StatefulWidget {
 }
 
 class _AdBannerWidgetState extends State<AdBannerWidget>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   @override
   bool get wantKeepAlive => true;
 
   BannerAd? _bannerAd;
   bool _isLoaded = false;
   bool _isLoading = false;
+  bool _isAppForeground = true;
   int? _loadedWidth;
   int _retryAttempt = 0;
   Timer? _retryTimer;
   Timer? _refreshTimer;
 
-  static const List<int> retryDelays = [2, 5, 15];
+  static const List<int> retryDelays = [45, 90];
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     RuntimeDeviceProfiler.instance.addListener(_onMemoryPressureChanged);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    _isAppForeground = resumed;
+    if (!resumed) {
+      _retryTimer?.cancel();
+      _refreshTimer?.cancel();
+    } else if (_bannerAd != null && _isLoaded && _loadedWidth != null) {
+      _scheduleRefresh(_loadedWidth!);
+    }
   }
 
   void _onMemoryPressureChanged() {
     final profiler = RuntimeDeviceProfiler.instance;
-    if (profiler.tier == DevicePerformanceTier.survival &&
-        profiler.hasMemoryPressure) {
+    if (profiler.isCriticalLowRam) {
       _retryTimer?.cancel();
       _refreshTimer?.cancel();
       if (_bannerAd != null) {
@@ -57,7 +70,7 @@ class _AdBannerWidgetState extends State<AdBannerWidget>
         _bannerAd = null;
         _isLoaded = false;
         _isLoading = false;
-        debugPrint('[AdBannerWidget] Suspended BannerAd under survival memory pressure.');
+        debugPrint('[AdBannerWidget] Suspended BannerAd under critical low RAM (<450 MB).');
         if (mounted) setState(() {});
       }
     }
@@ -67,8 +80,7 @@ class _AdBannerWidgetState extends State<AdBannerWidget>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final profiler = RuntimeDeviceProfiler.instance;
-    if (profiler.tier == DevicePerformanceTier.survival &&
-        profiler.hasMemoryPressure) {
+    if (profiler.isCriticalLowRam) {
       return;
     }
     final width = MediaQuery.sizeOf(context).width.truncate();
@@ -94,7 +106,7 @@ class _AdBannerWidgetState extends State<AdBannerWidget>
       if (!AdService.instance.isInitialized) {
         await AdService.instance.initialize();
       }
-      if (!mounted) {
+      if (!mounted || !AdService.instance.isInitialized) {
         _isLoading = false;
         return;
       }
@@ -111,8 +123,6 @@ class _AdBannerWidgetState extends State<AdBannerWidget>
           setState(() {});
           _scheduleRefresh(width);
         }
-        // Asynchronously replenish prewarm pool for subsequent transitions
-        AdService.instance.prewarmBannerAd(width: width);
         return;
       }
 
@@ -124,7 +134,11 @@ class _AdBannerWidgetState extends State<AdBannerWidget>
   }
 
   Future<void> _createBannerAd(int width) async {
-    if (kIsWeb || !mounted || _bannerAd != null) {
+    if (kIsWeb ||
+        !mounted ||
+        _bannerAd != null ||
+        !AdService.instance.isInitialized ||
+        !_isAppForeground) {
       _isLoading = false;
       return;
     }
@@ -198,7 +212,7 @@ class _AdBannerWidgetState extends State<AdBannerWidget>
   }
 
   void _handleLoadFailure(LoadAdError error, int width) {
-    if (NativeStorageService.isTestEnvironment) return;
+    if (NativeStorageService.isTestEnvironment || !_isAppForeground) return;
     _retryTimer?.cancel();
     if (_retryAttempt >= retryDelays.length) {
       debugPrint('[AdBannerWidget] Max retries reached ($_retryAttempt). Halting re-requests.');
@@ -208,25 +222,43 @@ class _AdBannerWidgetState extends State<AdBannerWidget>
     final delaySeconds = retryDelays[_retryAttempt];
     _retryAttempt++;
     debugPrint('[AdBannerWidget] Scheduling ad reload in ${delaySeconds}s (attempt $_retryAttempt/${retryDelays.length}, code=${error.code}, domain=${error.domain})');
-    _retryTimer = Timer(Duration(seconds: delaySeconds), () {
-      if (mounted && _bannerAd == null && !_isLoading) {
+    _retryTimer = Timer(Duration(seconds: delaySeconds), () async {
+      if (!mounted || !_isAppForeground || _bannerAd != null || _isLoading) {
+        return;
+      }
+      if (!await AdService.hasNetworkConnectivity()) {
+        debugPrint('[AdBannerWidget] Skipping banner retry while offline.');
+        return;
+      }
+      if (mounted && _isAppForeground && _bannerAd == null && !_isLoading) {
         _createBannerAd(width);
       }
     });
   }
 
   void _scheduleRefresh(int width) {
-    if (NativeStorageService.isTestEnvironment) return;
+    if (NativeStorageService.isTestEnvironment || !_isAppForeground) return;
     _refreshTimer?.cancel();
     _refreshTimer = Timer(const Duration(seconds: 60), () {
-      if (mounted) {
+      if (mounted && _isAppForeground) {
         _refreshBannerAd(width);
       }
     });
   }
 
   Future<void> _refreshBannerAd(int width) async {
-    if (kIsWeb || !mounted) return;
+    if (kIsWeb ||
+        !mounted ||
+        !_isAppForeground ||
+        !AdService.instance.isInitialized) {
+      return;
+    }
+    final isOffstage =
+        context.findAncestorWidgetOfExactType<Offstage>()?.offstage ?? false;
+    if (isOffstage) {
+      _scheduleRefresh(width);
+      return;
+    }
     try {
       if (!Platform.isAndroid && !Platform.isIOS) return;
       if (NativeStorageService.isTestEnvironment) return;
@@ -281,6 +313,7 @@ class _AdBannerWidgetState extends State<AdBannerWidget>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     RuntimeDeviceProfiler.instance.removeListener(_onMemoryPressureChanged);
     _retryTimer?.cancel();
     _refreshTimer?.cancel();

@@ -67,12 +67,11 @@ class _NativeAdCardWidgetState extends State<NativeAdCardWidget> {
       if (!AdService.instance.isInitialized) {
         await AdService.instance.initialize();
       }
-      if (!mounted) {
+      if (!mounted || !AdService.instance.isInitialized) {
         _isLoading = false;
         return;
       }
 
-      final isDark = Theme.of(context).brightness == Brightness.dark;
       if (widget.templateType == TemplateType.small) {
         final prewarmed = AdService.instance.consumePrewarmedNativeAd();
         if (prewarmed != null) {
@@ -85,8 +84,6 @@ class _NativeAdCardWidgetState extends State<NativeAdCardWidget> {
           if (mounted) {
             setState(() {});
           }
-          // Asynchronously replenish small native prewarm cache
-          AdService.instance.prewarmNativeAd(isDark: isDark);
           return;
         }
       }
@@ -99,7 +96,10 @@ class _NativeAdCardWidgetState extends State<NativeAdCardWidget> {
   }
 
   void _loadNativeAd() {
-    if (kIsWeb || !mounted || _nativeAd != null) {
+    if (kIsWeb ||
+        !mounted ||
+        _nativeAd != null ||
+        !AdService.instance.isInitialized) {
       _isLoading = false;
       return;
     }

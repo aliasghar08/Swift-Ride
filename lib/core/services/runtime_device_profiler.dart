@@ -93,6 +93,12 @@ class RuntimeDeviceProfiler extends ChangeNotifier with WidgetsBindingObserver {
   bool get hasMemoryPressure => _hasMemoryPressure;
   bool get isFrameJankDetected => _isFrameJankDetected;
 
+  /// True only when the device reports a valid available RAM figure strictly
+  /// below 450 MB, preventing premature ad disposal on healthy-RAM devices.
+  bool get isCriticalLowRam =>
+      _snapshot.availRamBytes > 0 &&
+      _snapshot.availRamBytes < _lowAvailRamBytes;
+
   // Derived feature flags
   bool get enableBackdropBlur =>
       _tier != DevicePerformanceTier.survival &&

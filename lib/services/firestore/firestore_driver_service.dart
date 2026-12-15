@@ -653,6 +653,7 @@ class FirestoreDriverService {
         .collection(AppConstants.driversCollection)
         .doc(driverId)
         .collection('documents')
+        .limit(20)
         .snapshots()
         .map((snap) {
       final docs = snap.docs
@@ -687,6 +688,10 @@ class FirestoreDriverService {
     bool? deviceSupportsOnDeviceMl,
     Map<String, dynamic>? onDeviceOcr,
     String? phoneNumber,
+    String? expectedUid,
+    @visibleForTesting
+    Future<User?> Function({String? phoneNumber, String? expectedUid})?
+        ensureAuthOverride,
   }) async {
     final hasInternet = await _connectivity.hasInternetConnection();
     if (!hasInternet) {
@@ -723,10 +728,16 @@ class FirestoreDriverService {
     try {
       firebaseReady = Firebase.apps.isNotEmpty;
     } catch (_) {}
-    if (firebaseReady) {
-      final authUser = await AuthService.ensureFirebaseUserForUpload(
-        phoneNumber: phoneNumber,
-      );
+    if (firebaseReady || ensureAuthOverride != null) {
+      final authUser = ensureAuthOverride != null
+          ? await ensureAuthOverride(
+              phoneNumber: phoneNumber,
+              expectedUid: expectedUid ?? driverId,
+            )
+          : await AuthService.ensureFirebaseUserForUpload(
+              phoneNumber: phoneNumber,
+              expectedUid: expectedUid ?? driverId,
+            );
       if (authUser == null) {
         throw const DriverAuthRequiredException();
       }
@@ -830,6 +841,10 @@ class FirestoreDriverService {
     bool? deviceSupportsOnDeviceMl,
     Map<String, dynamic>? onDeviceOcr,
     String? phoneNumber,
+    String? expectedUid,
+    @visibleForTesting
+    Future<User?> Function({String? phoneNumber, String? expectedUid})?
+        ensureAuthOverride,
   }) async {
     final hasInternet = await _connectivity.hasInternetConnection();
     if (!hasInternet) {
@@ -1296,6 +1311,7 @@ class FirestoreDriverService {
         .collection(AppConstants.driversCollection)
         .doc(uid)
         .collection('vehicles')
+        .limit(20)
         .snapshots()
         .map((snap) {
       final list = snap.docs

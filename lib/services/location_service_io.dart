@@ -49,6 +49,11 @@ class LocationService {
           );
         }
       }
+    } else if (call.method == 'onDriverWentOffline') {
+      final args = call.arguments;
+      final reason = args is Map ? (args['reason']?.toString() ?? 'auto_sleep') : 'auto_sleep';
+      debugPrint('[LocationService] Native service went offline: $reason');
+      _driverAutoOfflineController.add(reason);
     }
     return null;
   }
@@ -57,6 +62,9 @@ class LocationService {
   Timer? _pollingTimer;
   final StreamController<LocationUpdate> _locationStreamController =
       StreamController<LocationUpdate>.broadcast();
+  final StreamController<String> _driverAutoOfflineController =
+      StreamController<String>.broadcast();
+  Stream<String> get driverAutoOfflineStream => _driverAutoOfflineController.stream;
 
   double _currentLat = AppConstants.defaultLat;
   double _currentLng = AppConstants.defaultLng;

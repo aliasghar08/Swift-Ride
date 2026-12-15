@@ -203,6 +203,7 @@ class FirestoreSafetyService {
         .collection(AppConstants.safetyEventsCollection)
         .where('rideId', isEqualTo: rideId)
         .orderBy('createdAt', descending: true)
+        .limit(50)
         .snapshots()
         .map((querySnap) {
       return querySnap.docs.map((doc) {

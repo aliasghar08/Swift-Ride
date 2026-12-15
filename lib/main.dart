@@ -44,7 +44,9 @@ Future<void> main() async {
     ).timeout(const Duration(milliseconds: 2500));
 
     if (!kIsWeb) {
-      unawaited(RuntimeDeviceProfiler.instance.initialize());
+      await RuntimeDeviceProfiler.instance
+          .initialize()
+          .timeout(const Duration(milliseconds: 500), onTimeout: () {});
       FirebaseFirestore.instance.settings = Settings(
         persistenceEnabled: true,
         cacheSizeBytes: RuntimeDeviceProfiler.instance.firestoreCacheMaxBytes,

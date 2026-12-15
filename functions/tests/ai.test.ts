@@ -11,7 +11,7 @@ import {
 
 describe('SwiftRide AI Module & Gemini Configuration', () => {
   it('enforces Gemini Developer API model and strict token budgets', () => {
-    expect(AI_CONFIG.MODEL_NAME).toBe('gemini-3.8-flash');
+    expect(AI_CONFIG.MODEL_NAME).toBe('gemini-4-hydrogen');
     expect(AI_CONFIG.MAX_OUTPUT_TOKENS_CHAT).toBe(256);
     expect(AI_CONFIG.MAX_OUTPUT_TOKENS_INSIGHT).toBe(512);
     expect(AI_CONFIG.TEMPERATURE).toBe(0.7);

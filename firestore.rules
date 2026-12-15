@@ -182,7 +182,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isAuthenticated() &&
+      return isRealUser() &&
         (request.auth.token.admin == true ||
          (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
           getUserData().role == 'admin'));
@@ -768,9 +768,9 @@ service cloud.firestore {
 
     // Feedback Reports & Driver Verification Appeals
     match /feedback_reports/{reportId} {
-      allow read: if isAuthenticated() &&
+      allow read: if isRealUser() &&
         (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isAuthenticated() &&
+      allow create: if isRealUser() &&
         request.resource.data.userId == request.auth.uid &&
         request.resource.data.status == 'open' &&
         (!('resolvedAt' in request.resource.data) || request.resource.data.resolvedAt == null) &&

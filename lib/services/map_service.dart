@@ -2120,7 +2120,7 @@ class MapService {
 
   /// Map pan reverse geocoding with native cancellation of superseded tasks.
   Future<String> panReverseGeocode(double lat, double lng) async {
-    if (Platform.isIOS) {
+    if (Platform.isIOS || Platform.isAndroid) {
       try {
         final detailed = await NativeMapService.instance.panReverseGeocode(lat, lng);
         if (detailed != null && detailed.formattedAddress.isNotEmpty) {

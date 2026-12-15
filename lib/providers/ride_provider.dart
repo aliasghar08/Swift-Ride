@@ -7,6 +7,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import '../domain/models/demand_hotspot_model.dart';
 import '../domain/models/driver_profile_model.dart';
+import '../domain/models/cargo_batch_model.dart';
+import '../domain/models/cargo_details_model.dart';
 import '../domain/models/location_point_model.dart';
 import '../domain/models/ride_model.dart';
 import '../domain/models/ride_offer_model.dart';
@@ -149,10 +151,23 @@ class RideProvider extends ChangeNotifier {
     bool femaleDriverOnly = false,
     String? riderGender,
     List<RideStop> stops = const [],
+    String bookingType = 'ride',
+    CargoDetails? cargoDetails,
   }) async {
     if (Firebase.apps.isEmpty) {
       _setError('Ride requests need an internet connection.');
       return null;
+    }
+    if (bookingType == 'cargo') {
+      if (cargoDetails == null || !CargoDetails.isValidWeight(cargoDetails.weightKg)) {
+        _setError('Cargo weight must be between 0.1 kg and 25.0 kg.');
+        return null;
+      }
+      if (cargoDetails.speedMode == DeliverySpeedMode.routeSaverBatch &&
+          !cargoDetails.isBatchEligible) {
+        _setError('Route Saver Batch is only available for non-fragile Flyer/Shoebox parcels up to 5 kg.');
+        return null;
+      }
     }
 
     final safeFare = (offeredFare.isNaN || offeredFare.isInfinite || offeredFare < 50.0)
@@ -194,6 +209,8 @@ class RideProvider extends ChangeNotifier {
           'femaleDriverOnly': femaleDriverOnly,
           'riderGender': ?riderGender,
           if (stops.isNotEmpty) 'stops': stops.map((s) => s.toMap()).toList(),
+          'bookingType': bookingType,
+          if (cargoDetails != null) 'cargoDetails': cargoDetails.toMap(),
         },
       );
 
@@ -226,6 +243,8 @@ class RideProvider extends ChangeNotifier {
         femaleDriverOnly: femaleDriverOnly,
         riderGender: riderGender,
         stops: stops,
+        bookingType: bookingType,
+        cargoDetails: cargoDetails,
       );
       if (directRideId != null) return directRideId;
 
@@ -252,6 +271,8 @@ class RideProvider extends ChangeNotifier {
         femaleDriverOnly: femaleDriverOnly,
         riderGender: riderGender,
         stops: stops,
+        bookingType: bookingType,
+        cargoDetails: cargoDetails,
       );
       if (directRideId != null) return directRideId;
       _setError('We could not reach SwiftRide. Check your connection and try again.');
@@ -277,9 +298,20 @@ class RideProvider extends ChangeNotifier {
     bool femaleDriverOnly = false,
     String? riderGender,
     List<RideStop> stops = const [],
+    String bookingType = 'ride',
+    CargoDetails? cargoDetails,
   }) async {
     final rideId = 'ride_${DateTime.now().millisecondsSinceEpoch}';
     final pin = (1000 + (DateTime.now().microsecondsSinceEpoch % 9000)).toString();
+    final deliveryOtp = bookingType == 'cargo'
+        ? (1000 + ((DateTime.now().microsecondsSinceEpoch + 3719) % 9000)).toString()
+        : null;
+    final effectiveCargo = bookingType == 'cargo' && cargoDetails != null
+        ? cargoDetails.copyWith(
+            pickupPin: cargoDetails.pickupPin ?? pin,
+            deliveryOtp: cargoDetails.deliveryOtp ?? deliveryOtp,
+          )
+        : cargoDetails;
     final ride = RideModel(
       id: rideId,
       riderId: riderId,
@@ -303,6 +335,8 @@ class RideProvider extends ChangeNotifier {
       femaleDriverOnly: femaleDriverOnly,
       riderGender: riderGender,
       stops: stops,
+      bookingType: bookingType,
+      cargoDetails: effectiveCargo,
     );
 
     try {
@@ -427,6 +461,66 @@ class RideProvider extends ChangeNotifier {
 
     _subscribeToRide(ride.id, asDriverId: asDriver ? userId : null);
     return true;
+  }
+
+  /// Returns true if [driver] is eligible to see and bid on [ride]
+  /// (checks `acceptsCargo`, `weightKg <= effectiveMaxCargoWeightKg`, and `TRUNK_BOX` restriction).
+  static bool isDriverEligibleForCargo(RideModel ride, DriverProfile driver) {
+    if (!ride.isCargo) return true;
+    if (!driver.acceptsCargo) return false;
+    final details = ride.cargoDetails;
+    if (details == null) return false;
+    if (details.sizePreset.requiresThreeOrFourWheeler &&
+        driver.vehicleCategory == 'BIKE') {
+      return false;
+    }
+    return CargoDetails.isValidWeight(details.weightKg) &&
+        details.weightKg <= driver.effectiveMaxCargoWeightKg;
+  }
+
+  /// Corridor & capacity matching for a 2nd `ROUTE_SAVER_BATCH` parcel while en-route on [activeOrder].
+  static bool isOrderBatchMatchEligible(
+    RideModel candidate, {
+    required RideModel activeOrder,
+    required DriverProfile driver,
+    List<LocationPoint> activePolyline = const [],
+  }) {
+    if (!isDriverEligibleForCargo(candidate, driver)) return false;
+    final batch = DriverActiveCargoBatch(orders: [activeOrder]);
+    if (!batch.canAddOrder(candidate, driver)) return false;
+
+    final routePoints = activePolyline.isNotEmpty
+        ? activePolyline
+        : <LocationPoint>[activeOrder.pickup, activeOrder.dropoff];
+    final pickupDistKm = DriverActiveCargoBatch.minDistanceToRouteKm(
+      candidate.pickup,
+      routePoints,
+    );
+    final dropoffDistKm = DriverActiveCargoBatch.minDistanceToRouteKm(
+      candidate.dropoff,
+      routePoints,
+    );
+    if (pickupDistKm > DriverActiveCargoBatch.maxCorridorDistanceKm ||
+        dropoffDistKm > DriverActiveCargoBatch.maxCorridorDistanceKm) {
+      return false;
+    }
+
+    // Approximate added detour time at 25 km/h urban speed
+    final estimatedDetourMin = ((pickupDistKm + dropoffDistKm) * 2.0 / 25.0) * 60.0;
+    return estimatedDetourMin <= DriverActiveCargoBatch.maxDetourMinutes;
+  }
+
+  /// Filters open requests by driver cargo eligibility and radar tab (`all` | `rides` | `cargo`).
+  List<RideModel> eligibleAvailableRidesFor(
+    DriverProfile driver, {
+    String filter = 'all',
+  }) {
+    return _availableRides.where((r) {
+      if (!isDriverEligibleForCargo(r, driver)) return false;
+      if (filter == 'rides') return !r.isCargo;
+      if (filter == 'cargo') return r.isCargo;
+      return true;
+    }).toList();
   }
 
   /// Starts listening for open ride requests (driver cockpit).

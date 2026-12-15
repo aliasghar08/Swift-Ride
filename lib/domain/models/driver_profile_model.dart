@@ -50,6 +50,30 @@ class DriverProfile {
   final String? rejectionReason;
   final String licenseStatus; // 'unverified' | 'pending' | 'verified' | 'rejected'
   final DateTime? firstOnlineAt;
+  final bool acceptsCargo;
+  final bool hasDeliveryRack;
+  final double? maxCargoWeightKg;
+
+  /// Effective maximum cargo weight (kg) this driver can carry by Pakistani tier:
+  /// - BIKE: 10.0 kg standard, 15.0 kg when `hasDeliveryRack == true`
+  /// - RICKSHAW / CAR: 25.0 kg
+  double get effectiveMaxCargoWeightKg {
+    if (maxCargoWeightKg != null && maxCargoWeightKg! > 0) {
+      return maxCargoWeightKg!.clamp(0.1, 25.0);
+    }
+    if (vehicle.type.toLowerCase() == 'bike') {
+      return hasDeliveryRack ? 15.0 : 10.0;
+    }
+    return 25.0;
+  }
+
+  /// Uppercase vehicle category for cargo matching: BIKE | RICKSHAW | CAR.
+  String get vehicleCategory {
+    final t = vehicle.type.toLowerCase();
+    if (t == 'bike') return 'BIKE';
+    if (t == 'rikshaw' || t == 'rickshaw') return 'RICKSHAW';
+    return 'CAR';
+  }
 
   const DriverProfile({
     required this.userId,
@@ -102,6 +126,9 @@ class DriverProfile {
     this.rejectionReason,
     this.licenseStatus = 'unverified',
     this.firstOnlineAt,
+    this.acceptsCargo = true,
+    this.hasDeliveryRack = false,
+    this.maxCargoWeightKg,
   });
 
   /// True if driver has an active 0% fee waiver granted via promo or referrals.
@@ -202,6 +229,9 @@ class DriverProfile {
     int? vehicleCount,
     String? licenseStatus,
     DateTime? firstOnlineAt,
+    bool? acceptsCargo,
+    bool? hasDeliveryRack,
+    double? maxCargoWeightKg,
   }) {
     return DriverProfile(
       userId: userId ?? this.userId,
@@ -247,6 +277,9 @@ class DriverProfile {
       vehicleCount: vehicleCount ?? this.vehicleCount,
       licenseStatus: licenseStatus ?? this.licenseStatus,
       firstOnlineAt: firstOnlineAt ?? this.firstOnlineAt,
+      acceptsCargo: acceptsCargo ?? this.acceptsCargo,
+      hasDeliveryRack: hasDeliveryRack ?? this.hasDeliveryRack,
+      maxCargoWeightKg: maxCargoWeightKg ?? this.maxCargoWeightKg,
     );
   }
 
@@ -298,6 +331,10 @@ class DriverProfile {
       'vehicleCount': vehicleCount,
       'licenseStatus': licenseStatus,
       if (firstOnlineAt != null) 'firstOnlineAt': firstOnlineAt!.toIso8601String(),
+      'acceptsCargo': acceptsCargo,
+      'hasDeliveryRack': hasDeliveryRack,
+      'vehicleCategory': vehicleCategory,
+      'maxCargoWeightKg': effectiveMaxCargoWeightKg,
     };
   }
 
@@ -382,6 +419,9 @@ class DriverProfile {
           (map['cnicRejectionReason'] as String?),
       licenseStatus: (map['licenseStatus'] as String?) ??
           ((map['isVerified'] == true) ? 'verified' : 'unverified'),
+      acceptsCargo: map['acceptsCargo'] as bool? ?? true,
+      hasDeliveryRack: map['hasDeliveryRack'] == true,
+      maxCargoWeightKg: (map['maxCargoWeightKg'] as num?)?.toDouble(),
       firstOnlineAt: () {
         final raw = map['firstOnlineAt'];
         if (raw == null) return null;

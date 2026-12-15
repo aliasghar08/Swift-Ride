@@ -1,3 +1,4 @@
+import 'cargo_details_model.dart';
 import 'ride_status.dart';
 import 'location_point_model.dart';
 import 'vehicle_type.dart';
@@ -337,6 +338,10 @@ class RideModel {
   final int coPassengersCount;
   final List<RideStop> stops;
   final int currentStopIndex;
+  final String bookingType; // 'ride' | 'cargo'
+  final CargoDetails? cargoDetails;
+
+  bool get isCargo => bookingType == 'cargo';
 
   int get totalSeats => VehicleTypeX.fromString(vehicleType).seats;
   int get emptySeats => (remainingSeats > 0 ? remainingSeats : (totalSeats - bookedSeats)).clamp(0, totalSeats);
@@ -392,6 +397,8 @@ class RideModel {
     this.coPassengersCount = 0,
     this.stops = const [],
     this.currentStopIndex = 0,
+    this.bookingType = 'ride',
+    this.cargoDetails,
   })  : remainingSeats = remainingSeats ?? (4 - bookedSeats),
         soloMaxFare = soloMaxFare ?? (acceptedFare ?? offeredFare),
         currentEffectiveFare = currentEffectiveFare ?? (soloMaxFare ?? (acceptedFare ?? offeredFare));
@@ -441,6 +448,8 @@ class RideModel {
     int? coPassengersCount,
     List<RideStop>? stops,
     int? currentStopIndex,
+    String? bookingType,
+    CargoDetails? cargoDetails,
   }) {
     return RideModel(
       id: id ?? this.id,
@@ -484,6 +493,8 @@ class RideModel {
       coPassengersCount: coPassengersCount ?? this.coPassengersCount,
       stops: stops ?? this.stops,
       currentStopIndex: currentStopIndex ?? this.currentStopIndex,
+      bookingType: bookingType ?? this.bookingType,
+      cargoDetails: cargoDetails ?? this.cargoDetails,
     );
   }
 
@@ -529,6 +540,8 @@ class RideModel {
         'coPassengersCount': coPassengersCount,
         if (stops.isNotEmpty) 'stops': stops.map((s) => s.toMap()).toList(),
         if (stops.isNotEmpty || currentStopIndex > 0) 'currentStopIndex': currentStopIndex,
+        'bookingType': bookingType,
+        if (cargoDetails != null) 'cargoDetails': cargoDetails!.toMap(),
       };
 
   static double _parseDouble(dynamic val, [double fallback = 0.0]) {
@@ -653,6 +666,10 @@ class RideModel {
         return parsed;
       }(),
       currentStopIndex: _parseInt(map['currentStopIndex'], 0),
+      bookingType: map['bookingType']?.toString() == 'cargo' ? 'cargo' : 'ride',
+      cargoDetails: map['cargoDetails'] is Map
+          ? CargoDetails.fromMap(Map<String, dynamic>.from(map['cargoDetails'] as Map))
+          : null,
     );
   }
 }

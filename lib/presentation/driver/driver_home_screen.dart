@@ -14,6 +14,9 @@ import '../common/collapsible_route_sheet.dart';
 import '../common/confirm_action.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/geohash_util.dart';
+import '../../ai/ml/pricing_ml_service.dart';
+import '../../domain/models/cargo_batch_model.dart';
+import '../../domain/models/cargo_details_model.dart';
 import '../../domain/models/driver_profile_model.dart';
 import '../../domain/models/ride_model.dart';
 import '../../domain/models/ride_status.dart';
@@ -87,6 +90,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
   bool _isMapPanned = false;
   bool _is3DNavigationMode = true;
   bool _showTraffic = true;
+  String _radarFilter = 'all'; // 'all' | 'rides' | 'cargo'
+  DriverActiveCargoBatch? _activeCargoBatch;
 
   /// Phone number for the rider on the active trip, resolved from their profile.
   String? _riderPhone;
@@ -2167,7 +2172,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                       );
                     }
 
-                    final requests = rideProv.availableRides
+                    final requests = rideProv
+                        .eligibleAvailableRidesFor(
+                          driverProv.driverProfile,
+                          filter: _radarFilter,
+                        )
                         .where((r) => r.riderId != authProv.currentUser.id)
                         .toList();
                     final firstReq =
@@ -2441,7 +2450,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     final c = AppColors.of(layout.context);
     final isDark = Theme.of(layout.context).brightness == Brightness.dark;
     final allRequests = driverProv.isOnline
-        ? rideProv.availableRides
+        ? rideProv.eligibleAvailableRidesFor(driver, filter: _radarFilter)
         : const <RideModel>[];
     final requests = allRequests
         .where((r) => r.riderId != authProv.currentUser.id)
@@ -2711,6 +2720,44 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
               ),
             ),
 
+          Padding(
+            key: const Key('driver_radar_filter_row'),
+            padding: const EdgeInsets.only(bottom: 8),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final entry in const [
+                    ('all', 'All'),
+                    ('rides', 'Rides'),
+                    ('cargo', 'Cargo ≤ 20kg'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(
+                          entry.$2,
+                          style: TextStyle(
+                            fontSize: layout.fontSize(11),
+                            fontWeight: FontWeight.w700,
+                            color: _radarFilter == entry.$1
+                                ? Colors.black
+                                : c.textSecondary,
+                          ),
+                        ),
+                        selected: _radarFilter == entry.$1,
+                        selectedColor: entry.$1 == 'cargo'
+                            ? AppTheme.amberWarning
+                            : AppTheme.accentCyan,
+                        backgroundColor: c.surfaceRaised,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => setState(() => _radarFilter = entry.$1),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
           if (requests.isEmpty)
             Container(
               padding: EdgeInsets.all(layout.scale(12)),
@@ -2780,6 +2827,41 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (request.isCargo && request.cargoDetails != null) ...[
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.amberWarning.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: AppTheme.amberWarning.withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.local_shipping_rounded,
+                                  size: 14,
+                                  color: AppTheme.amberWarning,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  'CARGO • ${request.cargoDetails!.weightKg.toStringAsFixed(1)} kg • ${request.cargoDetails!.category}${request.cargoDetails!.isFragile ? " • FRAGILE" : ""}',
+                                  style: TextStyle(
+                                    color: AppTheme.amberWarning,
+                                    fontSize: layout.fontSize(11),
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                         Row(
                           children: [
                             Builder(
@@ -4232,11 +4314,212 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
             );
           }(),
         ] else if (ride.status == RideStatus.inProgress) ...[
+          if (ride.isCargo && ride.cargoDetails != null) ...[
+            Builder(
+              builder: (context) {
+                final isBatchMode =
+                    ride.cargoDetails!.speedMode == DeliverySpeedMode.routeSaverBatch;
+                if (isBatchMode &&
+                    (_activeCargoBatch == null ||
+                        !_activeCargoBatch!.orders.any((o) => o.id == ride.id))) {
+                  final locProv = CustomChangeNotifierProvider.of<LocationProvider>(context);
+                  _activeCargoBatch = DriverActiveCargoBatch(
+                    orders: [ride],
+                    waypoints: DriverActiveCargoBatch.buildOrderedWaypoints(
+                      [ride],
+                      startLat: locProv.latitude,
+                      startLng: locProv.longitude,
+                    ),
+                  );
+                }
+
+                final batch = _activeCargoBatch;
+                final nextWp = batch?.nextPendingWaypoint;
+                final totalWp = batch?.waypoints.length ?? 0;
+                final completedWp =
+                    batch?.waypoints.where((w) => w.completed).length ?? 0;
+                final stepIndex =
+                    nextWp != null ? (completedWp + 1).clamp(1, totalWp) : totalWp;
+
+                final slotsRemaining = batch != null
+                    ? (DriverActiveCargoBatch.maxConcurrentOrders - batch.orders.length)
+                    : 0;
+                final coRouteCandidates = (isBatchMode && slotsRemaining > 0)
+                    ? rideProv.availableRides
+                        .where((cand) =>
+                            cand.id != ride.id &&
+                            RideProvider.isOrderBatchMatchEligible(
+                              cand,
+                              activeOrder: ride,
+                              driver: driverProv.driverProfile,
+                            ))
+                        .toList()
+                    : const <RideModel>[];
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      key: const Key('driver_cargo_manifest_bar'),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppTheme.amberWarning.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: AppTheme.amberWarning.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.inventory_2_rounded,
+                                color: AppTheme.amberWarning,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  nextWp != null
+                                      ? 'Step $stepIndex of $totalWp • ${nextWp.type == CargoWaypointType.pickup ? "PICKUP" : "DROPOFF"} • ${nextWp.address}'
+                                      : '${ride.cargoDetails!.title} (${ride.cargoDetails!.weightKg.toStringAsFixed(1)} kg) • To: ${ride.cargoDetails!.recipientName}',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: c.textPrimary,
+                                    fontSize: layout.fontSize(12),
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (nextWp != null && batch != null) ...[
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                key: const Key('verify_cargo_waypoint_btn'),
+                                icon: const Icon(Icons.pin_outlined, size: 16),
+                                label: Text(
+                                  nextWp.type == CargoWaypointType.pickup
+                                      ? 'Verify Pickup PIN & Next'
+                                      : 'Verify Delivery OTP & Next',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppTheme.amberWarning,
+                                  side: const BorderSide(color: AppTheme.amberWarning),
+                                ),
+                                onPressed: () => _showCargoWaypointPinDialog(
+                                  context,
+                                  batch: batch,
+                                  waypoint: nextWp,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    for (final cand in coRouteCandidates.take(1))
+                      Builder(
+                        builder: (context) {
+                          final econ = PricingMLService.calculateBatchIncrementalEconomics(
+                            firstOrderFarePkr: ride.fare,
+                            secondOrderFarePkr: cand.offeredFare,
+                            baseRouteDistanceKm: ride.distanceKm,
+                            detourDistanceKm: 1.5,
+                            vehicleType: VehicleTypeX.fromString(ride.vehicleType),
+                          );
+                          final netGain = (econ.combinedNetProfitPkr - ride.fare)
+                              .clamp(0.0, 99999.0)
+                              .toStringAsFixed(0);
+                          return Container(
+                            key: const Key('co_route_batch_offer_card'),
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: AppTheme.emeraldGreen.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: AppTheme.emeraldGreen.withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'ADD TO ROUTE (+PKR $netGain net)',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: AppTheme.emeraldGreen,
+                                          fontSize: layout.fontSize(11.5),
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                      Text(
+                                        '${cand.cargoDetails?.weightKg.toStringAsFixed(1)} kg • ${cand.pickup.address} → ${cand.dropoff.address}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: c.textSecondary,
+                                          fontSize: layout.fontSize(11),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                ElevatedButton(
+                                  onPressed: () {
+                                    final locProv = CustomChangeNotifierProvider.of<LocationProvider>(context);
+                                    final orders = [...?batch?.orders, cand];
+                                    setState(() {
+                                      _activeCargoBatch = DriverActiveCargoBatch(
+                                        orders: orders,
+                                        waypoints: DriverActiveCargoBatch.buildOrderedWaypoints(
+                                          orders,
+                                          startLat: locProv.latitude,
+                                          startLng: locProv.longitude,
+                                        ),
+                                      );
+                                    });
+                                  },
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppTheme.emeraldGreen,
+                                    foregroundColor: Colors.black,
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  child: const Text('Add'),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                  ],
+                );
+              },
+            ),
+          ],
           SizedBox(
             height: layout.touchTarget(48),
             child: ElevatedButton.icon(
               icon: const Icon(Icons.flag, color: AppTheme.primaryNavy),
-              label: const Text('Complete Trip & Settle Fare'),
+              label: Text(
+                ride.isCargo
+                    ? 'Verify Delivery OTP & Complete'
+                    : 'Complete Trip & Settle Fare',
+              ),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppTheme.emeraldGreen,
               ),
@@ -5231,5 +5514,67 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
         ],
       ),
     );
+  }
+
+  Future<void> _showCargoWaypointPinDialog(
+    BuildContext context, {
+    required DriverActiveCargoBatch batch,
+    required CargoRouteWaypoint waypoint,
+  }) async {
+    final controller = TextEditingController();
+    final isPickup = waypoint.type == CargoWaypointType.pickup;
+    final code = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isPickup ? 'Enter 4-Digit Pickup PIN' : 'Enter 4-Digit Delivery OTP'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Stop: ${waypoint.address}',
+              style: const TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: controller,
+              keyboardType: TextInputType.number,
+              maxLength: 4,
+              decoration: InputDecoration(
+                labelText: isPickup ? 'Pickup PIN' : 'Delivery OTP',
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: const Text('Verify'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (code == null || code.isEmpty || !mounted) return;
+    final updated = batch.completeCurrentWaypoint(code);
+    if (updated == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isPickup
+                ? 'Invalid Pickup PIN. Ask the sender for the 4-digit PIN.'
+                : 'Invalid Delivery OTP. Ask the recipient for the 4-digit OTP.',
+          ),
+          backgroundColor: AppTheme.sunsetCoral,
+        ),
+      );
+      return;
+    }
+    setState(() => _activeCargoBatch = updated);
   }
 }

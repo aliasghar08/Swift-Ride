@@ -198,6 +198,7 @@ export const deleteUserAccount = onCall(
       { col: 'ai_insights', field: 'userId' },
       { col: 'location_history', field: 'userId' },
       { col: 'shared_trips', field: 'riderId' },
+      { col: APP_CONSTANTS.COLLECTIONS.RIDES, field: 'riderId' },
     ];
     const ownedDeletes = userOwnedCollections.map(async ({ col, field }) => {
       const snap = await db.collection(col).where(field, '==', targetUid).limit(200).get();

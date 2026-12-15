@@ -215,6 +215,15 @@ export const updateRideStatus = onCall(
         }).catch(() => {});
       }
     } else if (data.status === 'COMPLETED') {
+      if (rideData.bookingType === 'cargo') {
+        const expectedOtp = rideData.cargoDetails?.deliveryOtp;
+        if (expectedOtp && data.pin !== expectedOtp) {
+          throw new HttpsError(
+            'failed-precondition',
+            'Invalid 4-digit Delivery OTP. Ask the recipient for the Delivery OTP before completing.'
+          );
+        }
+      }
       updates.completedAt = FieldValue.serverTimestamp();
       updates.paymentStatus = 'paid';
 

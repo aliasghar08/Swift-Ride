@@ -421,7 +421,20 @@ service cloud.firestore {
           ((data.remainingSeats is int || data.remainingSeats is number) && data.remainingSeats >= 0 && data.remainingSeats <= 10)) &&
         // waypoints: optional list (max 20 items)
         (!('waypoints' in data) ||
-          (data.waypoints is list && data.waypoints.size() <= 20));
+          (data.waypoints is list && data.waypoints.size() <= 20)) &&
+        // bookingType & Swift Cargo <= 25 kg + <= 5 kg batch enforcement
+        (!('bookingType' in data) || data.bookingType in ['ride', 'cargo']) &&
+        (!('bookingType' in data) ||
+          data.bookingType != 'cargo' ||
+          ('cargoDetails' in data &&
+            data.cargoDetails is map &&
+            'weightKg' in data.cargoDetails &&
+            data.cargoDetails.weightKg is number &&
+            data.cargoDetails.weightKg > 0 &&
+            data.cargoDetails.weightKg <= 25 &&
+            (!('speedMode' in data.cargoDetails) ||
+              data.cargoDetails.speedMode != 'ROUTE_SAVER_BATCH' ||
+              data.cargoDetails.weightKg <= 5)));
     }
 
     // Ride Offer Validators

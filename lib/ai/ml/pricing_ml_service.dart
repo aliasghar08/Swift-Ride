@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import '../../services/native/cloud_functions_client.dart';
 import 'package:flutter/foundation.dart';
+import '../../domain/models/cargo_details_model.dart';
 import '../../domain/models/ride_model.dart';
 import '../../domain/models/trip_economics_model.dart';
 import '../../domain/models/vehicle_type.dart';
@@ -411,6 +412,70 @@ class PricingMLService {
   /// Predicts trip economics via the Gen 2 `predictTripEconomics` Cloud Function
   /// with a 2-minute cache and a strict 3-second timeout, falling back cleanly
   /// to [calculateDeterministicEconomics] (`isAiPredicted: false`) offline.
+  static double calculateCargoSuggestedFare({
+    required double distanceKm,
+    required double durationMin,
+    required double weightKg,
+    bool isFragile = false,
+    DeliverySpeedMode speedMode = DeliverySpeedMode.directExpress,
+    double fuelPricePerL = 260.0,
+  }) {
+    final safeDist = distanceKm.isFinite && distanceKm > 0 ? distanceKm : 1.0;
+    final safeDur = durationMin.isFinite && durationMin > 0 ? durationMin : (safeDist * 2.4);
+    final safeWeight = weightKg.isFinite ? weightKg.clamp(0.1, 25.0) : 1.0;
+    final fuelScale = (fuelPricePerL / 260.0).clamp(0.85, 1.35);
+
+    final double base;
+    final double perKm;
+    final double perMin;
+    if (safeWeight <= 5.0) {
+      base = 80.0;
+      perKm = 18.0;
+      perMin = 2.5;
+    } else if (safeWeight <= 12.0) {
+      base = 110.0;
+      perKm = 22.0;
+      perMin = 3.0;
+    } else {
+      base = 160.0;
+      perKm = 28.0;
+      perMin = 3.5;
+    }
+
+    final fragileSurcharge = isFragile ? 40.0 : 0.0;
+    final raw = base + (safeDist * perKm * fuelScale) + (safeDur * perMin) + fragileSurcharge;
+    final discounted = speedMode == DeliverySpeedMode.routeSaverBatch ? raw * 0.80 : raw;
+    final rounded = ((discounted / 10.0).round() * 10).toDouble();
+    return rounded < 100.0 ? 100.0 : rounded;
+  }
+
+  /// Calculates combined net payout vs incremental fuel cost for accepting a 2nd batch parcel.
+  static ({
+    double combinedGrossPkr,
+    double incrementalFuelPkr,
+    double combinedNetProfitPkr,
+  }) calculateBatchIncrementalEconomics({
+    required double firstOrderFarePkr,
+    required double secondOrderFarePkr,
+    required double baseRouteDistanceKm,
+    required double detourDistanceKm,
+    required VehicleType vehicleType,
+    double fuelPricePerL = 260.0,
+  }) {
+    final kmPerL = vehicleType == VehicleType.bike
+        ? 45.0
+        : (vehicleType == VehicleType.rikshaw ? 28.0 : 14.0);
+    final totalFuelPkr = ((baseRouteDistanceKm + detourDistanceKm) / kmPerL) * fuelPricePerL;
+    final incrementalFuelPkr = (detourDistanceKm / kmPerL) * fuelPricePerL;
+    final combinedGrossPkr = firstOrderFarePkr + secondOrderFarePkr;
+    final combinedNetProfitPkr = combinedGrossPkr - totalFuelPkr;
+    return (
+      combinedGrossPkr: combinedGrossPkr,
+      incrementalFuelPkr: double.parse(incrementalFuelPkr.toStringAsFixed(1)),
+      combinedNetProfitPkr: double.parse(combinedNetProfitPkr.toStringAsFixed(1)),
+    );
+  }
+
   Future<TripEconomics> predictTripEconomics({
     required double distanceKm,
     required int durationMin,

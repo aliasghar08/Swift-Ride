@@ -46,6 +46,7 @@ import '../../services/ad_service.dart';
 import '../../services/native/native_storage_service.dart';
 import '../../services/ride_chat_service.dart';
 import '../widgets/ride_chat_sheet.dart';
+import 'widgets/cargo_details_sheet.dart';
 import '../../ai/ai.dart';
 
 class RiderHomeScreen extends StatefulWidget {
@@ -2109,11 +2110,106 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                 child: Container(
                   width: 36,
                   height: 4,
-                  margin: const EdgeInsets.only(bottom: 12),
+                  margin: const EdgeInsets.only(bottom: 10),
                   decoration: BoxDecoration(
                     color: Colors.grey.shade400,
                     borderRadius: BorderRadius.circular(2),
                   ),
+                ),
+              ),
+              Container(
+                key: const Key('booking_mode_toggle'),
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: AppColors.of(context).surfaceRaised,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => setState(() => _viewModel.setBookingType('ride')),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 7),
+                          decoration: BoxDecoration(
+                            color: !_viewModel.isCargoMode
+                                ? AppTheme.primaryBlue
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.directions_car_rounded,
+                                size: 15,
+                                color: !_viewModel.isCargoMode
+                                    ? Colors.white
+                                    : AppColors.of(context).textSecondary,
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  'Ride',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: layout.fontSize(12),
+                                    fontWeight: FontWeight.w700,
+                                    color: !_viewModel.isCargoMode
+                                        ? Colors.white
+                                        : AppColors.of(context).textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => setState(() => _viewModel.setBookingType('cargo')),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 7),
+                          decoration: BoxDecoration(
+                            color: _viewModel.isCargoMode
+                                ? AppTheme.amberWarning
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.local_shipping_rounded,
+                                size: 15,
+                                color: _viewModel.isCargoMode
+                                    ? Colors.black
+                                    : AppColors.of(context).textSecondary,
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  'Cargo ≤ 20 kg',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: layout.fontSize(12),
+                                    fontWeight: FontWeight.w800,
+                                    color: _viewModel.isCargoMode
+                                        ? Colors.black
+                                        : AppColors.of(context).textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               Row(
@@ -2582,6 +2678,27 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
         ? authProv.currentUser.id
         : (authProv.authService.currentUser?.uid ??
             'rider_${DateTime.now().millisecondsSinceEpoch}');
+
+    if (_viewModel.isCargoMode) {
+      final cargoRes = await CargoDetailsSheet.show(
+        context,
+        distanceKm: _viewModel.estimatedDistanceKm,
+        durationMin: _viewModel.estimatedDurationMin,
+        initialWeightKg: _viewModel.pendingCargoDetails?.weightKg ?? 2.0,
+        initialCategory: _viewModel.pendingCargoDetails?.category ?? 'Documents',
+        initialTitle: _viewModel.pendingCargoDetails?.title ?? '',
+        initialNotes: _viewModel.pendingCargoDetails?.notes ?? '',
+      );
+      if (cargoRes == null || !mounted) return;
+      _viewModel.setCargoDetails(
+        cargoRes.cargoDetails.copyWith(
+          senderName: authProv.currentUser.fullName,
+          senderPhone: authProv.currentUser.phone,
+        ),
+        proposedFare: cargoRes.proposedFare,
+        vehicleType: cargoRes.recommendedVehicleType,
+      );
+    }
 
     final ok = await _viewModel.submitRideRequest(
       rideProv: rideProv,
@@ -3060,7 +3177,11 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                                       width: 20,
                                       child: CircularProgressIndicator(strokeWidth: 2),
                                     )
-                                  : const Text('Find Nearby Drivers (2% Platform Fee)'),
+                                  : Text(
+                                      _viewModel.isCargoMode
+                                          ? 'Send Cargo (≤ 20 kg)'
+                                          : 'Find Nearby Drivers (2% Platform Fee)',
+                                    ),
                             ),
                           ),
                         ),
@@ -3222,6 +3343,101 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                       ),
                     ],
                   ),
+                  if (ride.isCargo && ride.cargoDetails != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      key: const Key('active_cargo_tracking_card'),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppTheme.amberWarning.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: AppTheme.amberWarning.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.local_shipping_rounded,
+                                color: AppTheme.amberWarning,
+                                size: 16,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'CARGO • ${ride.cargoDetails!.weightKg.toStringAsFixed(1)} kg • ${ride.cargoDetails!.category}${ride.cargoDetails!.isFragile ? " • FRAGILE" : ""}',
+                                  style: TextStyle(
+                                    color: AppColors.of(context).textPrimary,
+                                    fontSize: layout.fontSize(12),
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              TextButton.icon(
+                                onPressed: () async {
+                                  final pickupPin =
+                                      ride.cargoDetails!.pickupPin ?? ride.pin;
+                                  final deliveryOtp =
+                                      ride.cargoDetails!.deliveryOtp ?? '----';
+                                  final summary =
+                                      'Swift Cargo (${ride.cargoDetails!.weightKg.toStringAsFixed(1)} kg ${ride.cargoDetails!.category}) • From ${ride.pickup.address} to ${ride.dropoff.address} • Pickup PIN: $pickupPin • Delivery OTP: $deliveryOtp';
+                                  await Clipboard.setData(
+                                    ClipboardData(text: summary),
+                                  );
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Cargo tracking summary copied!'),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.share_rounded, size: 14),
+                                label: const Text('Share'),
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  foregroundColor: AppTheme.amberWarning,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Pickup PIN: ${ride.cargoDetails!.pickupPin ?? ride.pin}   •   Delivery OTP: ${ride.cargoDetails!.deliveryOtp ?? "----"}   •   ${ride.cargoDetails!.payer.label}',
+                            style: TextStyle(
+                              color: AppColors.of(context).textSecondary,
+                              fontSize: layout.fontSize(11.5),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (ride.coPassengersCount > 0 || ride.isShared) ...[
+                            const SizedBox(height: 6),
+                            Container(
+                              key: const Key('privacy_safe_batch_banner'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppTheme.accentCyan.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                'Driver is completing 1 nearby stop along your route',
+                                style: TextStyle(
+                                  color: AppTheme.accentCyan,
+                                  fontSize: layout.fontSize(11),
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
                   if (ride.status == RideStatus.requested) ...[
                     const SizedBox(height: 8),
                     ClipRRect(

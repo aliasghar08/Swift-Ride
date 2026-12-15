@@ -125,6 +125,39 @@ export const submitOffer = onCall(
       }
     }
 
+    if (rideData.bookingType === 'cargo') {
+      if (driverData.acceptsCargo === false) {
+        throw new HttpsError(
+          'failed-precondition',
+          'Enable Swift Cargo in your driver settings to bid on parcel deliveries.'
+        );
+      }
+      const cargoWeight = Number(rideData.cargoDetails?.weightKg ?? 0);
+      const sizePreset = String(rideData.cargoDetails?.sizePreset || 'SHOEBOX');
+      const vType = String(driverData.vehicleType || '').toLowerCase();
+      const isBike = vType === 'bike';
+      if (sizePreset === 'TRUNK_BOX' && isBike) {
+        throw new HttpsError(
+          'failed-precondition',
+          'Trunk / Rickshaw Box parcels require a Rickshaw or Car.'
+        );
+      }
+      const rawMax = Number(driverData.maxCargoWeightKg);
+      const hasRack = driverData.hasDeliveryRack === true;
+      const driverMaxWeight =
+        Number.isFinite(rawMax) && rawMax > 0
+          ? Math.min(rawMax, 25)
+          : isBike
+            ? (hasRack ? 15 : 10)
+            : 25;
+      if (cargoWeight <= 0 || cargoWeight > 25 || cargoWeight > driverMaxWeight) {
+        throw new HttpsError(
+          'failed-precondition',
+          `This ${cargoWeight} kg cargo order exceeds your vehicle capacity (${driverMaxWeight} kg max).`
+        );
+      }
+    }
+
     if (!existingOfferQuery.empty) {
       const existingDoc = existingOfferQuery.docs[0];
       await existingDoc.ref.update({

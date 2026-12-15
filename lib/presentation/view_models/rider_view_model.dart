@@ -5,6 +5,7 @@ import '../../core/constants/app_constants.dart';
 import '../../core/utils/geohash_util.dart';
 import '../../services/native_map_service.dart';
 import '../../core/utils/distance_calculator.dart';
+import '../../domain/models/cargo_details_model.dart';
 import '../../domain/models/location_point_model.dart';
 import '../../domain/models/ride_model.dart';
 import '../../providers/ride_provider.dart';
@@ -83,6 +84,41 @@ class RiderViewModel extends ChangeNotifier {
   /// fix or from the user's own pin/search). False means "we don't actually
   /// know where the rider is" and callers must handle that.
   bool _hasPickupFromGps = false;
+  String _bookingType = 'ride';
+  CargoDetails? _pendingCargoDetails;
+
+  String get bookingType => _bookingType;
+  bool get isCargoMode => _bookingType == 'cargo';
+  CargoDetails? get pendingCargoDetails => _pendingCargoDetails;
+
+  void setBookingType(String type) {
+    final next = type == 'cargo' ? 'cargo' : 'ride';
+    if (_bookingType == next) return;
+    _bookingType = next;
+    if (next == 'ride') {
+      _pendingCargoDetails = null;
+    }
+    notifyListeners();
+  }
+
+  void setCargoDetails(
+    CargoDetails? details, {
+    double? proposedFare,
+    String? vehicleType,
+  }) {
+    _pendingCargoDetails = details;
+    if (details != null) {
+      _bookingType = 'cargo';
+    }
+    if (proposedFare != null && proposedFare >= 100) {
+      fareController.text = proposedFare.toStringAsFixed(0);
+      _fareTouchedByUser = true;
+    }
+    if (vehicleType != null && vehicleType.isNotEmpty) {
+      _selectedVehicleType = VehicleTypeX.fromString(vehicleType);
+    }
+    notifyListeners();
+  }
 
   RiderViewModel({
     NativeDeviceService? deviceService,
@@ -959,7 +995,11 @@ class RiderViewModel extends ChangeNotifier {
     String? riderId,
     bool? femaleDriverOnly,
     String? riderGender,
+    String? bookingType,
+    CargoDetails? cargoDetails,
   }) async {
+    final effectiveBookingType = bookingType ?? _bookingType;
+    final effectiveCargo = cargoDetails ?? _pendingCargoDetails;
     final parsed = double.tryParse(fareController.text);
     final fare = (parsed == null || parsed < 50.0 || parsed.isNaN || parsed.isInfinite)
         ? (suggestedFare < 50.0 ? 50.0 : suggestedFare)
@@ -994,6 +1034,8 @@ class RiderViewModel extends ChangeNotifier {
           .entries
           .map((e) => RideStop(stopIndex: e.key, location: e.value))
           .toList(),
+      bookingType: effectiveBookingType,
+      cargoDetails: effectiveBookingType == 'cargo' ? effectiveCargo : null,
     );
 
     if (rideId == null) {

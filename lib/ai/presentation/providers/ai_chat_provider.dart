@@ -1,8 +1,27 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../../domain/models/cargo_details_model.dart';
 import '../../../services/native/native_audio_service.dart';
 import '../../data/ai_repository.dart';
 import '../../domain/ai_message.dart';
+
+class CargoIntentExtraction {
+  final double weightKg;
+  final String category;
+  final ParcelSizePreset sizePreset;
+  final DeliverySpeedMode speedMode;
+  final bool isFragile;
+  final String destination;
+
+  const CargoIntentExtraction({
+    required this.weightKg,
+    required this.category,
+    this.sizePreset = ParcelSizePreset.shoebox,
+    this.speedMode = DeliverySpeedMode.directExpress,
+    required this.isFragile,
+    required this.destination,
+  });
+}
 
 class AiChatProvider extends ChangeNotifier {
   final AiRepository _repository;
@@ -11,6 +30,66 @@ class AiChatProvider extends ChangeNotifier {
   bool _isGenerating = false;
   bool _isListening = false;
   String? _lastError;
+  CargoIntentExtraction? _lastCargoIntent;
+
+  CargoIntentExtraction? get lastCargoIntent => _lastCargoIntent;
+
+  /// Parses natural-language cargo booking requests (e.g. "Send an 8 kg parcel to Superior College").
+  static CargoIntentExtraction? parseCargoIntent(String text) {
+    final lower = text.toLowerCase();
+    final hasCargoKeyword = RegExp(
+      r'\b(parcel|cargo|package|deliver|delivery|send|courier|box)\b',
+    ).hasMatch(lower);
+    if (!hasCargoKeyword) return null;
+
+    final weightMatch = RegExp(r'(\d+(?:\.\d+)?)\s*(?:kg|kilo|kilograms?)\b')
+        .firstMatch(lower);
+    final rawWeight =
+        weightMatch != null ? (double.tryParse(weightMatch.group(1)!) ?? 2.0) : 2.0;
+    final clampedWeight = rawWeight.clamp(0.1, CargoDetails.maxWeightKg).toDouble();
+
+    final isFragile = lower.contains('fragile') || lower.contains('glass');
+    String category = 'Documents';
+    if (isFragile) {
+      category = 'Fragile';
+    } else if (lower.contains('food') || lower.contains('grocer')) {
+      category = 'Food/Groceries';
+    } else if (lower.contains('electr') || lower.contains('laptop') || lower.contains('phone')) {
+      category = 'Electronics';
+    } else if (lower.contains('cloth') || lower.contains('box') || lower.contains('carton')) {
+      category = 'Clothing/Box';
+    }
+
+    ParcelSizePreset sizePreset = ParcelSizePreset.shoebox;
+    if (lower.contains('flyer') || lower.contains('envelope') || lower.contains('document')) {
+      sizePreset = ParcelSizePreset.flyer;
+    } else if (lower.contains('trunk') || lower.contains('appliance') || lower.contains('luggage')) {
+      sizePreset = ParcelSizePreset.trunkBox;
+    } else if (lower.contains('carton') || clampedWeight > 5.0) {
+      sizePreset = ParcelSizePreset.mediumCarton;
+    }
+
+    final wantsBatch = lower.contains('batch') || lower.contains('saver');
+    final speedMode = (wantsBatch &&
+            clampedWeight <= CargoDetails.maxBatchWeightKg &&
+            !isFragile &&
+            sizePreset.isBatchSizeEligible)
+        ? DeliverySpeedMode.routeSaverBatch
+        : DeliverySpeedMode.directExpress;
+
+    final destMatch = RegExp(r'\bto\s+([A-Za-z0-9 ,.-]{2,60})', caseSensitive: false)
+        .firstMatch(text.trim());
+    final destination = destMatch?.group(1)?.trim() ?? '';
+
+    return CargoIntentExtraction(
+      weightKg: clampedWeight,
+      category: category,
+      sizePreset: sizePreset,
+      speedMode: speedMode,
+      isFragile: isFragile,
+      destination: destination,
+    );
+  }
 
   AiChatProvider({AiRepository? repository, NativeAudioService? audioService})
       : _repository = repository ?? AiRepository(),
@@ -57,6 +136,25 @@ class AiChatProvider extends ChangeNotifier {
     final userMsg = AiMessage.user(trimmed);
     _messages.add(userMsg);
     notifyListeners();
+
+    // 0. Check for Swift Cargo natural-language booking intent
+    final cargoIntent = parseCargoIntent(trimmed);
+    if (cargoIntent != null) {
+      _lastCargoIntent = cargoIntent;
+      _messages[_messages.length - 1] = userMsg.copyWith(intent: 'book_cargo');
+      onIntentDetected?.call('book_cargo');
+      final destText = cargoIntent.destination.isNotEmpty
+          ? ' to ${cargoIntent.destination}'
+          : '';
+      _messages.add(
+        AiMessage.model(
+          'Preparing Swift Cargo (${cargoIntent.weightKg.toStringAsFixed(1)} kg • ${cargoIntent.category})$destText. Opening cargo booking details...',
+          intent: 'book_cargo',
+        ),
+      );
+      notifyListeners();
+      return;
+    }
 
     // 1. Check for action intent via tool declarations
     try {

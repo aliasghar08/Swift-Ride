@@ -14,6 +14,24 @@ const RideStopSchema = z.object({
   waitDurationSec: z.number().int().min(0).optional().default(0),
 });
 
+const CargoDetailsSchema = z.object({
+  title: z.string().min(1).max(120),
+  category: z.string().min(1).max(60).optional().default('Documents'),
+  weightKg: z.number().finite().min(0.1).max(25.0),
+  weightTier: z.enum(['LIGHT_0_5', 'MEDIUM_5_12', 'HEAVY_12_20', 'HEAVY_12_25']).optional(),
+  sizePreset: z.enum(['FLYER', 'SHOEBOX', 'MEDIUM_CARTON', 'TRUNK_BOX']).optional().default('SHOEBOX'),
+  speedMode: z.enum(['DIRECT_EXPRESS', 'ROUTE_SAVER_BATCH']).optional().default('DIRECT_EXPRESS'),
+  isFragile: z.boolean().optional().default(false),
+  acceptedContentDeclaration: z.boolean().optional().default(true),
+  notes: z.string().max(300).nullable().optional(),
+  recipientName: z.string().min(1).max(100),
+  recipientPhone: z.string().min(5).max(30),
+  senderName: z.string().max(100).nullable().optional(),
+  senderPhone: z.string().max(30).nullable().optional(),
+  payer: z.enum(['SENDER', 'RECIPIENT']).optional().default('SENDER'),
+  packagePhotoUrl: z.string().max(1000).nullable().optional(),
+});
+
 const RequestRideSchema = z.object({
   pickup: GeoLocationSchema,
   dropoff: GeoLocationSchema,
@@ -27,6 +45,8 @@ const RequestRideSchema = z.object({
   femaleDriverOnly: z.boolean().optional().default(false),
   riderGender: z.string().optional(),
   stops: z.array(RideStopSchema).max(3).optional().default([]),
+  bookingType: z.enum(['ride', 'cargo']).optional().default('ride'),
+  cargoDetails: CargoDetailsSchema.nullable().optional(),
 });
 
 export const requestRide = onCall(
@@ -34,6 +54,26 @@ export const requestRide = onCall(
   async (request) => {
     const caller = await assertAuthenticated(request);
     const data = validateInput(RequestRideSchema, request.data);
+
+    if (data.bookingType === 'cargo') {
+      if (!data.cargoDetails || data.cargoDetails.weightKg <= 0 || data.cargoDetails.weightKg > 25) {
+        throw new HttpsError(
+          'invalid-argument',
+          'Swift Cargo requires valid cargoDetails with weightKg between 0.1 kg and 25.0 kg.'
+        );
+      }
+      if (
+        data.cargoDetails.speedMode === 'ROUTE_SAVER_BATCH' &&
+        (data.cargoDetails.weightKg > 5 ||
+          data.cargoDetails.isFragile ||
+          !['FLYER', 'SHOEBOX'].includes(data.cargoDetails.sizePreset ?? 'SHOEBOX'))
+      ) {
+        throw new HttpsError(
+          'invalid-argument',
+          'Route Saver Batch is restricted to non-fragile Flyer/Shoebox parcels up to 5.0 kg.'
+        );
+      }
+    }
 
     // Enforce vehicle seat capacity bounds
     const vType = (data.vehicleType || 'car').toLowerCase();
@@ -71,8 +111,12 @@ export const requestRide = onCall(
 
     const effectiveRiderGender = data.riderGender || userProfileGender || (data.femaleDriverOnly ? 'female' : null);
 
-    // Generate 4-digit verification PIN for driver verification
+    // Generate 4-digit verification PIN (and Delivery OTP for cargo)
     const pin = Math.floor(1000 + Math.random() * 9000).toString();
+    const deliveryOtp =
+      data.bookingType === 'cargo'
+        ? Math.floor(1000 + Math.random() * 9000).toString()
+        : null;
     const suggestedFare = calculateSuggestedFare(data.distanceKm, data.durationMin);
 
     const normalizedStops = (data.stops ?? []).map((s, idx) => ({
@@ -108,6 +152,16 @@ export const requestRide = onCall(
       safetyFlags: [],
       shareToken: null,
       pin,
+      bookingType: data.bookingType,
+      ...(data.bookingType === 'cargo' && data.cargoDetails
+        ? {
+            cargoDetails: {
+              ...data.cargoDetails,
+              pickupPin: pin,
+              deliveryOtp,
+            },
+          }
+        : {}),
       ...(normalizedStops.length > 0
         ? { stops: normalizedStops, currentStopIndex: 0, isShared: false }
         : {}),
@@ -121,6 +175,8 @@ export const requestRide = onCall(
       success: true,
       rideId: rideRef.id,
       pin,
+      deliveryOtp,
+      bookingType: data.bookingType,
       suggestedFare,
       offeredFare: data.offeredFare,
     };

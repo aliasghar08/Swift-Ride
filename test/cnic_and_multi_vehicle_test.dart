@@ -107,10 +107,10 @@ void main() {
         ),
       );
 
-      expect(find.text('CNIC Verification Required'), findsOneWidget);
-      expect(find.text('Enter 13-Digit CNIC'), findsOneWidget);
+      expect(find.text('One-Time CNIC Verification'), findsOneWidget);
       expect(find.text('Upload Clear Front & Back'), findsOneWidget);
-      expect(find.text('Instant AI Verification'), findsOneWidget);
+      expect(find.text('Instant AI Extraction'), findsOneWidget);
+      expect(find.text('Verified Once & Unlocked'), findsOneWidget);
 
       await tester.tap(find.text('Verify CNIC Now'));
       await tester.pumpAndSettle();

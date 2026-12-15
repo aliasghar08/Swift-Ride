@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../../core/provider/custom_provider.dart';
+import '../../../providers/driver_provider.dart';
 
 /// Blocking modal shown when a driver whose `cnicStatus != 'verified'`
 /// attempts to go online or accept rides.
@@ -18,6 +20,14 @@ class CnicRequiredDialog extends StatelessWidget {
   final String? rejectionReason;
   final VoidCallback onVerifyNow;
 
+  static bool _isDriverCnicVerified(BuildContext context) {
+    try {
+      return CustomChangeNotifierProvider.of<DriverProvider>(context).isCnicVerified;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<void> show(
     BuildContext context, {
     required String cnicStatus,
@@ -26,6 +36,11 @@ class CnicRequiredDialog extends StatelessWidget {
     String? rejectionReason,
     required VoidCallback onVerifyNow,
   }) {
+    if (cnicStatus == 'verified' ||
+        (cnicFrontVerified && cnicBackVerified) ||
+        _isDriverCnicVerified(context)) {
+      return Future<void>.value();
+    }
     return showDialog<void>(
       context: context,
       barrierDismissible: true,
@@ -41,6 +56,11 @@ class CnicRequiredDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (cnicStatus == 'verified' ||
+        (cnicFrontVerified && cnicBackVerified) ||
+        _isDriverCnicVerified(context)) {
+      return const SizedBox.shrink();
+    }
     final isRejected = cnicStatus == 'rejected';
     final isPending = cnicStatus == 'pending';
 
@@ -79,7 +99,7 @@ class CnicRequiredDialog extends StatelessWidget {
                   ? 'CNIC Verification Rejected'
                   : isPending
                       ? 'CNIC Verification Pending'
-                      : 'CNIC Verification Required',
+                      : 'One-Time CNIC Verification',
               style: const TextStyle(
                 color: Colors.white,
                 fontSize: 18,
@@ -101,7 +121,7 @@ class CnicRequiredDialog extends StatelessWidget {
                       ? 'Your CNIC Front is verified (1/2). Please upload and verify your CNIC Back to go online and accept rides.'
                       : !cnicFrontVerified && cnicBackVerified
                           ? 'Your CNIC Back is verified (1/2). Please upload and verify your CNIC Front to go online and accept rides.'
-                          : 'For passenger and captain safety across Pakistan, every driver must verify their NADRA 13-digit CNIC before going online or bidding on rides.',
+                          : 'For passenger and captain safety across Pakistan, verify your NADRA CNIC once—you will never be asked again before going online.',
               style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.82),
                 fontSize: 13.5,
@@ -111,20 +131,20 @@ class CnicRequiredDialog extends StatelessWidget {
             const SizedBox(height: 16),
             const _StepRow(
               step: '1',
-              title: 'Enter 13-Digit CNIC',
-              subtitle: 'Auto-formatted NADRA ID & full name',
+              title: 'Upload Clear Front & Back',
+              subtitle: 'Original physical NADRA card, no glare or blur',
             ),
             const SizedBox(height: 10),
             const _StepRow(
               step: '2',
-              title: 'Upload Clear Front & Back',
-              subtitle: 'Original physical card, no glare or blur',
+              title: 'Instant AI Extraction',
+              subtitle: '13-digit CNIC & details fetched in seconds',
             ),
             const SizedBox(height: 10),
             const _StepRow(
               step: '3',
-              title: 'Instant AI Verification',
-              subtitle: 'Verified in seconds so you can go online',
+              title: 'Verified Once & Unlocked',
+              subtitle: 'Go online anytime without repeating this step',
             ),
           ],
         ),

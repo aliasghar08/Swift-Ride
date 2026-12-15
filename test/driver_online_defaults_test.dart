@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:swiftride/domain/models/driver_document_model.dart';
 import 'package:swiftride/domain/models/driver_profile_model.dart';
 import 'package:swiftride/domain/models/vehicle_info_model.dart';
 import 'package:swiftride/presentation/driver/widgets/driver_status_credibility_dialog.dart';
@@ -390,6 +391,48 @@ void main() {
       );
       expect(daysError, contains('Driving License'));
       expect(driverProv.isOnline, isFalse);
+    });
+
+    test('checkAndAutoGoOnline and toggleOnline succeed when CNIC_FRONT + CNIC_BACK are verified even if isVerified is false', () async {
+      final viewModel = DriverViewModel();
+      final driverProv = DriverProvider(firestoreService: FakeFirestoreDriverService());
+      final locProv = LocationProvider();
+
+      driverProv.setDriverProfileForTesting(
+        DriverProfile.empty(userId: 'd_cnic_only_auto').copyWith(
+          isVerified: false,
+          cnicStatus: 'pending',
+          licenseStatus: 'unverified',
+          vehicle: const VehicleInfo(
+            make: 'Honda',
+            model: 'City',
+            year: 2021,
+            plate: 'LEA-21-1234',
+            color: 'Silver',
+          ),
+        ),
+      );
+      driverProv.setDocumentsForTesting([
+        const DriverDocumentModel(
+          id: 'CNIC_FRONT',
+          type: DriverDocumentType.cnicFront,
+          status: DocVerificationStatus.verified,
+        ),
+        const DriverDocumentModel(
+          id: 'CNIC_BACK',
+          type: DriverDocumentType.cnicBack,
+          status: DocVerificationStatus.verified,
+        ),
+      ]);
+
+      expect(driverProv.isCnicVerified, isTrue);
+      expect(driverProv.driverProfile.isVerified, isFalse);
+
+      await viewModel.checkAndAutoGoOnline(
+        driverProv: driverProv,
+        locProv: locProv,
+      );
+      expect(driverProv.isOnline, isTrue);
     });
   });
 }

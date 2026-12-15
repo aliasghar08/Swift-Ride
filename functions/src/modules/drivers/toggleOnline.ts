@@ -80,7 +80,7 @@ export const toggleOnline = onCall(
     }
 
     const isVerified = driverData?.isVerified === true;
-    let isCnicVerified = driverData?.cnicStatus === 'verified';
+    let isCnicVerified = driverData?.cnicStatus === 'verified' || isVerified;
     if (!isCnicVerified && data.isOnline) {
       const [frontSnap, backSnap] = await Promise.all([
         driverRef.collection('documents').doc('CNIC_FRONT').get(),

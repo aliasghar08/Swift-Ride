@@ -191,10 +191,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     LocationProvider locProv,
   ) async {
     final driver = driverProv.driverProfile;
-    if (AppConstants.kRequireDriverVerification) {
-      final isVerified = (driver.cnicStatus == 'verified' && driver.isVerified) ||
-          driverProv.hasPassedAiVerification;
-      if (!isVerified) return;
+    if ((AppConstants.kRequireDriverVerification || kRequireCnicToGoOnline) &&
+        !driverProv.isCnicVerified) {
+      return;
     }
     if (!driver.vehicle.isConfigured) return;
 
@@ -1418,15 +1417,12 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                             return;
                                           }
                                         } else {
-                                          if (AppConstants.kRequireDriverVerification &&
-                                              (!driverProv.isCnicVerified ||
-                                                  (!driver.isVerified &&
-                                                      !driverProv.hasPassedAiVerification))) {
+                                          if ((AppConstants.kRequireDriverVerification ||
+                                                  kRequireCnicToGoOnline) &&
+                                              !driverProv.isCnicVerified) {
                                             await CnicRequiredDialog.show(
                                               context,
-                                              cnicStatus: driverProv.isCnicVerified
-                                                  ? 'verified'
-                                                  : driver.cnicStatus,
+                                              cnicStatus: driver.cnicStatus,
                                               cnicFrontVerified:
                                                   driverProv.isCnicFrontVerified,
                                               cnicBackVerified:

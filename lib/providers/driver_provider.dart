@@ -10,20 +10,26 @@ import '../domain/models/vehicle_info_model.dart';
 import '../services/driver_service.dart';
 import '../services/firestore/firestore_driver_service.dart';
 import '../services/location_service.dart';
+import '../services/native/native_storage_service.dart';
 
 /// Zero-dependency Driver Provider managing driver state, online availability,
 /// and earnings from rides (with 98% driver pass-through after 2% platform commission).
 class DriverProvider extends ChangeNotifier {
   final DriverService _driverService;
   final FirestoreDriverService _firestoreService;
+  final NativeStorageService _storageService;
   DriverProfile _driverProfile;
+  bool _cachedCnicVerifiedOnce = false;
+  String? _cachedCnicVerifiedUid;
 
   DriverProvider({
     DriverService? driverService,
     FirestoreDriverService? firestoreService,
+    NativeStorageService? storageService,
     DriverProfile? initialProfile,
   })  : _driverService = driverService ?? DriverService(),
         _firestoreService = firestoreService ?? FirestoreDriverService(),
+        _storageService = storageService ?? NativeStorageService(),
         // Starts empty. This used to be seeded with a fabricated driver
         // ("driver_marcus_202", plate 7XYZ890, 318 rides, PKR 4,250 earned), so
         // the cockpit displayed invented earnings a driver could try to withdraw.
@@ -55,9 +61,11 @@ class DriverProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
+      await _hydrateCnicVerifiedOnceCache(userId);
       final loaded = await _firestoreService.getDriverProfile(userId);
       if (loaded != null) {
         _driverProfile = loaded;
+        _persistCnicVerifiedOnceIfNeeded();
       } else {
         // No driver record yet: keep the real identity but claim nothing else.
         _driverProfile = DriverProfile.empty(userId: userId);
@@ -302,7 +310,41 @@ class DriverProvider extends ChangeNotifier {
 
   bool get isCnicVerified =>
       (cnicFrontVerified && cnicBackVerified) ||
-      _driverProfile.cnicStatus == 'verified';
+      _driverProfile.cnicStatus == 'verified' ||
+      _driverProfile.isVerified ||
+      (_cachedCnicVerifiedOnce &&
+          _cachedCnicVerifiedUid == _driverProfile.userId &&
+          _driverProfile.userId.isNotEmpty);
+
+  Future<void> _hydrateCnicVerifiedOnceCache(String uid) async {
+    if (uid.isEmpty) return;
+    try {
+      final cached = await _storageService.getBool('cnic_verified_once_$uid');
+      if (cached == true &&
+          (_cachedCnicVerifiedUid != uid || !_cachedCnicVerifiedOnce)) {
+        _cachedCnicVerifiedUid = uid;
+        _cachedCnicVerifiedOnce = true;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  void _persistCnicVerifiedOnceIfNeeded() {
+    final uid = _driverProfile.userId;
+    if (uid.isEmpty) return;
+    final verified = (cnicFrontVerified && cnicBackVerified) ||
+        _driverProfile.cnicStatus == 'verified' ||
+        _driverProfile.isVerified;
+    if (verified) {
+      _cachedCnicVerifiedUid = uid;
+      _cachedCnicVerifiedOnce = true;
+      unawaited(
+        _storageService
+            .setBool('cnic_verified_once_$uid', true)
+            .catchError((Object _) => false),
+      );
+    }
+  }
 
   bool get isLicenseVerified =>
       drivingLicenseDoc?.isVerified == true ||
@@ -468,6 +510,7 @@ class DriverProvider extends ChangeNotifier {
           cnicBackStatus: 'VERIFIED',
         );
       }
+      _persistCnicVerifiedOnceIfNeeded();
       notifyListeners();
     });
 
@@ -516,6 +559,7 @@ class DriverProvider extends ChangeNotifier {
       } else {
         _driverProfile = profile;
       }
+      _persistCnicVerifiedOnceIfNeeded();
       notifyListeners();
     });
   }
@@ -620,6 +664,7 @@ class DriverProvider extends ChangeNotifier {
             : _driverProfile.licenseNumber,
         isVerified: hasPassedAiVerification || _driverProfile.isVerified,
       );
+      _persistCnicVerifiedOnceIfNeeded();
 
       // If this was a vehicle photo, also update local vehicle state
       final resolvedUrl = doc.downloadUrl ?? downloadUrl;

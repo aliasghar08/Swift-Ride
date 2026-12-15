@@ -15,6 +15,7 @@ import 'package:swiftride/domain/models/user_role.dart';
 import 'package:swiftride/domain/models/vehicle_info_model.dart';
 import 'package:swiftride/presentation/common/feedback_issue_sheet.dart';
 import 'package:swiftride/presentation/driver/driver_verification_screen.dart';
+import 'package:swiftride/presentation/driver/widgets/cnic_required_dialog.dart';
 import 'package:swiftride/providers/admin_provider.dart';
 import 'package:swiftride/providers/auth_provider.dart';
 import 'package:swiftride/providers/driver_provider.dart';
@@ -1053,6 +1054,70 @@ void main() {
         find.text('2/2 CNIC Verified • Ready to Go Online'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('CnicRequiredDialog renders one-time upload-first copy and is a no-op when isCnicVerified is true', (tester) async {
+      final unverifiedProv = DriverProvider(
+        initialProfile: DriverProfile.empty(userId: 'cap_unverified_1'),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CustomChangeNotifierProvider<DriverProvider>(
+            notifier: unverifiedProv,
+            child: Scaffold(
+              body: Builder(
+                builder: (ctx) => ElevatedButton(
+                  onPressed: () {
+                    CnicRequiredDialog.show(
+                      ctx,
+                      cnicStatus: 'unverified',
+                      onVerifyNow: () {},
+                    );
+                  },
+                  child: const Text('Show CNIC Dialog'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Show CNIC Dialog'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('One-Time CNIC Verification'), findsOneWidget);
+      expect(find.text('Upload Clear Front & Back'), findsOneWidget);
+      expect(find.text('Instant AI Extraction'), findsOneWidget);
+      expect(find.text('Verified Once & Unlocked'), findsOneWidget);
+      expect(find.text('Enter 13-Digit CNIC'), findsNothing);
+
+      // Dismiss dialog
+      await tester.tap(find.text('Later'));
+      await tester.pumpAndSettle();
+
+      // Now verify CNIC (Front + Back) while isVerified remains false
+      unverifiedProv.setDocumentsForTesting([
+        const DriverDocumentModel(
+          id: 'CNIC_FRONT',
+          type: DriverDocumentType.cnicFront,
+          status: DocVerificationStatus.verified,
+        ),
+        const DriverDocumentModel(
+          id: 'CNIC_BACK',
+          type: DriverDocumentType.cnicBack,
+          status: DocVerificationStatus.verified,
+        ),
+      ]);
+      expect(unverifiedProv.isCnicVerified, isTrue);
+      expect(unverifiedProv.driverProfile.isVerified, isFalse);
+
+      // Calling CnicRequiredDialog.show should be a safe no-op
+      await tester.tap(find.text('Show CNIC Dialog'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('One-Time CNIC Verification'), findsNothing);
+      expect(find.text('Upload Clear Front & Back'), findsNothing);
     });
   });
 }

@@ -181,6 +181,29 @@ class DriverProvider extends ChangeNotifier {
     return true;
   }
 
+  /// Updates Swift Cargo preferences (`acceptsCargo`, `hasDeliveryRack`) and syncs to Firestore.
+  Future<bool> updateCargoSettings({
+    bool? acceptsCargo,
+    bool? hasDeliveryRack,
+  }) async {
+    final nextProfile = _driverProfile.copyWith(
+      acceptsCargo: acceptsCargo ?? _driverProfile.acceptsCargo,
+      hasDeliveryRack: hasDeliveryRack ?? _driverProfile.hasDeliveryRack,
+      maxCargoWeightKg: null,
+    );
+    _driverProfile = nextProfile;
+    notifyListeners();
+
+    if (_driverProfile.userId.isNotEmpty) {
+      try {
+        await _firestoreService.saveDriverProfile(_driverProfile);
+      } catch (e) {
+        debugPrint('[DriverProvider] updateCargoSettings notice: $e');
+      }
+    }
+    return true;
+  }
+
   String? _availabilityError;
   String? get availabilityError => _availabilityError;
 

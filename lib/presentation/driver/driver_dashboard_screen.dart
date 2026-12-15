@@ -249,6 +249,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
                           ),
                         ),
                       ),
+                      SizedBox(height: layout.scale(10)),
+
+                      // Swift Cargo Settings Card
+                      _buildCargoSettingsCard(context, layout, driverProv),
                       const NativeAdCardWidget(
                         templateType: TemplateType.medium,
                         debugSource: 'driver_dashboard',
@@ -318,6 +322,124 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildCargoSettingsCard(
+    BuildContext context,
+    ResponsiveLayoutHelper layout,
+    DriverProvider driverProv,
+  ) {
+    final c = AppColors.of(context);
+    final driver = driverProv.driverProfile;
+    final isBike = driver.vehicleCategory == 'BIKE';
+    final maxKg = driver.effectiveMaxCargoWeightKg.toStringAsFixed(0);
+
+    return Material(
+      key: const Key('driver_cargo_settings_card'),
+      color: c.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: c.border),
+      ),
+      child: Padding(
+        padding: EdgeInsets.all(layout.scale(14)),
+        child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: AppTheme.amberWarning.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.local_shipping_rounded,
+                  color: AppTheme.amberWarning,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Swift Cargo Settings',
+                  style: TextStyle(
+                    fontSize: layout.fontSize(14.5),
+                    fontWeight: FontWeight.w800,
+                    color: c.textPrimary,
+                  ),
+                ),
+              ),
+              Container(
+                key: const Key('cargo_weight_limit_pill'),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppTheme.amberWarning.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  'Max $maxKg kg',
+                  style: const TextStyle(
+                    color: AppTheme.amberWarning,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile.adaptive(
+            key: const Key('accept_cargo_switch'),
+            contentPadding: EdgeInsets.zero,
+            value: driver.acceptsCargo,
+            activeThumbColor: AppTheme.emeraldGreen,
+            title: Text(
+              'Accept Cargo Deliveries',
+              style: TextStyle(
+                fontSize: layout.fontSize(13),
+                fontWeight: FontWeight.w600,
+                color: c.textPrimary,
+              ),
+            ),
+            subtitle: Text(
+              'Receive parcel requests up to $maxKg kg on your radar',
+              style: TextStyle(
+                fontSize: layout.fontSize(11.5),
+                color: c.textSecondary,
+              ),
+            ),
+            onChanged: (val) => driverProv.updateCargoSettings(acceptsCargo: val),
+          ),
+          if (isBike)
+            SwitchListTile.adaptive(
+              key: const Key('delivery_rack_switch'),
+              contentPadding: EdgeInsets.zero,
+              value: driver.hasDeliveryRack,
+              activeThumbColor: AppTheme.amberWarning,
+              title: Text(
+                'Rear Delivery Rack Installed',
+                style: TextStyle(
+                  fontSize: layout.fontSize(13),
+                  fontWeight: FontWeight.w600,
+                  color: c.textPrimary,
+                ),
+              ),
+              subtitle: Text(
+                'Unlocks 15 kg bike cargo limit (10 kg without rack)',
+                style: TextStyle(
+                  fontSize: layout.fontSize(11.5),
+                  color: c.textSecondary,
+                ),
+              ),
+              onChanged: (val) => driverProv.updateCargoSettings(hasDeliveryRack: val),
+            ),
+        ],
+      ),
       ),
     );
   }

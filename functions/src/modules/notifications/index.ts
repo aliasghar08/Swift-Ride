@@ -126,13 +126,18 @@ export async function notifyDriversOfRide(
   pickupAddress: string,
   offeredFare: number,
   bookedSeats: number = 1,
-  totalSeats: number = 4
+  totalSeats: number = 4,
+  cargoMeta?: { weightKg: number; sizePreset?: string; isFragile?: boolean }
 ): Promise<void> {
   const emptySeats = Math.max(0, totalSeats - bookedSeats);
-  if (emptySeats <= 0) return;
+  if (!cargoMeta && emptySeats <= 0) return;
 
-  const title = 'New SwiftRide Request Nearby!';
-  const body = `Fare offer: $${offeredFare.toFixed(2)} - Pickup: ${pickupAddress} (${emptySeats} seat${emptySeats === 1 ? '' : 's'} available)`;
+  const title = cargoMeta
+    ? `New Cargo • ${cargoMeta.weightKg} kg`
+    : 'New SwiftRide Request Nearby!';
+  const body = cargoMeta
+    ? `Fare offer: PKR ${offeredFare.toFixed(0)} - Pickup: ${pickupAddress}${cargoMeta.sizePreset ? ` (${cargoMeta.sizePreset})` : ''}`
+    : `Fare offer: $${offeredFare.toFixed(2)} - Pickup: ${pickupAddress} (${emptySeats} seat${emptySeats === 1 ? '' : 's'} available)`;
 
   const payload: SwiftRidePushPayload = {
     title,
@@ -144,6 +149,12 @@ export async function notifyDriversOfRide(
       bookedSeats: bookedSeats.toString(),
       totalSeats: totalSeats.toString(),
       emptySeats: emptySeats.toString(),
+      ...(cargoMeta
+        ? {
+            bookingType: 'cargo',
+            weightKg: cargoMeta.weightKg.toString(),
+          }
+        : {}),
     },
   };
 

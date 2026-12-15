@@ -68,9 +68,28 @@ export const onRideCreated = onDocumentCreated(
               }
             }
 
-            // Vehicle compatibility matching:
             const reqType = (rideData.vehicleType || '').toLowerCase();
             const dVehicleType = (dData.vehicleType || dData.vehicle?.type || '').toLowerCase();
+
+            // Cargo eligibility matching (acceptsCargo, maxCargoWeightKg, TRUNK_BOX gate)
+            if (rideData.bookingType === 'cargo') {
+              if (dData.acceptsCargo === false) continue;
+              const cargoWeight = Number(rideData.cargoDetails?.weightKg ?? 0);
+              const sizePreset = String(rideData.cargoDetails?.sizePreset || 'SHOEBOX');
+              const isBike = dVehicleType.includes('bike');
+              if (sizePreset === 'TRUNK_BOX' && isBike) continue;
+              const rawMax = Number(dData.maxCargoWeightKg);
+              const hasRack = dData.hasDeliveryRack === true;
+              const driverMaxWeight =
+                Number.isFinite(rawMax) && rawMax > 0
+                  ? Math.min(rawMax, 25)
+                  : isBike
+                    ? (hasRack ? 15 : 10)
+                    : 25;
+              if (cargoWeight <= 0 || cargoWeight > driverMaxWeight) continue;
+            }
+
+            // Vehicle compatibility matching:
 
             const isRideSevenSeater =
               reqType === 'sevenseater' ||
@@ -151,13 +170,23 @@ export const onRideCreated = onDocumentCreated(
       ? `${rideData.pickup.address} (${stopsCount} stop${stopsCount > 1 ? 's' : ''})`
       : rideData.pickup.address;
 
+    const cargoMeta =
+      rideData.bookingType === 'cargo' && rideData.cargoDetails
+        ? {
+            weightKg: Number(rideData.cargoDetails.weightKg ?? 1),
+            sizePreset: rideData.cargoDetails.sizePreset as string | undefined,
+            isFragile: rideData.cargoDetails.isFragile === true,
+          }
+        : undefined;
+
     await notifyDriversOfRide(
       topDriverIds,
       rideId,
       pickupSummary,
       rideData.offeredFare,
       bookedSeats,
-      totalSeats
+      totalSeats,
+      cargoMeta
     );
 
     console.log(

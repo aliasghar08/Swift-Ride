@@ -2,14 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swiftride/ai/ml/pricing_ml_service.dart';
 import 'package:swiftride/ai/presentation/providers/ai_chat_provider.dart';
+import 'package:swiftride/core/provider/custom_provider.dart';
 import 'package:swiftride/domain/models/cargo_batch_model.dart';
 import 'package:swiftride/domain/models/cargo_details_model.dart';
 import 'package:swiftride/domain/models/driver_profile_model.dart';
 import 'package:swiftride/domain/models/location_point_model.dart';
 import 'package:swiftride/domain/models/ride_model.dart';
+import 'package:swiftride/domain/models/user_model.dart';
+import 'package:swiftride/domain/models/user_role.dart';
 import 'package:swiftride/domain/models/vehicle_info_model.dart';
 import 'package:swiftride/domain/models/vehicle_type.dart';
+import 'package:swiftride/presentation/driver/driver_dashboard_screen.dart';
 import 'package:swiftride/presentation/rider/widgets/cargo_details_sheet.dart';
+import 'package:swiftride/providers/auth_provider.dart';
+import 'package:swiftride/providers/driver_provider.dart';
 import 'package:swiftride/providers/ride_provider.dart';
 
 void main() {
@@ -374,6 +380,56 @@ void main() {
       }
       expect(batch.nextPendingWaypoint, isNull);
       expect(batch.waypoints.every((w) => w.completed), isTrue);
+    });
+
+    testWidgets('DriverDashboardScreen renders Swift Cargo Settings and toggles 10kg/15kg rack cap', (tester) async {
+      final authProv = AuthProvider(
+        initialUser: AppUser(
+          id: 'cap_dash_1',
+          phone: '+923001234567',
+          fullName: 'Bike Captain',
+          role: UserRole.driver,
+          createdAt: DateTime.now(),
+        ),
+        initialRole: UserRole.driver,
+      );
+      final driverProv = DriverProvider(
+        initialProfile: DriverProfile.empty(userId: 'cap_dash_1').copyWith(
+          vehicle: const VehicleInfo(
+            make: 'Honda',
+            model: 'CG 125',
+            year: 2023,
+            plate: 'FD-125',
+            color: 'Black',
+            type: 'bike',
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CustomChangeNotifierProvider<AuthProvider>(
+            notifier: authProv,
+            child: CustomChangeNotifierProvider<DriverProvider>(
+              notifier: driverProv,
+              child: const DriverDashboardScreen(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Swift Cargo Settings'), findsOneWidget);
+      expect(find.text('Max 10 kg'), findsOneWidget);
+      expect(find.text('Rear Delivery Rack Installed'), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(const Key('delivery_rack_switch')));
+      await tester.tap(find.byKey(const Key('delivery_rack_switch')));
+      await tester.pumpAndSettle();
+
+      expect(driverProv.driverProfile.hasDeliveryRack, isTrue);
+      expect(driverProv.driverProfile.effectiveMaxCargoWeightKg, 15.0);
+      expect(find.text('Max 15 kg'), findsOneWidget);
     });
   });
 }

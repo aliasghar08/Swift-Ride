@@ -45,6 +45,14 @@
     ],
     "rewrites": [
       {
+        "source": "/track",
+        "destination": "/track/index.html"
+      },
+      {
+        "source": "/track/**",
+        "destination": "/track/index.html"
+      },
+      {
         "source": "/join",
         "destination": "/join/index.html"
       },

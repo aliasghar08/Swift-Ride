@@ -3382,8 +3382,10 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                                       ride.cargoDetails!.pickupPin ?? ride.pin;
                                   final deliveryOtp =
                                       ride.cargoDetails!.deliveryOtp ?? '----';
+                                  final trackUrl = ride.publicTrackingUrl ??
+                                      'https://swift-ride-5ab75.web.app/track?token=${ride.id}';
                                   final summary =
-                                      'Swift Cargo (${ride.cargoDetails!.weightKg.toStringAsFixed(1)} kg ${ride.cargoDetails!.category}) • From ${ride.pickup.address} to ${ride.dropoff.address} • Pickup PIN: $pickupPin • Delivery OTP: $deliveryOtp';
+                                      'Swift Cargo (${ride.cargoDetails!.weightKg.toStringAsFixed(1)} kg ${ride.cargoDetails!.category}) • From ${ride.pickup.address} to ${ride.dropoff.address} • Pickup PIN: $pickupPin • Delivery OTP: $deliveryOtp • Live Track: $trackUrl';
                                   await Clipboard.setData(
                                     ClipboardData(text: summary),
                                   );
@@ -3913,10 +3915,11 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                         color: AppTheme.accentCyan,
                         tooltip: 'Share Trip',
                         onPressed: () async {
-                          final url = await _viewModel.generateShareLink(
-                            safetyProv: safetyProv,
-                            rideProv: rideProv,
-                          );
+                          final url = rideProv.currentRide?.publicTrackingUrl ??
+                              await _viewModel.generateShareLink(
+                                safetyProv: safetyProv,
+                                rideProv: rideProv,
+                              );
                           if (url != null) {
                             await Clipboard.setData(ClipboardData(text: url));
                           }

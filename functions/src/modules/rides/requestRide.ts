@@ -1,6 +1,7 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { FieldValue } from 'firebase-admin/firestore';
-import { db } from '../../config/firebase';
+import { randomBytes } from 'crypto';
+import { db, rtdb } from '../../config/firebase';
 import { APP_CONSTANTS, calculateSuggestedFare } from '../../config/constants';
 import { assertAuthenticated } from '../../middleware/auth';
 import { validateInput, GeoLocationSchema } from '../../middleware/validation';
@@ -128,6 +129,7 @@ export const requestRide = onCall(
     const effectiveBookedSeats =
       normalizedStops.length > 0 && maxCapacity >= 2 ? maxCapacity : bookedSeats;
 
+    const trackingToken = randomBytes(16).toString('hex');
     const rideRef = db.collection(APP_CONSTANTS.COLLECTIONS.RIDES).doc();
     const ridePayload = {
       riderId: caller.uid,
@@ -150,7 +152,8 @@ export const requestRide = onCall(
       paymentIntentId: null,
       paymentStatus: 'pending',
       safetyFlags: [],
-      shareToken: null,
+      shareToken: trackingToken,
+      trackingToken,
       pin,
       bookingType: data.bookingType,
       ...(data.bookingType === 'cargo' && data.cargoDetails
@@ -171,11 +174,36 @@ export const requestRide = onCall(
 
     await rideRef.set(ridePayload);
 
+    await rtdb
+      .ref(`public_tracking/${trackingToken}`)
+      .set({
+        status: 'REQUESTED',
+        bookingType: data.bookingType,
+        pickupAddress: data.pickup.address,
+        dropoffAddress: data.dropoff.address,
+        stops: normalizedStops.map((s) => ({
+          stopIndex: s.stopIndex,
+          address: s.location.address,
+          status: s.status,
+        })),
+        cargoSummary:
+          data.bookingType === 'cargo' && data.cargoDetails
+            ? `${data.cargoDetails.weightKg} kg • ${data.cargoDetails.category}${data.cargoDetails.isFragile ? ' (Fragile)' : ''}`
+            : null,
+        isBatched:
+          data.bookingType === 'cargo' &&
+          data.cargoDetails?.speedMode === 'ROUTE_SAVER_BATCH',
+        etaMinutes: Math.max(1, Math.round(data.durationMin)),
+        updatedAt: Date.now(),
+      })
+      .catch(() => {});
+
     return {
       success: true,
       rideId: rideRef.id,
       pin,
       deliveryOtp,
+      trackingToken,
       bookingType: data.bookingType,
       suggestedFare,
       offeredFare: data.offeredFare,

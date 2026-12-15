@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SwiftRide Live Tracking</title>
+  <style>
+    :root {
+      --bg: #070d19;
+      --surface: #111b2e;
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --cyan: #06b6d4;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #0f172a, var(--bg));
+      color: var(--text);
+      min-height: 100vh;
+      padding: 16px 16px 96px;
+    }
+    .container { max-width: 480px; margin: 0 auto; }
+    .header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 16px;
+    }
+    .brand { font-size: 18px; font-weight: 800; letter-spacing: -0.3px; }
+    .brand span { color: var(--cyan); }
+    .pill {
+      padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      background: rgba(6, 182, 212, 0.16); color: var(--cyan);
+      border: 1px solid rgba(6, 182, 212, 0.35);
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 18px; padding: 16px; margin-bottom: 12px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+    .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--muted); margin-bottom: 4px; }
+    .val { font-size: 14.5px; font-weight: 600; line-height: 1.4; }
+    .row { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+    .dot.pickup { background: var(--emerald); }
+    .dot.dropoff { background: var(--amber); }
+    .batch-banner {
+      display: none; margin-top: 12px; padding: 8px 12px; border-radius: 10px;
+      background: rgba(6, 182, 212, 0.14); color: var(--cyan); font-size: 12px; font-weight: 700;
+    }
+    .cargo-badge {
+      display: none; margin-top: 10px; padding: 6px 10px; border-radius: 8px;
+      background: rgba(245, 158, 11, 0.16); color: var(--amber); font-size: 12.5px; font-weight: 700;
+    }
+    .cta-bar {
+      position: fixed; left: 0; right: 0; bottom: 0;
+      background: rgba(15, 23, 42, 0.96); backdrop-filter: blur(12px);
+      border-top: 1px solid var(--border); padding: 12px 16px;
+    }
+    .cta-inner {
+      max-width: 480px; margin: 0 auto;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .cta-btn {
+      background: var(--emerald); color: #052e16; text-decoration: none;
+      font-weight: 800; font-size: 13px; padding: 10px 16px; border-radius: 10px;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="brand">Swift<span>Ride</span> Live</div>
+      <div id="statusPill" class="pill">CONNECTING...</div>
+    </div>
+
+    <div class="card">
+      <div class="label" id="modeLabel">Trip Progress</div>
+      <div class="val" id="etaText">Fetching live route telemetry...</div>
+      <div id="cargoBadge" class="cargo-badge"></div>
+      <div id="batchBanner" class="batch-banner">
+        Driver is completing 1 nearby stop along your route
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label">Route</div>
+      <div class="row">
+        <div class="dot pickup"></div>
+        <div class="val" id="pickupText">—</div>
+      </div>
+      <div id="stopsList"></div>
+      <div class="row">
+        <div class="dot dropoff"></div>
+        <div class="val" id="dropoffText">—</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label">Captain & Vehicle</div>
+      <div class="val" id="driverText">Waiting for captain assignment</div>
+      <div class="label" style="margin-top: 10px;">SwiftGuard Safety</div>
+      <div class="val" style="color: var(--emerald);">CNIC-Verified Captain • Live Telemetry Active</div>
+    </div>
+  </div>
+
+  <div class="cta-bar">
+    <div class="cta-inner">
+      <div>
+        <div style="font-weight:800;font-size:13.5px;">Book Rides & Cargo (≤ 25 kg)</div>
+        <div style="color:var(--muted);font-size:11.5px;">Use code FIRST50 or CAPTAIN0</div>
+      </div>
+      <a class="cta-btn" href="https://play.google.com/store/apps/details?id=com.dartnexuslab.swiftride" target="_blank" rel="noopener">Get App</a>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const token = (params.get('token') || '').trim();
+      const statusPill = document.getElementById('statusPill');
+      const modeLabel = document.getElementById('modeLabel');
+      const etaText = document.getElementById('etaText');
+      const cargoBadge = document.getElementById('cargoBadge');
+      const batchBanner = document.getElementById('batchBanner');
+      const pickupText = document.getElementById('pickupText');
+      const dropoffText = document.getElementById('dropoffText');
+      const stopsList = document.getElementById('stopsList');
+      const driverText = document.getElementById('driverText');
+
+      if (!token) {
+        statusPill.textContent = 'INVALID LINK';
+        etaText.textContent = 'Missing tracking token in URL.';
+        return;
+      }
+
+      const dbUrl = 'https://swift-ride-5ab75-default-rtdb.firebaseio.com/public_tracking/' + encodeURIComponent(token) + '.json';
+
+      function render(data) {
+        if (!data) {
+          statusPill.textContent = 'NOT FOUND';
+          etaText.textContent = 'This tracking link has expired or does not exist.';
+          return;
+        }
+        const status = String(data.status || 'REQUESTED').replace(/_/g, ' ');
+        statusPill.textContent = status;
+        const isCargo = data.bookingType === 'cargo';
+        modeLabel.textContent = isCargo ? 'Swift Cargo Live Delivery' : 'SwiftRide Live Trip';
+        etaText.textContent = data.etaMinutes ? ('Estimated time: ~' + data.etaMinutes + ' mins') : 'Live telemetry active';
+        pickupText.textContent = data.pickupAddress || '—';
+        dropoffText.textContent = data.dropoffAddress || '—';
+
+        if (isCargo && data.cargoSummary) {
+          cargoBadge.style.display = 'inline-block';
+          cargoBadge.textContent = 'CARGO • ' + data.cargoSummary;
+        }
+        batchBanner.style.display = data.isBatched ? 'block' : 'none';
+
+        stopsList.textContent = '';
+        if (Array.isArray(data.stops)) {
+          data.stops.forEach(function (s, i) {
+            const row = document.createElement('div');
+            row.className = 'row';
+            const txt = document.createElement('div');
+            txt.className = 'val';
+            txt.style.color = '#94a3b8';
+            txt.textContent = 'Stop ' + (i + 1) + ': ' + (s.address || '');
+            row.appendChild(txt);
+            stopsList.appendChild(row);
+          });
+        }
+
+        if (data.driverName) {
+          const vehicle = [data.vehicleModel, data.vehiclePlate].filter(Boolean).join(' • ');
+          driverText.textContent = vehicle ? (data.driverName + ' (' + vehicle + ')') : data.driverName;
+        }
+      }
+
+      async function poll() {
+        try {
+          const res = await fetch(dbUrl);
+          if (res.ok) render(await res.json());
+        } catch (_) {}
+      }
+
+      poll();
+      setInterval(poll, 5000);
+    })();
+  </script>
+</body>
+</html>

@@ -314,6 +314,7 @@ class RideModel {
   final String? paymentMethod;
   final List<String> safetyFlags;
   final String? shareToken;
+  final String? trackingToken;
   final String pin;
   final DateTime createdAt;
   final DateTime? completedAt;
@@ -342,6 +343,13 @@ class RideModel {
   final CargoDetails? cargoDetails;
 
   bool get isCargo => bookingType == 'cargo';
+  String? get effectiveTrackingToken =>
+      (trackingToken != null && trackingToken!.isNotEmpty)
+          ? trackingToken
+          : (shareToken != null && shareToken!.isNotEmpty ? shareToken : null);
+  String? get publicTrackingUrl => effectiveTrackingToken != null
+      ? 'https://swift-ride-5ab75.web.app/track?token=$effectiveTrackingToken'
+      : null;
 
   int get totalSeats => VehicleTypeX.fromString(vehicleType).seats;
   int get emptySeats => (remainingSeats > 0 ? remainingSeats : (totalSeats - bookedSeats)).clamp(0, totalSeats);
@@ -373,6 +381,7 @@ class RideModel {
     this.paymentMethod,
     this.safetyFlags = const [],
     this.shareToken,
+    this.trackingToken,
     required this.pin,
     required this.createdAt,
     this.completedAt,
@@ -424,6 +433,7 @@ class RideModel {
     String? paymentMethod,
     List<String>? safetyFlags,
     String? shareToken,
+    String? trackingToken,
     String? pin,
     DateTime? createdAt,
     DateTime? completedAt,
@@ -469,6 +479,7 @@ class RideModel {
       paymentMethod: paymentMethod ?? this.paymentMethod,
       safetyFlags: safetyFlags ?? this.safetyFlags,
       shareToken: shareToken ?? this.shareToken,
+      trackingToken: trackingToken ?? this.trackingToken,
       pin: pin ?? this.pin,
       createdAt: createdAt ?? this.createdAt,
       completedAt: completedAt ?? this.completedAt,
@@ -516,6 +527,7 @@ class RideModel {
         'paymentMethod': paymentMethod,
         'safetyFlags': safetyFlags,
         'shareToken': shareToken,
+        if (trackingToken != null) 'trackingToken': trackingToken,
         'pin': pin,
         'createdAt': createdAt.toIso8601String(),
         'completedAt': completedAt?.toIso8601String(),
@@ -621,6 +633,7 @@ class RideModel {
       paymentMethod: map['paymentMethod']?.toString(),
       safetyFlags: (map['safetyFlags'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
       shareToken: map['shareToken']?.toString(),
+      trackingToken: map['trackingToken']?.toString(),
       pin: map['pin']?.toString() ?? '1234',
       createdAt: _parseDateTime(map['createdAt']),
       completedAt: _parseNullableDateTime(map['completedAt']),

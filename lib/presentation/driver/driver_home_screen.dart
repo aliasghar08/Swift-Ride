@@ -58,6 +58,7 @@ import '../../domain/models/demand_hotspot_model.dart';
 import '../../services/firestore/firestore_ride_service.dart';
 import '../../domain/models/user_role.dart';
 import '../../services/ad_service.dart';
+import '../../services/driver_voice_offer_service.dart';
 import '../../services/native/native_storage_service.dart';
 import '../../services/push_notification_service.dart';
 import '../../services/ride_chat_service.dart';
@@ -1606,6 +1607,59 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                 physics: const BouncingScrollPhysics(),
                                 child: Row(
                                   children: [
+                                    // Hands-Free Roman Urdu Voice Alerts Pill
+                                    InkWell(
+                                      key: const Key('voice_alerts_pill'),
+                                      onTap: () async {
+                                        final next = !DriverVoiceOfferService.instance.isEnabled;
+                                        await DriverVoiceOfferService.instance.setEnabled(next);
+                                        if (mounted) setState(() {});
+                                      },
+                                      borderRadius: BorderRadius.circular(16),
+                                      child: Container(
+                                        margin: const EdgeInsets.only(right: 8),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 6,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: DriverVoiceOfferService.instance.isEnabled
+                                              ? AppTheme.emeraldGreen.withValues(alpha: 0.16)
+                                              : c.surfaceRaised,
+                                          borderRadius: BorderRadius.circular(16),
+                                          border: Border.all(
+                                            color: DriverVoiceOfferService.instance.isEnabled
+                                                ? AppTheme.emeraldGreen.withValues(alpha: 0.5)
+                                                : c.border,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              DriverVoiceOfferService.instance.isEnabled
+                                                  ? Icons.volume_up_rounded
+                                                  : Icons.volume_off_rounded,
+                                              size: 15,
+                                              color: DriverVoiceOfferService.instance.isEnabled
+                                                  ? AppTheme.emeraldGreen
+                                                  : c.textMuted,
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Text(
+                                              'Voice Alerts',
+                                              style: TextStyle(
+                                                fontSize: layout.fontSize(11.5),
+                                                fontWeight: FontWeight.w700,
+                                                color: DriverVoiceOfferService.instance.isEnabled
+                                                    ? AppTheme.emeraldGreen
+                                                    : c.textMuted,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
                                     // Active Vehicle Switcher Pill (My Garage)
                                     InkWell(
                                       onTap: () => VehicleGarageSheet.show(
@@ -2673,14 +2727,30 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
           // Trigger automated acceptance if requests arrive while active
           Builder(
             builder: (ctx) {
-              if (requests.isNotEmpty && _viewModel.autoAcceptMode != AutoAcceptMode.off) {
+              if (requests.isNotEmpty) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
-                  _viewModel.evaluateIncomingRidesForAutoAccept(
-                    requests: requests,
-                    rideProv: rideProv,
-                    driver: driverProv.driverProfile,
-                    driverName: authProv.currentUser.fullName,
+                  final first = requests.first;
+                  final vType = VehicleTypeX.fromString(driver.vehicle.type);
+                  final econ = TripEconomics.calculate(
+                    distanceKm: first.distanceKm,
+                    durationMin: first.durationMin,
+                    fare: first.offeredFare,
+                    vehicleType: vType,
+                    carModel: driver.vehicle.model,
+                    platformFeeRate: driverProv.effectivePlatformFeeRate,
                   );
+                  DriverVoiceOfferService.instance.announceOfferIfEligible(
+                    first,
+                    netProfitPkr: econ.driverNetProfit,
+                  );
+                  if (_viewModel.autoAcceptMode != AutoAcceptMode.off) {
+                    _viewModel.evaluateIncomingRidesForAutoAccept(
+                      requests: requests,
+                      rideProv: rideProv,
+                      driver: driverProv.driverProfile,
+                      driverName: authProv.currentUser.fullName,
+                    );
+                  }
                 });
               }
               return const SizedBox.shrink();

@@ -245,11 +245,21 @@ export const updateRideStatus = onCall(
 
     await rideRef.update(updates);
 
-    // Sync status to RTDB ride_tracking node
+    // Sync status to RTDB ride_tracking & public_tracking nodes
     await rtdb.ref(`${APP_CONSTANTS.RTDB_NODES.RIDE_TRACKING}/${data.rideId}`).update({
       status: data.status,
       timestamp: Date.now(),
     });
+    const publicToken = (rideData.trackingToken as string | undefined) || (rideData.shareToken as string | undefined);
+    if (publicToken) {
+      await rtdb
+        .ref(`public_tracking/${publicToken}`)
+        .update({
+          status: data.status,
+          updatedAt: Date.now(),
+        })
+        .catch(() => {});
+    }
 
     return {
       success: true,

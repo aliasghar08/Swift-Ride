@@ -1,5 +1,6 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { FieldValue } from 'firebase-admin/firestore';
+import { randomBytes } from 'crypto';
 import { db, rtdb } from '../../config/firebase';
 import { APP_CONSTANTS } from '../../config/constants';
 import { assertAuthenticated } from '../../middleware/auth';
@@ -60,12 +61,19 @@ export const acceptOffer = onCall(
         throw new HttpsError('failed-precondition', `Offer is already ${offerData.status}.`);
       }
 
+      const trackingToken =
+        (rideData.trackingToken as string | undefined) ||
+        (rideData.shareToken as string | undefined) ||
+        randomBytes(16).toString('hex');
+
       // 1. Update ride
       transaction.update(rideRef, {
         driverId: offerData.driverId,
         acceptedFare: offerData.counterFare,
         commissionAmount: Math.round(offerData.counterFare * APP_CONSTANTS.COMMISSION_RATE_YEAR_ONE * 10) / 10,
         status: 'ACCEPTED',
+        trackingToken,
+        shareToken: trackingToken,
         acceptedAt: FieldValue.serverTimestamp(),
       });
 
@@ -78,6 +86,11 @@ export const acceptOffer = onCall(
       return {
         driverId: offerData.driverId,
         acceptedFare: offerData.counterFare,
+        driverName: (offerData.driverName as string | undefined) || 'SwiftRide Captain',
+        vehicleModel: (offerData.vehicleModel as string | undefined) || '',
+        vehiclePlate: (offerData.vehiclePlate as string | undefined) || '',
+        trackingToken,
+        etaMinutes: Number(offerData.etaMinutes ?? 5),
       };
     });
 
@@ -96,7 +109,7 @@ export const acceptOffer = onCall(
     });
     await batch.commit();
 
-    // 4. Initialize RTDB tracking node
+    // 4. Initialize RTDB tracking node & public_tracking mirror
     await rtdb.ref(`${APP_CONSTANTS.RTDB_NODES.RIDE_TRACKING}/${rideId}`).set({
       driverId: result.driverId,
       status: 'ACCEPTED',
@@ -104,6 +117,18 @@ export const acceptOffer = onCall(
       heading: 0,
       speed: 0,
     });
+
+    await rtdb
+      .ref(`public_tracking/${result.trackingToken}`)
+      .update({
+        status: 'ACCEPTED',
+        driverName: result.driverName,
+        vehicleModel: result.vehicleModel,
+        vehiclePlate: result.vehiclePlate,
+        etaMinutes: result.etaMinutes,
+        updatedAt: Date.now(),
+      })
+      .catch(() => {});
 
     // 5. Notify winning driver that offer was accepted
     await sendPushToUser(result.driverId, {

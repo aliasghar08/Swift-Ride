@@ -13,6 +13,23 @@ import { computePoolLowerBoundKm } from '../utils/poolDpOptimizer';
 import { BinaryHeap } from '../utils/binaryHeap';
 import * as geofire from 'geofire-common';
 
+export function partitionPriorityFavoriteDrivers(
+  topDriverIds: string[],
+  favoriteDriverIds: string[]
+): { favoriteTopIds: string[]; regularTopIds: string[] } {
+  const favSet = new Set(favoriteDriverIds);
+  const favoriteTopIds: string[] = [];
+  const regularTopIds: string[] = [];
+  for (const id of topDriverIds) {
+    if (favSet.has(id)) {
+      favoriteTopIds.push(id);
+    } else {
+      regularTopIds.push(id);
+    }
+  }
+  return { favoriteTopIds, regularTopIds };
+}
+
 export const onRideCreated = onDocumentCreated(
   {
     document: `${APP_CONSTANTS.COLLECTIONS.RIDES}/{rideId}`,
@@ -216,11 +233,9 @@ export const onRideCreated = onDocumentCreated(
         }
       } catch (_) {}
     }
-    const favoriteTopIds = topDriverIds.filter((id) =>
-      favoriteDriverIds.includes(id)
-    );
-    const regularTopIds = topDriverIds.filter(
-      (id) => !favoriteDriverIds.includes(id)
+    const { favoriteTopIds, regularTopIds } = partitionPriorityFavoriteDrivers(
+      topDriverIds,
+      favoriteDriverIds
     );
 
     if (favoriteTopIds.length > 0) {

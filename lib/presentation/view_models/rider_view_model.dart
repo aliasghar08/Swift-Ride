@@ -9,6 +9,7 @@ import '../../services/native_map_service.dart';
 import '../../core/utils/distance_calculator.dart';
 import '../../domain/models/cargo_details_model.dart';
 import '../../domain/models/location_point_model.dart';
+import '../../domain/models/passenger_preferences_model.dart';
 import '../../domain/models/ride_model.dart';
 import '../../providers/ride_provider.dart';
 import '../../providers/safety_provider.dart';
@@ -92,6 +93,8 @@ class RiderViewModel extends ChangeNotifier {
   DateTime? _scheduledAt;
   String? _corridorTag;
   String? _pickupNote;
+  String? _prefilledCargoRecipientName;
+  String? _prefilledCargoRecipientPhone;
 
   String get bookingType => _bookingType;
   bool get isCargoMode => _bookingType == 'cargo';
@@ -100,6 +103,25 @@ class RiderViewModel extends ChangeNotifier {
   DateTime? get scheduledAt => _scheduledAt;
   String? get corridorTag => _corridorTag;
   String? get pickupNote => _pickupNote;
+  String? get prefilledCargoRecipientName => _prefilledCargoRecipientName;
+  String? get prefilledCargoRecipientPhone => _prefilledCargoRecipientPhone;
+
+  /// Applies a [SavedPlace] as destination (or pickup if [asPickup] is true),
+  /// pre-filling Cargo recipient details if present on the preset.
+  Future<void> applySavedPlace(SavedPlace place, {bool asPickup = false}) async {
+    _prefilledCargoRecipientName = place.defaultCargoRecipientName;
+    _prefilledCargoRecipientPhone = place.defaultCargoRecipientPhone;
+    final point = LocationPoint(
+      latitude: place.lat,
+      longitude: place.lng,
+      address: place.address,
+    );
+    if (asPickup) {
+      await setPickup(point);
+    } else {
+      await setDestination(point);
+    }
+  }
 
   void setPickupNote(String? note) {
     final trimmed = note?.trim();

@@ -65,6 +65,8 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
   String? _driverPhone;
   String? _driverName;
   String? _driverVehicle;
+  bool _driverIsVerified = false;
+  bool _dismissedRoutineCommute = false;
   String? _driverPhoneForDriverId;
   bool _isWomenRiderPromoDismissed = false;
 
@@ -289,6 +291,9 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
               : '';
           setState(() {
             _driverVehicle = summary.isEmpty ? null : '$summary$plate$rating';
+            _driverIsVerified =
+                profile.isVerified ||
+                profile.cnicStatus.toLowerCase() == 'verified';
           });
         })
         .catchError((Object e) {
@@ -2424,6 +2429,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   ),
                 ],
               ),
+              _buildRoutineCommuteBanner(layout),
               Builder(
                 builder: (context) {
                   final uid = CustomChangeNotifierProvider.of<AuthProvider>(context).currentUser.id;
@@ -2461,14 +2467,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                                       .where((p) => p.label == label)
                                       .toList();
                                   if (match.isNotEmpty) {
-                                    final p = match.first;
-                                    _viewModel.setDestination(
-                                      LocationPoint(
-                                        latitude: p.lat,
-                                        longitude: p.lng,
-                                        address: p.address,
-                                      ),
-                                    );
+                                    _viewModel.applySavedPlace(match.first);
                                   } else if (_viewModel.dropoffLocation != null) {
                                     final d = _viewModel.dropoffLocation!;
                                     PassengerPreferencesService.instance.savePlace(
@@ -2494,6 +2493,46 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                                 },
                               ),
                             ),
+                          ActionChip(
+                            key: const Key('save_place_chip'),
+                            visualDensity: VisualDensity.compact,
+                            avatar: const Icon(
+                              Icons.add_location_alt_rounded,
+                              size: 14,
+                              color: AppTheme.emeraldGreen,
+                            ),
+                            label: Text(
+                              '+ Save Place',
+                              style: TextStyle(
+                                fontSize: layout.fontSize(11),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            onPressed: () {
+                              final d = _viewModel.dropoffLocation;
+                              if (d == null) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Select a destination first to save it as a place.'),
+                                  ),
+                                );
+                                return;
+                              }
+                              PassengerPreferencesService.instance.savePlace(
+                                uid,
+                                SavedPlace(
+                                  id: 'place_${DateTime.now().millisecondsSinceEpoch}',
+                                  label: 'Custom',
+                                  address: d.address,
+                                  lat: d.latitude,
+                                  lng: d.longitude,
+                                ),
+                              );
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Saved place: ${d.address}')),
+                              );
+                            },
+                          ),
                         ],
                       ),
                     ),
@@ -3413,6 +3452,77 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                 ),
               ],
             );
+  }
+
+  Widget _buildRoutineCommuteBanner(ResponsiveLayoutHelper layout) {
+    if (_dismissedRoutineCommute || _viewModel.dropoffLocation != null) {
+      return const SizedBox.shrink();
+    }
+    final rideProv = CustomChangeNotifierProvider.maybeOf<RideProvider>(context);
+    final locProv = CustomChangeNotifierProvider.maybeOf<LocationProvider>(context);
+    if (rideProv == null) return const SizedBox.shrink();
+    final suggestion = PassengerPreferencesService.detectRoutineCommute(
+      rideProv.rideHistory,
+    );
+    if (suggestion == null) return const SizedBox.shrink();
+    final sym = locProv?.activeRegion.currencySymbol ?? 'PKR';
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: AppTheme.primaryBlue.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: AppTheme.primaryBlue.withValues(alpha: 0.35),
+          ),
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.auto_awesome_rounded,
+              size: 16,
+              color: AppTheme.accentCyan,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Usual ride to ${suggestion.dropoffArea} (~$sym ${suggestion.estimatedFare})?',
+                style: TextStyle(
+                  fontSize: layout.fontSize(11.5),
+                  fontWeight: FontWeight.w700,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            TextButton(
+              onPressed: () {
+                HapticFeedback.selectionClick();
+                setState(() => _dismissedRoutineCommute = true);
+                _viewModel.setPickup(suggestion.pickupLocation);
+                _viewModel.setDestination(suggestion.dropoffLocation);
+              },
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                minimumSize: const Size(0, 28),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text(
+                'Fill Route',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+            IconButton(
+              onPressed: () => setState(() => _dismissedRoutineCommute = true),
+              icon: const Icon(Icons.close_rounded, size: 16),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+              tooltip: 'Dismiss',
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildLiveMatchGauge(ResponsiveLayoutHelper layout) {
@@ -4345,6 +4455,41 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   ],
                 ),
               ),
+              if (ride.driverId != null &&
+                  ride.driverId!.isNotEmpty &&
+                  _driverIsVerified) ...[
+                SizedBox(height: layout.scale(10)),
+                Builder(
+                  builder: (ctx) {
+                    final uid =
+                        CustomChangeNotifierProvider.of<AuthProvider>(ctx)
+                            .currentUser
+                            .id;
+                    final isFav = PassengerPreferencesService.instance
+                        .preferencesFor(uid)
+                        .isFavoriteDriver(ride.driverId);
+                    return OutlinedButton.icon(
+                      key: const Key('save_favorite_captain_toggle'),
+                      onPressed: () async {
+                        HapticFeedback.selectionClick();
+                        await PassengerPreferencesService.instance
+                            .toggleFavoriteDriver(uid, ride.driverId!);
+                        if (mounted) setState(() {});
+                      },
+                      icon: Icon(
+                        isFav ? Icons.star_rounded : Icons.star_outline_rounded,
+                        color: const Color(0xFFF59E0B),
+                      ),
+                      label: Text(
+                        isFav
+                            ? 'Saved as Favorite Captain'
+                            : 'Save as Favorite Captain',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    );
+                  },
+                ),
+              ],
               SizedBox(height: layout.scale(14)),
               SizedBox(
                 height: layout.touchTarget(48),

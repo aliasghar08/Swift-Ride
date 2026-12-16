@@ -266,7 +266,12 @@ service cloud.firestore {
           (data.trustedContacts is list && data.trustedContacts.size() <= 5)) &&
         // Linked social auth providers list (max 5 providers)
         (!('linkedProviders' in data) ||
-          (data.linkedProviders is list && data.linkedProviders.size() <= 5));
+          (data.linkedProviders is list && data.linkedProviders.size() <= 5)) &&
+        // Saved places & favorite captains preferences
+        (!('savedPlaces' in data) ||
+          (data.savedPlaces is list && data.savedPlaces.size() <= 10)) &&
+        (!('favoriteDriverIds' in data) ||
+          (data.favoriteDriverIds is list && data.favoriteDriverIds.size() <= 20));
     }
 
     // Driver Validators
@@ -493,7 +498,7 @@ service cloud.firestore {
         (isAdmin() ||
          (isOwner(userId) &&
           isValidUser(request.resource.data) &&
-          areImmutableFieldsUnchanged(['createdAt', 'isGenderVerified', 'rating', 'totalRides']) &&
+          areImmutableFieldsUnchanged(['createdAt', 'isGenderVerified', 'rating', 'totalRides', 'cnicStatus', 'licenseStatus']) &&
           (request.resource.data.role == resource.data.role ||
            request.resource.data.role == 'both') &&
           // If gender is verified, client cannot change gender (it is locked)

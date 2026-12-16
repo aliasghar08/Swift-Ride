@@ -212,27 +212,15 @@ void main() {
       expect(doc.status, DocVerificationStatus.verified);
     });
 
-    test('Scenario D: Reviewer demo login (+923001234567) triggers demo fallback when currentUser is null', () async {
+    test('Scenario D: Unauthenticated session returns null without client demo bypass', () async {
       final fakeAuth = _FakeFirebaseAuth(initialUser: null);
-      final demoUser = _FakeUser(
-        uid: 'uid_demo_reviewer',
-        phoneNumber: '+923001234567',
-      );
-      var demoFallbackCalled = false;
 
       final resolved = await AuthService.ensureFirebaseUserForUpload(
         phoneNumber: '+923001234567',
         authOverride: fakeAuth,
-        demoSignInOverride: (phone) async {
-          demoFallbackCalled = true;
-          expect(phone, '+923001234567');
-          return demoUser;
-        },
       );
 
-      expect(demoFallbackCalled, isTrue);
-      expect(resolved?.uid, 'uid_demo_reviewer');
-      expect(demoUser.forceRefreshCalls, 1);
+      expect(resolved, isNull);
     });
 
     test('Scenario E: Expired ID token calls getIdToken(true) and falls back cleanly on transient network error if cached token exists', () async {

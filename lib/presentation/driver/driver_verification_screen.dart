@@ -851,7 +851,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen>
               validator: CnicValidator.validate,
               onChanged: (_) => setState(() => _editedCnicFields.add('cnicNumber')),
               decoration: const InputDecoration(
-                hintText: '33202-1234567-1',
+                hintText: 'XXXXX-XXXXXXX-X',
                 border: OutlineInputBorder(),
               ),
             ),

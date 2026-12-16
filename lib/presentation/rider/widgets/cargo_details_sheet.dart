@@ -474,7 +474,7 @@ class _CargoDetailsSheetState extends State<CargoDetailsSheet> {
                 controller: _recipientPhoneController,
                 keyboardType: TextInputType.phone,
                 style: const TextStyle(color: Colors.white),
-                decoration: _inputDeco('Recipient Phone * (+923001234567)'),
+                decoration: _inputDeco('Recipient Phone * (+92 3XX XXXXXXX)'),
                 validator: (v) =>
                     (v == null || v.trim().length < 7) ? 'Enter valid phone' : null,
               ),

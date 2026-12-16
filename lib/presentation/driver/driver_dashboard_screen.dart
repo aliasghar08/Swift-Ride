@@ -517,17 +517,17 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
       (
         id: 'jazzcash',
         label: 'JazzCash wallet',
-        hint: 'Mobile number, e.g. 03001234567',
+        hint: 'Mobile number, e.g. 03XX XXXXXXX',
       ),
       (
         id: 'easypaisa',
         label: 'Easypaisa wallet',
-        hint: 'Mobile number, e.g. 03451234567',
+        hint: 'Mobile number, e.g. 03XX XXXXXXX',
       ),
       (
         id: 'raast',
         label: 'Raast / bank transfer',
-        hint: 'IBAN, e.g. PK36SCBL0000001123456702',
+        hint: 'IBAN, e.g. PKXX XXXX XXXX XXXX',
       ),
       (
         id: 'manual',

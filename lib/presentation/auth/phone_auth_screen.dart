@@ -400,33 +400,15 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
     if (cleaned.startsWith('00')) {
       return '+${cleaned.substring(2)}';
     }
-    // Support US Reviewer Demo numbers (+1 555-010-0001 / +1 555-010-0002)
-    if (cleaned == '15550100001' || cleaned == '15550100002') {
-      return '+$cleaned';
-    }
-    if (cleaned == '5550100001' || cleaned == '5550100002') {
-      return '+1$cleaned';
-    }
     cleaned = PhoneNumberFormatter.clean(cleaned);
     return '+92$cleaned';
-  }
-
-  void _useTestNumber() {
-    if (kReleaseMode) return;
-    _suppressAutoLookup = true;
-    _phoneController.text = '3000000000';
-    _otpController.text = '123456';
-    _nameController.clear();
-    _emailController.clear();
-    _isProfileAutofilled = false;
-    _clearInlineError();
   }
 
   Future<void> _handleSendOtp() async {
     _clearInlineError();
     final rawPhone = _phoneController.text.trim();
     if (rawPhone.isEmpty) {
-      _setError('Please enter your mobile phone number (e.g. 300 1234567).');
+      _setError('Please enter your mobile phone number (e.g. 3XX XXXXXXX).');
       return;
     }
 
@@ -435,25 +417,16 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
     // E.164 verification: must be at least + followed by 11+ total digits (e.g. +92 + 10 digits or +1 + 10 digits)
     if (fullPhone.length < 12 || rawDigits.length < 11) {
       _setError(
-        'Please enter a valid 10-digit mobile number (e.g. 300 1234567).',
+        'Please enter a valid 10-digit mobile number (e.g. 3XX XXXXXXX).',
       );
       return;
     }
 
-    // Auto-bypass for store review sandbox, emulator test numbers, and automated test runners
+    // Auto-verify human check in headless unit/widget test environments only
     final isTestEnvironment = !kReleaseMode &&
         (WidgetsBinding.instance.runtimeType.toString().contains('Test') ||
             WidgetsBinding.instance.runtimeType.toString().contains('Automated'));
-    final isSandboxNumber = fullPhone == '+923001234567' ||
-        fullPhone == '+923001234568' ||
-        fullPhone == '+923000000000' ||
-        rawDigits == '923001234567' ||
-        rawDigits == '3001234567' ||
-        rawDigits == '923001234568' ||
-        rawDigits == '3001234568' ||
-        rawDigits == '923000000000' ||
-        rawDigits == '3000000000';
-    if ((isSandboxNumber || isTestEnvironment) && !_captchaController.isVerified) {
+    if (isTestEnvironment && !_captchaController.isVerified) {
       _captchaController.simulateVerification('hvt_test_bypass');
     }
 
@@ -583,9 +556,7 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
           return;
         }
 
-        if (fullPhone != '+923000000000') {
-          _otpController.clear();
-        }
+        _otpController.clear();
         setState(() {
           _currentStep = AuthStep.otp;
           _inlineError = null;
@@ -593,11 +564,6 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
         _startResendTimer();
         ScaffoldMessenger.of(context).clearSnackBars();
 
-        final isSimOrDemo =
-            !kReleaseMode &&
-            (vId.startsWith('sim_otp_') ||
-                vId.startsWith('reviewer_demo_') ||
-                fullPhone == '+923000000000');
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Row(
@@ -610,9 +576,7 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    isSimOrDemo
-                        ? 'Verification code sent to $fullPhone (Emulator code: 123456).'
-                        : '6-digit verification code sent via SMS to $fullPhone.',
+                    'Enter the 6-digit verification code sent to $fullPhone.',
                     style: const TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.w600,
@@ -649,7 +613,7 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
         });
         String friendlyError = err;
         if (err.contains('invalid-phone-number')) {
-          friendlyError = 'Invalid phone number format. Please enter a valid 10-digit number (e.g. 300 1234567).';
+          friendlyError = 'Invalid phone number format. Please enter a valid 10-digit number (e.g. 3XX XXXXXXX).';
         } else if (err.contains('39') ||
             err.contains('17499') ||
             err.contains('Error code:39') ||
@@ -803,24 +767,21 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
             children: [
               // Header & Branding
               Center(
-                child: GestureDetector(
-                  onLongPress: kReleaseMode ? null : _useTestNumber,
-                  child: Container(
-                    width: layout.scale(48),
-                    height: layout.scale(48),
-                    decoration: BoxDecoration(
-                      gradient: AppTheme.brandGradient,
-                      shape: BoxShape.circle,
-                      boxShadow: AppTheme.glowShadow(
-                        AppTheme.primaryBlue,
-                        blur: 14,
-                      ),
+                child: Container(
+                  width: layout.scale(48),
+                  height: layout.scale(48),
+                  decoration: BoxDecoration(
+                    gradient: AppTheme.brandGradient,
+                    shape: BoxShape.circle,
+                    boxShadow: AppTheme.glowShadow(
+                      AppTheme.primaryBlue,
+                      blur: 14,
                     ),
-                    child: const Icon(
-                      Icons.directions_car_filled,
-                      color: Colors.white,
-                      size: 26,
-                    ),
+                  ),
+                  child: const Icon(
+                    Icons.directions_car_filled,
+                    color: Colors.white,
+                    size: 26,
                   ),
                 ),
               ),
@@ -1250,7 +1211,7 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
                       letterSpacing: 1.0,
                     ),
                     decoration: InputDecoration(
-                      hintText: '300 1234567',
+                      hintText: '3XX XXXXXXX',
                       isDense: true,
                       filled: false,
                       fillColor: Colors.transparent,

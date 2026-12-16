@@ -1045,7 +1045,7 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
                   keyboardType: TextInputType.phone,
                   decoration: const InputDecoration(
                     labelText: 'Phone Number',
-                    hintText: '+923001234567',
+                    hintText: '+92 3XX XXXXXXX',
                     prefixIcon: Icon(Icons.phone_outlined),
                   ),
                 ),

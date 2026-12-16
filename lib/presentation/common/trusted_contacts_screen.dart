@@ -48,7 +48,7 @@ class _TrustedContactsScreenState extends State<TrustedContactsScreen> {
     final normalised = AppUser.normalizePhone(_phoneController.text);
 
     if (normalised == null) {
-      setState(() => _fieldError = 'Enter a valid phone number, e.g. +923001234567.');
+      setState(() => _fieldError = 'Enter a valid phone number, e.g. +92 3XX XXXXXXX.');
       return;
     }
     if (_contacts.contains(normalised)) {
@@ -203,7 +203,7 @@ class _TrustedContactsScreenState extends State<TrustedContactsScreen> {
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) => _addContact(),
                     decoration: InputDecoration(
-                      hintText: '+923001234567',
+                      hintText: '+92 3XX XXXXXXX',
                       errorText: _fieldError,
                     ),
                   ),

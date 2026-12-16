@@ -44,7 +44,7 @@ void main() {
 
       expect(sentVerificationId, isNotNull);
       expect(sentVerificationId, startsWith('mock_verification_id_'));
-      expect(sentResendToken, equals(123456));
+      expect(sentResendToken, isNull);
     });
 
     test('AuthService syncUserProfile creates and saves AppUser', () async {
@@ -249,7 +249,7 @@ void main() {
   });
 
   group('PhoneAuthScreen Widget Tests', () {
-    testWidgets('Renders phone authentication UI and autofills test number', (WidgetTester tester) async {
+    testWidgets('Renders phone authentication UI and completes clean OTP flow without test autofill', (WidgetTester tester) async {
       final auth = AuthProvider();
 
       await tester.pumpWidget(
@@ -265,16 +265,20 @@ void main() {
       expect(find.text('Enter Your Mobile Number'), findsOneWidget);
       expect(find.text('+92'), findsOneWidget);
       expect(find.text('Continue with Phone'), findsOneWidget);
-      // Verify AI Guest button has been removed
+      // Verify AI Guest button and demo hints are absent
       expect(find.text('Continue as AI Guest / Passenger'), findsNothing);
-      // Ensure visible test button is NOT present (secret/hidden for App Store & Play Store)
       expect(find.text('Fill Demo / Test Number (+92 300 0000000)'), findsNothing);
+      expect(find.textContaining('3001234567'), findsNothing);
+      expect(find.textContaining('123456'), findsNothing);
 
-      // Trigger secret developer long-press on branding logo
+      // Long-pressing logo must NOT autofill any test number
       await tester.longPress(find.byIcon(Icons.directions_car_filled));
       await tester.pumpAndSettle();
+      expect(find.text('3000000000'), findsNothing);
 
-      expect(find.text('3000000000'), findsOneWidget);
+      // Enter phone number manually
+      await tester.enterText(find.byType(TextField).first, '3087502250');
+      await tester.pump();
 
       // Tap Continue with Phone
       await tester.tap(find.text('Continue with Phone'));
@@ -286,7 +290,9 @@ void main() {
       expect(find.text('Verify & Login'), findsOneWidget);
       expect(find.textContaining('Resend Code in 00:'), findsOneWidget);
 
-      // Verify OTP and transition to Profile Setup
+      // Enter 6-digit OTP and verify transition to Profile Setup
+      await tester.enterText(find.byType(TextField).first, '654321');
+      await tester.pump();
       await tester.tap(find.text('Verify & Login'));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();

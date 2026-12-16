@@ -97,32 +97,18 @@ class AuthService {
     return user != null && !user.isAnonymous;
   }
 
-  /// Designated App Store Review & QA demo phone numbers that always accept OTP `123456`.
-  static const Set<String> reviewerDemoNumbers = {
-    '+923000000000',
-    '+923000000001',
-    '+923000000002',
-    '+923001234567',
-    '+923001234568',
-    '+15550100001',
-    '+15550100002',
-  };
-
   /// Ensures a live Firebase Auth user is hydrated and its ID token is force-refreshed
   /// before sensitive cloud operations (e.g. KYC Storage upload / `verifyDriverDocument`).
   ///
   /// 1. Awaits `authStateChanges().firstWhere((u) => u != null)` (up to 4s) if
   ///    `currentUser` is momentarily null during cold-start session restoration.
-  /// 2. If still null and [phoneNumber] is a reviewer/demo number, signs in via
-  ///    `signInDemoUser` (with email/password fallback).
-  /// 3. Logs a diagnostic if still null despite a cached [expectedUid].
-  /// 4. Force-refreshes the ID token (`getIdToken(true)`), falling back to a cached
+  /// 2. Logs a diagnostic if still null despite a cached [expectedUid].
+  /// 3. Force-refreshes the ID token (`getIdToken(true)`), falling back to a cached
   ///    non-expired token on transient network errors.
   static Future<User?> ensureFirebaseUserForUpload({
     String? phoneNumber,
     String? expectedUid,
     @visibleForTesting FirebaseAuth? authOverride,
-    @visibleForTesting Future<User?> Function(String phone)? demoSignInOverride,
   }) async {
     try {
       if (authOverride == null && Firebase.apps.isEmpty) return null;
@@ -139,30 +125,6 @@ class AuthService {
               );
         } catch (_) {
           user = auth.currentUser;
-        }
-      }
-
-      if (user == null &&
-          phoneNumber != null &&
-          phoneNumber.trim().isNotEmpty &&
-          isReviewerDemoNumber(phoneNumber)) {
-        if (demoSignInOverride != null) {
-          user = await demoSignInOverride(phoneNumber.trim());
-        } else {
-          try {
-            final res = await CloudFunctionsClient.instance.call<JsonMap>(
-              'signInDemoUser',
-              {'phoneNumber': phoneNumber.trim(), 'otp': '123456'},
-            );
-            final customToken = res['customToken'] as String?;
-            if (customToken != null && customToken.isNotEmpty) {
-              final cred = await auth.signInWithCustomToken(customToken);
-              user = cred.user;
-            }
-          } catch (e) {
-            debugPrint('[AuthService] signInDemoUser notice: $e');
-          }
-          user ??= auth.currentUser;
         }
       }
 
@@ -196,29 +158,6 @@ class AuthService {
     }
   }
 
-  /// Checks whether [phoneNumber] is a designated App Store Review / QA demo number.
-  static bool isReviewerDemoNumber(String phoneNumber) {
-    final digits = phoneNumber.replaceAll(RegExp(r'\D'), '');
-    if (digits.isEmpty) return false;
-    final normalized = '+$digits';
-    if (reviewerDemoNumbers.contains(normalized)) return true;
-    if (digits == '03000000000' ||
-        digits == '03000000001' ||
-        digits == '03000000002' ||
-        digits == '03001234567' ||
-        digits == '03001234568' ||
-        digits == '3000000000' ||
-        digits == '3000000001' ||
-        digits == '3000000002' ||
-        digits == '3001234567' ||
-        digits == '3001234568' ||
-        digits == '5550100001' ||
-        digits == '5550100002') {
-      return true;
-    }
-    return false;
-  }
-
   /// Dispatches an SMS verification code to [phoneNumber].
   Future<void> sendOtp({
     required String phoneNumber,
@@ -238,19 +177,7 @@ class AuthService {
       await Future.delayed(const Duration(milliseconds: 300));
       onCodeSent(
         'mock_verification_id_${DateTime.now().millisecondsSinceEpoch}',
-        123456,
-      );
-      return;
-    }
-
-    if (kDebugMode && isReviewerDemoNumber(phoneNumber)) {
-      debugPrint(
-        '[AuthService] Reviewer demo number detected ($phoneNumber): issuing instant OTP challenge.',
-      );
-      await Future.delayed(const Duration(milliseconds: 250));
-      onCodeSent(
-        'reviewer_demo_${DateTime.now().millisecondsSinceEpoch}',
-        123456,
+        null,
       );
       return;
     }
@@ -288,7 +215,7 @@ class AuthService {
           if (e.code == 'invalid-phone-number' ||
               e.code == 'missing-phone-number') {
             onError(
-              'The phone number format is invalid. Please enter a valid 10-digit number (e.g. 300 1234567).',
+              'The phone number format is invalid. Please enter a valid 10-digit number (e.g. 3XX XXXXXXX).',
             );
             return;
           }
@@ -298,16 +225,6 @@ class AuthService {
             onError(smsUnavailableMessage);
             return;
           }
-          if (kDebugMode && isReviewerDemoNumber(phoneNumber)) {
-            debugPrint(
-              '[AuthService] Demo fallback activated for $phoneNumber after [${e.code}]',
-            );
-            onCodeSent(
-              'sim_otp_${DateTime.now().millisecondsSinceEpoch}',
-              123456,
-            );
-            return;
-          }
           String message =
               '[${e.code}] ${e.message ?? 'Phone verification failed.'}';
           if (e.code == 'too-many-requests') {
@@ -315,7 +232,7 @@ class AuthService {
           } else if (e.code == 'quota-exceeded') {
             message = 'SMS quota temporarily exceeded. Please try again later.';
           } else if (e.code == 'app-not-authorized') {
-            message = 'Phone verification service is temporarily unavailable. Please try again or use Reviewer Demo credentials.';
+            message = 'Phone verification service is temporarily unavailable. Please try again in a moment.';
           } else if (e.code == 'captcha-check-failed') {
             message = 'Security verification check failed. Please check your network connection and retry.';
           } else if (e.code == 'invalid-app-credential') {
@@ -345,13 +262,6 @@ class AuthService {
         onError(smsUnavailableMessage);
         return;
       }
-      if (kDebugMode && isReviewerDemoNumber(phoneNumber)) {
-        debugPrint(
-          '[AuthService] Fallback activated for demo/test number: $phoneNumber',
-        );
-        onCodeSent('sim_otp_${DateTime.now().millisecondsSinceEpoch}', 123456);
-        return;
-      }
       onError('Verification error: $e');
     }
   }
@@ -365,9 +275,7 @@ class AuthService {
   }) async {
     final auth = _auth;
     if (auth == null) {
-      if ((verificationId.startsWith('reviewer_demo_') &&
-              smsCode.trim() != '123456') ||
-          smsCode.trim() == '000000') {
+      if (smsCode.trim() == '000000') {
         throw FirebaseAuthException(
           code: 'invalid-verification-code',
           message: 'Incorrect 6-digit verification code. Please check your SMS and try again.',
@@ -376,46 +284,6 @@ class AuthService {
       debugPrint(
         '[AuthService] Firebase uninitialized: Mocking successful sign-in',
       );
-      return null;
-    }
-
-    // Handle designated App Store Reviewer demo verification IDs or debug test IDs.
-    // In profile/release builds (!kDebugMode), 123456 OTP fallback is strictly disabled.
-    final isReviewerDemo =
-        kDebugMode && verificationId.startsWith('reviewer_demo_');
-    final isSimTest =
-        kDebugMode &&
-        (verificationId == 'SIMULATOR_TEST_VERIFICATION_ID' ||
-            verificationId.startsWith('sim_') ||
-            verificationId.startsWith('mock_'));
-
-    if (isReviewerDemo || isSimTest) {
-      debugPrint('[AuthService] Verifying demo/test OTP: $smsCode');
-      if (smsCode.trim() != '123456') {
-        throw FirebaseAuthException(
-          code: 'invalid-verification-code',
-          message:
-              'Invalid verification code. For demo accounts, enter 123456.',
-        );
-      }
-      if (phoneNumber != null && phoneNumber.isNotEmpty) {
-        try {
-          final res = await CloudFunctionsClient.instance.call<JsonMap>(
-            'signInDemoUser',
-            {'phoneNumber': phoneNumber, 'otp': smsCode.trim()},
-          );
-          final customToken = res['customToken'] as String?;
-          if (customToken != null && customToken.isNotEmpty) {
-            final cred = await auth.signInWithCustomToken(customToken);
-            debugPrint(
-              '[AuthService] Demo session signed in via custom token: ${cred.user?.uid}',
-            );
-            return cred;
-          }
-        } catch (e) {
-          debugPrint('[AuthService] signInDemoUser custom token failed: $e');
-        }
-      }
       return null;
     }
 

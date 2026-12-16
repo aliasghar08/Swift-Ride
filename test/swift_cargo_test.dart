@@ -298,7 +298,7 @@ void main() {
         'Usman Tariq',
       );
       await tester.enterText(
-        find.widgetWithText(TextFormField, 'Recipient Phone * (+923001234567)'),
+        find.widgetWithText(TextFormField, 'Recipient Phone * (+92 3XX XXXXXXX)'),
         '+923007654321',
       );
 

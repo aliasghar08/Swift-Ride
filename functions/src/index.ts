@@ -10,7 +10,6 @@ export {
   registerTrustedDevice,
   resolveSocialSession,
   completeSocialPhoneLink,
-  signInDemoUser,
 } from './modules/auth';
 
 // 2. Rides Module (Lifecycle & dynamic price negotiation)

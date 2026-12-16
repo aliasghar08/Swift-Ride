@@ -22,7 +22,49 @@ const UpdateRideStatusSchema = z.object({
   stopIndex: z.number().int().min(0).max(2).optional(),
   skipped: z.boolean().optional(),
   stops: z.array(z.record(z.string(), z.unknown())).max(3).optional(),
+  operationId: z.string().min(1).max(128).optional(),
+  clientTimestampMs: z.number().int().nonnegative().optional(),
 });
+
+const LIFECYCLE_RANK: Record<string, number> = {
+  REQUESTED: 0,
+  ACCEPTED: 1,
+  DRIVER_ARRIVED: 2,
+  IN_PROGRESS: 3,
+  COMPLETED: 4,
+  CANCELLED: 4,
+};
+
+export function checkMilestoneIdempotency(params: {
+  currentStatus: string;
+  targetAction: string;
+  operationId?: string;
+  processedOperationIds?: unknown;
+  pin?: string;
+  ridePin?: unknown;
+}): { alreadySynced: boolean } {
+  const { currentStatus, targetAction, operationId, processedOperationIds, pin, ridePin } = params;
+  if (
+    operationId &&
+    Array.isArray(processedOperationIds) &&
+    processedOperationIds.includes(operationId)
+  ) {
+    return { alreadySynced: true };
+  }
+
+  const cur = String(currentStatus || '').toUpperCase();
+  const curRank = LIFECYCLE_RANK[cur] ?? -1;
+  const targetRank = LIFECYCLE_RANK[targetAction] ?? -1;
+
+  if (cur !== 'CANCELLED' && targetRank >= 0 && curRank >= targetRank) {
+    if (targetAction === 'IN_PROGRESS' && ridePin && pin !== ridePin) {
+      return { alreadySynced: false };
+    }
+    return { alreadySynced: true };
+  }
+
+  return { alreadySynced: false };
+}
 
 export const updateRideStatus = onCall(
   { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
@@ -48,8 +90,31 @@ export const updateRideStatus = onCall(
     }
 
     const currentStatus = rideData.status;
+    const processedOperationIds = Array.isArray(rideData.processedOperationIds)
+      ? (rideData.processedOperationIds as string[])
+      : [];
+
+    if (
+      data.operationId &&
+      processedOperationIds.includes(data.operationId)
+    ) {
+      return {
+        success: true,
+        rideId: data.rideId,
+        status: 'ALREADY_SYNCED',
+        currentStatus,
+      };
+    }
 
     if (data.status === 'ARRIVED_AT_STOP' || data.status === 'COMPLETE_STOP') {
+      if (currentStatus === 'COMPLETED') {
+        return {
+          success: true,
+          rideId: data.rideId,
+          status: 'ALREADY_SYNCED',
+          currentStatus,
+        };
+      }
       if (currentStatus !== 'IN_PROGRESS') {
         throw new HttpsError('failed-precondition', `Stop transitions require IN_PROGRESS status (currently ${currentStatus}).`);
       }
@@ -58,17 +123,32 @@ export const updateRideStatus = onCall(
       if (idx < 0 || idx >= stops.length) {
         throw new HttpsError('invalid-argument', `Invalid stopIndex ${idx} for ${stops.length} stops.`);
       }
-      const nowIso = new Date().toISOString();
+      const nowIso = data.clientTimestampMs
+        ? new Date(data.clientTimestampMs).toISOString()
+        : new Date().toISOString();
       const target = { ...(stops[idx] as Record<string, unknown>) };
+      const opUpdate = data.operationId
+        ? {
+            processedOperationIds: [
+              ...processedOperationIds.slice(-24),
+              data.operationId,
+            ],
+          }
+        : {};
       if (data.status === 'ARRIVED_AT_STOP') {
         target.status = 'arrived';
         target.arrivedAt = nowIso;
         stops[idx] = target;
-        await rideRef.update({ stops, updatedAt: FieldValue.serverTimestamp() });
+        await rideRef.update({
+          stops,
+          ...opUpdate,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
       } else {
         const arrivedMs = typeof target.arrivedAt === 'string' ? Date.parse(target.arrivedAt) : NaN;
+        const compMs = data.clientTimestampMs ?? Date.now();
         const waitDurationSec = Number.isFinite(arrivedMs)
-          ? Math.max(0, Math.min(86400, Math.round((Date.now() - arrivedMs) / 1000)))
+          ? Math.max(0, Math.min(86400, Math.round((compMs - arrivedMs) / 1000)))
           : 0;
         target.status = data.skipped ? 'skipped' : 'completed';
         target.completedAt = nowIso;
@@ -78,6 +158,7 @@ export const updateRideStatus = onCall(
         await rideRef.update({
           stops,
           currentStopIndex: nextStopIndex,
+          ...opUpdate,
           updatedAt: FieldValue.serverTimestamp(),
         });
       }
@@ -115,6 +196,23 @@ export const updateRideStatus = onCall(
       CANCELLED: new Set(),
     };
 
+    const idempotency = checkMilestoneIdempotency({
+      currentStatus,
+      targetAction: data.status,
+      operationId: data.operationId,
+      processedOperationIds,
+      pin: data.pin,
+      ridePin: rideData.pin,
+    });
+    if (idempotency.alreadySynced) {
+      return {
+        success: true,
+        rideId: data.rideId,
+        status: 'ALREADY_SYNCED',
+        currentStatus,
+      };
+    }
+
     const allowedNext = RIDE_STATUS_DAG[String(currentStatus).toUpperCase()];
     if (allowedNext && !allowedNext.has(data.status)) {
       throw new HttpsError(
@@ -143,10 +241,25 @@ export const updateRideStatus = onCall(
     const updates: Record<string, unknown> = {
       status: data.status,
       updatedAt: FieldValue.serverTimestamp(),
+      ...(data.operationId
+        ? {
+            processedOperationIds: [
+              ...processedOperationIds.slice(-24),
+              data.operationId,
+            ],
+          }
+        : {}),
     };
+
+    if (data.status === 'DRIVER_ARRIVED' && data.clientTimestampMs) {
+      updates.arrivedAtClientMs = data.clientTimestampMs;
+    }
 
     if (data.status === 'IN_PROGRESS') {
       updates.startedAt = FieldValue.serverTimestamp();
+      if (data.clientTimestampMs) {
+        updates.startedAtClientMs = data.clientTimestampMs;
+      }
       updates.pinVerified = true;
 
       // Trigger atomic PIN-verified shared fare step-down if part of a pooled trip
@@ -233,6 +346,9 @@ export const updateRideStatus = onCall(
         }
       }
       updates.completedAt = FieldValue.serverTimestamp();
+      if (data.clientTimestampMs) {
+        updates.completedAtClientMs = data.clientTimestampMs;
+      }
       updates.paymentStatus = 'paid';
 
       // Increment ride counters for both rider and driver

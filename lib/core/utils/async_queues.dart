@@ -31,6 +31,8 @@ class BoundedRingQueue<T> {
     return items;
   }
 
+  List<T> toList() => _queue.toList();
+
   void clear() => _queue.clear();
 }
 

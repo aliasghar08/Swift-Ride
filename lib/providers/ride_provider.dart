@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show SocketException;
 import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../services/native/cloud_functions_client.dart';
@@ -19,6 +20,7 @@ import '../domain/models/safety_event_model.dart';
 import '../domain/models/vehicle_type.dart';
 import '../services/firestore/firestore_ride_service.dart';
 import '../services/firestore/firestore_safety_service.dart';
+import '../services/offline_trip_milestone_queue.dart';
 import '../services/ride_service.dart';
 
 /// Ride lifecycle provider backed by Firestore and Cloud Functions.
@@ -145,6 +147,75 @@ class RideProvider extends ChangeNotifier {
       return 'Notified $count online captains within $radius km • Waiting for offers...';
     }
     return 'Broadcasting within $radius km...';
+  }
+
+  OfflineTripMilestoneQueue get milestoneQueue => OfflineTripMilestoneQueue.instance;
+  int get pendingOfflineUpdates => OfflineTripMilestoneQueue.instance.pendingCount;
+  bool get isSyncingOfflineUpdates => OfflineTripMilestoneQueue.instance.isSyncing;
+
+  String get _resolvedMilestoneUid {
+    if (Firebase.apps.isNotEmpty) {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid != null && uid.isNotEmpty) return uid;
+    }
+    return _currentRide?.driverId ?? _currentRide?.riderId ?? 'anonymous';
+  }
+
+  static bool _isRetryableNetworkError(Object e) {
+    if (e is SocketException || e is TimeoutException) return true;
+    final msg = e.toString().toUpperCase();
+    return msg.contains('UNAVAILABLE') ||
+        msg.contains('DEADLINE-EXCEEDED') ||
+        msg.contains('DEADLINE_EXCEEDED') ||
+        msg.contains('NETWORK') ||
+        msg.contains('TIMEOUT') ||
+        msg.contains('SOCKET');
+  }
+
+  Future<int> flushOfflineMilestones() async {
+    final uid = _resolvedMilestoneUid;
+    await OfflineTripMilestoneQueue.instance.bindUser(uid);
+    return OfflineTripMilestoneQueue.instance.flushQueue(
+      executor: (milestone) async {
+        if (Firebase.apps.isEmpty) {
+          return MilestoneReplayOutcome.retryableFailure;
+        }
+        try {
+          final res = await CloudFunctionsClient.instance
+              .call<Map<String, dynamic>>(
+                'updateRideStatus',
+                <String, dynamic>{
+                  'rideId': milestone.rideId,
+                  'status': milestone.action,
+                  if (milestone.enteredPin != null) 'pin': milestone.enteredPin,
+                  if (milestone.stopIndex != null)
+                    'stopIndex': milestone.stopIndex,
+                  if (milestone.skipped) 'skipped': true,
+                  'operationId': milestone.operationId,
+                  'clientTimestampMs': milestone.clientTimestampMs,
+                },
+              )
+              .timeout(const Duration(seconds: 5));
+          final status = res['status']?.toString().toUpperCase();
+          if (status == 'ALREADY_SYNCED') {
+            return MilestoneReplayOutcome.alreadySynced;
+          }
+          return MilestoneReplayOutcome.synced;
+        } catch (e) {
+          if (_isRetryableNetworkError(e)) {
+            return MilestoneReplayOutcome.retryableFailure;
+          }
+          final msg = e.toString().toUpperCase();
+          if (msg.contains('PERMISSION-DENIED') ||
+              msg.contains('FAILED-PRECONDITION') ||
+              msg.contains('NOT-FOUND') ||
+              msg.contains('INVALID-ARGUMENT')) {
+            return MilestoneReplayOutcome.permanentConflict;
+          }
+          return MilestoneReplayOutcome.retryableFailure;
+        }
+      },
+    );
   }
 
   bool get isLoadingHistory => _isLoadingHistory;
@@ -487,7 +558,34 @@ class RideProvider extends ChangeNotifier {
 
   /// Marks the driver as arrived at intermediate transit stop [stopIndex].
   Future<bool> arriveAtStop(String rideId, int stopIndex) async {
-    final ok = await _firestore.arriveAtStop(rideId, stopIndex);
+    final uid = _resolvedMilestoneUid;
+    await OfflineTripMilestoneQueue.instance.bindUser(uid);
+    if (_currentRide != null) {
+      unawaited(OfflineTripMilestoneQueue.instance.cacheActiveRideSnapshot(uid, _currentRide!));
+    }
+
+    var ok = false;
+    var queuedOffline = false;
+    try {
+      ok = await _firestore
+          .arriveAtStop(rideId, stopIndex)
+          .timeout(const Duration(seconds: 5));
+    } catch (e) {
+      if (_isRetryableNetworkError(e)) {
+        queuedOffline = true;
+      }
+    }
+    if (!ok && queuedOffline) {
+      await OfflineTripMilestoneQueue.instance.enqueue(
+        QueuedTripMilestone(
+          rideId: rideId,
+          driverId: uid,
+          action: 'ARRIVED_AT_STOP',
+          stopIndex: stopIndex,
+        ),
+      );
+      ok = true;
+    }
     if (ok && _currentRide?.id == rideId && stopIndex < _currentRide!.stops.length) {
       final updated = List<RideStop>.from(_currentRide!.stops);
       updated[stopIndex] = updated[stopIndex].copyWith(
@@ -495,6 +593,7 @@ class RideProvider extends ChangeNotifier {
         arrivedAt: DateTime.now(),
       );
       _currentRide = _currentRide!.copyWith(stops: updated);
+      unawaited(OfflineTripMilestoneQueue.instance.cacheActiveRideSnapshot(uid, _currentRide!));
       notifyListeners();
     }
     return ok;
@@ -502,7 +601,32 @@ class RideProvider extends ChangeNotifier {
 
   /// Marks intermediate transit stop [stopIndex] as completed/skipped and advances [currentStopIndex].
   Future<bool> completeStop(String rideId, int stopIndex, {bool skipped = false}) async {
-    final ok = await _firestore.completeStop(rideId, stopIndex, skipped: skipped);
+    final uid = _resolvedMilestoneUid;
+    await OfflineTripMilestoneQueue.instance.bindUser(uid);
+
+    var ok = false;
+    var queuedOffline = false;
+    try {
+      ok = await _firestore
+          .completeStop(rideId, stopIndex, skipped: skipped)
+          .timeout(const Duration(seconds: 5));
+    } catch (e) {
+      if (_isRetryableNetworkError(e)) {
+        queuedOffline = true;
+      }
+    }
+    if (!ok && queuedOffline) {
+      await OfflineTripMilestoneQueue.instance.enqueue(
+        QueuedTripMilestone(
+          rideId: rideId,
+          driverId: uid,
+          action: 'COMPLETE_STOP',
+          stopIndex: stopIndex,
+          skipped: skipped,
+        ),
+      );
+      ok = true;
+    }
     if (ok && _currentRide?.id == rideId && stopIndex < _currentRide!.stops.length) {
       final updated = List<RideStop>.from(_currentRide!.stops);
       final target = updated[stopIndex];
@@ -519,6 +643,7 @@ class RideProvider extends ChangeNotifier {
         stops: updated,
         currentStopIndex: stopIndex + 1,
       );
+      unawaited(OfflineTripMilestoneQueue.instance.cacheActiveRideSnapshot(uid, _currentRide!));
       notifyListeners();
     }
     return ok;
@@ -932,15 +1057,35 @@ class RideProvider extends ChangeNotifier {
     }
   }
 
-  /// Driver signals arrival at pickup.
+  /// Driver signals arrival at pickup (with offline queue fallback).
   void driverArrived() {
     final ride = _currentRide;
     if (ride == null) return;
-    unawaited(
-      _firestore.markDriverArrived(ride.id).catchError((Object e) {
-        debugPrint('[RideProvider.driverArrived] failed: $e');
-      }),
-    );
+    final uid = _resolvedMilestoneUid;
+    unawaited(() async {
+      await OfflineTripMilestoneQueue.instance.bindUser(uid);
+      await OfflineTripMilestoneQueue.instance.cacheActiveRideSnapshot(uid, ride);
+      if (ride.status.canTransitionTo(RideStatus.driverArrived)) {
+        _currentRide = ride.copyWith(status: RideStatus.driverArrived);
+        notifyListeners();
+      }
+      try {
+        await _firestore
+            .markDriverArrived(ride.id)
+            .timeout(const Duration(seconds: 5));
+      } catch (e) {
+        if (_isRetryableNetworkError(e)) {
+          await OfflineTripMilestoneQueue.instance.enqueue(
+            QueuedTripMilestone(
+              rideId: ride.id,
+              driverId: uid,
+              action: 'DRIVER_ARRIVED',
+            ),
+          );
+        }
+        debugPrint('[RideProvider.driverArrived] offline-queued or failed: $e');
+      }
+    }());
   }
 
   /// Streams active live demand hotspots for cockpit heatmaps.
@@ -976,23 +1121,100 @@ class RideProvider extends ChangeNotifier {
     await _firestore.updateWaypoints(ride.id, updated);
   }
 
-  /// Verifies the 4-digit PIN server-side to begin the trip.
+  /// Verifies the 4-digit PIN server-side (or locally via cached snapshot
+  /// during cellular dead zones) to begin the trip.
   Future<bool> startTripWithPin(String enteredPin) async {
     final ride = _currentRide;
     if (ride == null) return false;
+    final uid = _resolvedMilestoneUid;
+    await OfflineTripMilestoneQueue.instance.bindUser(uid);
+    await OfflineTripMilestoneQueue.instance.cacheActiveRideSnapshot(uid, ride);
 
-    final ok = await _firestore.verifyPinAndStartTrip(ride.id, enteredPin);
-    if (!ok) _lastError = 'That verification PIN is incorrect.';
-    return ok;
+    try {
+      final ok = await _firestore
+          .verifyPinAndStartTrip(ride.id, enteredPin)
+          .timeout(const Duration(seconds: 5));
+      if (!ok) {
+        _lastError = 'Incorrect 4-digit boarding PIN.';
+        notifyListeners();
+        return false;
+      }
+      if (ride.status.canTransitionTo(RideStatus.inProgress)) {
+        _currentRide = ride.copyWith(status: RideStatus.inProgress);
+        await OfflineTripMilestoneQueue.instance.cacheActiveRideSnapshot(uid, _currentRide!);
+        notifyListeners();
+      }
+      return true;
+    } catch (e) {
+      if (!_isRetryableNetworkError(e)) {
+        _lastError = 'Incorrect 4-digit boarding PIN.';
+        notifyListeners();
+        return false;
+      }
+
+      // Offline fallback: verify locally with 5-attempt / 60s brute-force guard
+      final localRes = await OfflineTripMilestoneQueue.instance.verifyPinLocally(
+        ride.id,
+        enteredPin,
+        expectedPin: ride.pin,
+        uid: uid,
+      );
+      if (!localRes.isValid) {
+        _lastError = localRes.errorMessage ?? 'Incorrect 4-digit boarding PIN.';
+        notifyListeners();
+        return false;
+      }
+
+      await OfflineTripMilestoneQueue.instance.enqueue(
+        QueuedTripMilestone(
+          rideId: ride.id,
+          driverId: uid,
+          action: 'IN_PROGRESS',
+          enteredPin: enteredPin.trim(),
+        ),
+      );
+      if (ride.status.canTransitionTo(RideStatus.inProgress)) {
+        _currentRide = ride.copyWith(status: RideStatus.inProgress);
+        await OfflineTripMilestoneQueue.instance.cacheActiveRideSnapshot(uid, _currentRide!);
+      }
+      _lastError = null;
+      notifyListeners();
+      return true;
+    }
   }
 
-  /// Completes the trip. Settlement is handled by the payment flow, so this
-  /// never marks the ride as paid.
+  /// Completes the trip (with offline queue fallback). Settlement is handled by
+  /// the payment flow, so this never marks the ride as paid.
   Future<RideModel?> completeTrip() async {
     final ride = _currentRide;
     if (ride == null) return null;
-    await _firestore.completeTrip(ride.id);
-    return ride;
+    final uid = _resolvedMilestoneUid;
+    await OfflineTripMilestoneQueue.instance.bindUser(uid);
+
+    try {
+      await _firestore
+          .completeTrip(ride.id)
+          .timeout(const Duration(seconds: 5));
+      await OfflineTripMilestoneQueue.instance.clearCachedRideSnapshot(uid);
+    } catch (e) {
+      if (_isRetryableNetworkError(e)) {
+        await OfflineTripMilestoneQueue.instance.enqueue(
+          QueuedTripMilestone(
+            rideId: ride.id,
+            driverId: uid,
+            action: 'COMPLETED',
+          ),
+        );
+        if (ride.status.canTransitionTo(RideStatus.completed)) {
+          _currentRide = ride.copyWith(
+            status: RideStatus.completed,
+            completedAt: DateTime.now(),
+          );
+          notifyListeners();
+        }
+      }
+    }
+    return _currentRide ?? ride;
   }
 
   String? _lastCancellationReason;

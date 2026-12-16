@@ -320,6 +320,10 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
+      if (mounted) {
+        CustomChangeNotifierProvider.of<RideProvider>(context)
+            .flushOfflineMilestones();
+      }
       final locProv = _attachedLocProv;
       if (locProv != null && locProv.issueType != LocationIssueType.none) {
         locProv.evaluateLocationState().then((issue) {

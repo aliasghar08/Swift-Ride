@@ -538,6 +538,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
       if (locProv != null && locProv.issueType != LocationIssueType.none) {
         locProv.evaluateLocationState();
       }
+      if (mounted) {
+        _rideProv?.flushOfflineMilestones();
+      }
     }
   }
 
@@ -1992,6 +1995,43 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                       ),
                                     ),
                                     const SizedBox(width: 6),
+                                    ValueListenableBuilder<int>(
+                                      valueListenable: rideProv.milestoneQueue.pendingCountNotifier,
+                                      builder: (context, pendingCount, _) {
+                                        if (pendingCount <= 0) {
+                                          return const SizedBox.shrink();
+                                        }
+                                        return ValueListenableBuilder<bool>(
+                                          valueListenable: rideProv.milestoneQueue.isSyncingNotifier,
+                                          builder: (context, isSyncing, _) {
+                                            return Container(
+                                              margin: const EdgeInsets.only(right: 6),
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 9,
+                                                vertical: 4.5,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: AppTheme.amberWarning.withValues(alpha: 0.16),
+                                                borderRadius: BorderRadius.circular(16),
+                                                border: Border.all(
+                                                  color: AppTheme.amberWarning.withValues(alpha: 0.45),
+                                                ),
+                                              ),
+                                              child: Text(
+                                                isSyncing
+                                                    ? 'Syncing trip updates...'
+                                                    : 'Offline Mode • $pendingCount queued',
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: AppTheme.amberWarning,
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        );
+                                      },
+                                    ),
                                     // Captain Rewards & 0% Fee Pill
                                     InkWell(
                                       onTap: () => CaptainRewardsSheet.show(context, driverProv),

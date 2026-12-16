@@ -22,6 +22,7 @@ import '../../domain/models/vehicle_info_model.dart';
 import '../../domain/models/vehicle_presets.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/driver_provider.dart';
+import '../../providers/location_provider.dart';
 import '../../services/referral_link_service.dart';
 import '../common/ai_consent_dialog.dart';
 import '../common/feedback_issue_sheet.dart';
@@ -836,24 +837,55 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen>
               ),
             ),
             const SizedBox(height: 12),
-            _buildCnicFieldHeader(
-              '13-Digit CNIC Number',
-              'cnicNumber',
-              _cnicNumberController.text,
-              c,
-              layout,
-            ),
-            TextFormField(
-              controller: _cnicNumberController,
-              keyboardType: TextInputType.number,
-              inputFormatters: [CnicTextInputFormatter()],
-              autovalidateMode: AutovalidateMode.onUserInteraction,
-              validator: CnicValidator.validate,
-              onChanged: (_) => setState(() => _editedCnicFields.add('cnicNumber')),
-              decoration: const InputDecoration(
-                hintText: 'XXXXX-XXXXXXX-X',
-                border: OutlineInputBorder(),
-              ),
+            Builder(
+              builder: (ctx) {
+                final isPakistan =
+                    CustomChangeNotifierProvider.maybeOf<LocationProvider>(ctx)
+                            ?.activeRegion
+                            .isPakistan ??
+                        true;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildCnicFieldHeader(
+                      isPakistan
+                          ? '13-Digit CNIC Number'
+                          : "Government ID / Driver's License Number",
+                      'cnicNumber',
+                      _cnicNumberController.text,
+                      c,
+                      layout,
+                    ),
+                    TextFormField(
+                      controller: _cnicNumberController,
+                      keyboardType:
+                          isPakistan ? TextInputType.number : TextInputType.text,
+                      inputFormatters:
+                          isPakistan ? [CnicTextInputFormatter()] : const [],
+                      autovalidateMode: AutovalidateMode.onUserInteraction,
+                      validator: (val) {
+                        if (isPakistan) return CnicValidator.validate(val);
+                        final clean = val?.trim() ?? '';
+                        if (clean.isEmpty) {
+                          return "Government ID / Driver's License number is required";
+                        }
+                        if (!RegExp(r'^[A-Za-z0-9\-]{5,20}$').hasMatch(clean)) {
+                          return 'Enter 5–20 alphanumeric characters';
+                        }
+                        return null;
+                      },
+                      onChanged: (_) =>
+                          setState(() => _editedCnicFields.add('cnicNumber')),
+                      decoration: InputDecoration(
+                        hintText: isPakistan
+                            ? 'XXXXX-XXXXXXX-X'
+                            : 'e.g. DL-9482710',
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 12),
             Wrap(

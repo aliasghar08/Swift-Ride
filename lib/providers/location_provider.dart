@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:swiftride/services/location_service.dart';
 import '../core/constants/app_constants.dart';
 import '../core/utils/geohash_util.dart';
+import '../core/utils/global_region_registry.dart';
 import '../domain/models/location_point_model.dart';
 import '../domain/models/vehicle_type.dart';
 import '../presentation/common/oem_location_fix_sheet.dart';
@@ -46,6 +47,9 @@ class LocationProvider extends ChangeNotifier {
   OemLocationDiagnostics _diagnostics = const OemLocationDiagnostics();
   bool _isGpsStalled = false;
   Timer? _stallTimer;
+  Timer? _fallbackRetryTimer;
+  int _fallbackRetryAttempt = 0;
+  String? _isoCountryCode;
   LocationIssueType _issueType = LocationIssueType.none;
   String _issueTitle = '';
   String _issueMessage = '';
@@ -61,13 +65,20 @@ class LocationProvider extends ChangeNotifier {
   }) : _locationService = locationService ?? LocationService() {
     _hasRealFix = _locationService.hasRealFix;
     unawaited(refreshDiagnostics());
+    unawaited(_hydrateLastKnownLocation());
 
     _subscription = _locationService.locationStream.listen((update) {
       _processIncomingFix(update);
       final wasFirst = !_hasRealFix;
       _hasRealFix = true;
+      _fallbackRetryTimer?.cancel();
+      _fallbackRetryAttempt = 0;
       _stallTimer?.cancel();
       _isGpsStalled = false;
+      _isoCountryCode =
+          GlobalRegionRegistry.resolveFromCoordinates(update.latitude, update.longitude)?.isoCode ??
+              _isoCountryCode;
+      unawaited(_persistLastKnownLocation(update.latitude, update.longitude, iso: _isoCountryCode));
       if (_issueType != LocationIssueType.none &&
           _issueType != LocationIssueType.approximateOnly) {
         _issueType = LocationIssueType.none;
@@ -115,6 +126,94 @@ class LocationProvider extends ChangeNotifier {
 
     if (autoStart) {
       startBroadcaster();
+      final bindingName = WidgetsBinding.instance.runtimeType.toString();
+      if (!bindingName.contains('Test') && !bindingName.contains('Automated')) {
+        _scheduleFallbackRetry();
+      }
+    }
+  }
+
+  static const String _kLastLatKey = 'last_known_lat';
+  static const String _kLastLngKey = 'last_known_lng';
+  static const String _kLastCountryIsoKey = 'last_known_country_iso';
+  static const String _kLastAddressKey = 'last_known_address';
+
+  bool get isUsingFallbackLocation => !_hasRealFix;
+  String? get isoCountryCode => _isoCountryCode;
+  RegionConfig get activeRegion =>
+      GlobalRegionRegistry.resolveFromIso(_isoCountryCode) ??
+      GlobalRegionRegistry.resolveFromCoordinatesOrFallback(_latitude, _longitude);
+
+  Future<Map<String, String>> getDeviceRegionSignals() =>
+      _locationService.getDeviceRegionSignals();
+
+  Future<void> _hydrateLastKnownLocation() async {
+    try {
+      final storage = NativeStorageService();
+      final lat = await storage.getDouble(_kLastLatKey);
+      final lng = await storage.getDouble(_kLastLngKey);
+      if (lat != null && lng != null && (lat != 0.0 || lng != 0.0) && !_hasRealFix) {
+        final iso = await storage.getString(_kLastCountryIsoKey);
+        final addr = await storage.getString(_kLastAddressKey);
+        _latitude = lat;
+        _longitude = lng;
+        _isoCountryCode = (iso != null && iso.isNotEmpty)
+            ? iso
+            : GlobalRegionRegistry.resolveFromCoordinates(lat, lng)?.isoCode;
+        if (addr != null && addr.isNotEmpty && _address.isEmpty) {
+          _address = addr;
+        }
+        _hasRealFix = true;
+        _fallbackRetryTimer?.cancel();
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistLastKnownLocation(
+    double lat,
+    double lng, {
+    String? iso,
+    String? address,
+  }) async {
+    if (lat == 0.0 && lng == 0.0) return;
+    try {
+      final storage = NativeStorageService();
+      await storage.setDouble(_kLastLatKey, lat);
+      await storage.setDouble(_kLastLngKey, lng);
+      if (iso != null && iso.isNotEmpty) {
+        await storage.setString(_kLastCountryIsoKey, iso);
+      }
+      if (address != null && address.isNotEmpty) {
+        await storage.setString(_kLastAddressKey, address);
+      }
+    } catch (_) {}
+  }
+
+  void _scheduleFallbackRetry() {
+    if (_hasRealFix) return;
+    const delays = [5, 15, 30];
+    if (_fallbackRetryAttempt >= delays.length) return;
+    final delaySec = delays[_fallbackRetryAttempt++];
+    _fallbackRetryTimer?.cancel();
+    _fallbackRetryTimer = Timer(Duration(seconds: delaySec), () {
+      if (_hasRealFix) return;
+      unawaited(evaluateLocationState(fetchIfReady: true));
+      _scheduleFallbackRetry();
+    });
+  }
+
+  /// Re-triggers non-blocking acquisition when app returns to foreground while using fallback.
+  void onAppResumed() {
+    if (isUsingFallbackLocation) {
+      unawaited(evaluateLocationState(fetchIfReady: true));
+    }
+  }
+
+  /// Re-triggers non-blocking acquisition when connectivity returns while using fallback.
+  void onConnectivityRestored() {
+    if (isUsingFallbackLocation) {
+      unawaited(evaluateLocationState(fetchIfReady: true));
     }
   }
 
@@ -524,6 +623,12 @@ class LocationProvider extends ChangeNotifier {
       _longitude = fix.longitude;
       _heading = fix.heading;
       _speed = fix.speed;
+      _fallbackRetryTimer?.cancel();
+      _fallbackRetryAttempt = 0;
+      _isoCountryCode =
+          GlobalRegionRegistry.resolveFromCoordinates(fix.latitude, fix.longitude)?.isoCode ??
+              _isoCountryCode;
+      unawaited(_persistLastKnownLocation(fix.latitude, fix.longitude, iso: _isoCountryCode));
       if (_diagnostics.isApproximateOnly) {
         setLocationIssue(LocationIssueType.approximateOnly);
       } else {
@@ -859,6 +964,7 @@ class LocationProvider extends ChangeNotifier {
   @override
   void dispose() {
     _stallTimer?.cancel();
+    _fallbackRetryTimer?.cancel();
     stopBroadcaster();
     _subscription?.cancel();
     _locationService.dispose();

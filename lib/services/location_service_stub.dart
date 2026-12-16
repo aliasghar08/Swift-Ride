@@ -42,6 +42,8 @@ class LocationService {
   Future<LocationFetchResult> fetchCurrentPositionDetailed() async =>
       const LocationFetchResult(LocationFetchStatus.error);
 
+  Future<Map<String, String>> getDeviceRegionSignals() async => const {};
+
   Future<NativeLocationPoint?> fetchCurrentPosition() async => null;
 
   Future<NativeLocationPoint?> waitForFirstFix({

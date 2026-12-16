@@ -1,6 +1,7 @@
 import Flutter
 import CoreLocation
 import CoreMotion
+import CoreTelephony
 import Foundation
 import UIKit
 
@@ -115,33 +116,33 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
                 return
             }
 
-            // 1. FAST-PATH: Return immediate valid cached location (< 300s old, <= 300m accuracy)
-            // for older iPhones with slow GNSS cold starts while refining in the background.
+            // 1. FAST-PATH: Return immediate valid cached location (< 900s old, <= 300m accuracy)
+            // while triggering continuous streaming refinement if older than 30s.
             if let loc = locationManager.location ?? lastKnownLocation, loc.horizontalAccuracy >= 0 {
                 let age = abs(loc.timestamp.timeIntervalSinceNow)
-                if age < 300.0 && loc.horizontalAccuracy <= 300.0 {
+                if age < 900.0 && loc.horizontalAccuracy <= 300.0 {
                     lastKnownLocation = loc
                     result(Self.serialize(loc))
-                    // Trigger a background single-shot location request to refine accuracy silently
-                    if status == .authorizedWhenInUse || status == .authorizedAlways {
-                        locationManager.requestLocation()
+                    if age > 30.0 && (status == .authorizedWhenInUse || status == .authorizedAlways) {
+                        locationManager.desiredAccuracy = kCLLocationAccuracyBest
+                        locationManager.startUpdatingLocation()
                     }
                     return
                 }
             }
 
-            // 2. COLD START: Wait for GPS acquisition with a 12.0-second deadline for older iPhones
+            // 2. COLD START: Stream via startUpdatingLocation() over a 15.0-second window
             let id = UUID()
             pendingLocationRequests.append((id: id, result: result))
 
             if status == .notDetermined {
                 locationManager.requestWhenInUseAuthorization()
             } else if status == .authorizedWhenInUse || status == .authorizedAlways {
+                locationManager.desiredAccuracy = kCLLocationAccuracyBest
                 locationManager.startUpdatingLocation()
-                locationManager.requestLocation()
             }
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 12.0) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15.0) { [weak self] in
                 guard let self = self else { return }
                 if let idx = self.pendingLocationRequests.firstIndex(where: { $0.id == id }) {
                     let req = self.pendingLocationRequests.remove(at: idx)
@@ -151,12 +152,32 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
                     } else {
                         req.result(FlutterError(
                             code: "GPS_HARDWARE_TIMEOUT",
-                            message: "No GPS fix received within 12 seconds.",
+                            message: "No GPS fix received within 15 seconds.",
                             details: nil
                         ))
                     }
                 }
             }
+
+        case "getDeviceRegionSignals":
+            var carrierIso = ""
+            let networkInfo = CTTelephonyNetworkInfo()
+            if #available(iOS 12.0, *), let providers = networkInfo.serviceSubscriberCellularProviders {
+                for (_, carrier) in providers {
+                    if let iso = carrier.isoCountryCode, !iso.isEmpty {
+                        carrierIso = iso.uppercased()
+                        break
+                    }
+                }
+            }
+            let localeIso = Locale.current.regionCode?.uppercased() ?? ""
+            let timeZoneId = TimeZone.current.identifier
+            result([
+                "simCountryIso": carrierIso,
+                "networkCountryIso": carrierIso,
+                "localeCountryIso": localeIso,
+                "timeZoneId": timeZoneId,
+            ])
 
         case "startLocationUpdates":
             let mode = (call.arguments as? [String: Any])?["mode"] as? String ?? "balanced"
@@ -296,7 +317,13 @@ public class IosLocationService: NSObject, CLLocationManagerDelegate {
         guard let loc = locations.last else { return }
         guard loc.horizontalAccuracy >= 0 else { return }
         lastKnownLocation = loc
-        resolvePendingLocationRequests(with: loc)
+        if loc.horizontalAccuracy <= 100.0 {
+            resolvePendingLocationRequests(with: loc)
+        }
+        // Throttle back to balanced power once accuracy <= 35m unless in high_accuracy mode
+        if loc.horizontalAccuracy <= 35.0 && manager.distanceFilter > 10.0 {
+            manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        }
 
         let payload = Self.serialize(loc)
         channel1?.invokeMethod("onLocationUpdate", arguments: payload)

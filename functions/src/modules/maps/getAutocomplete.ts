@@ -222,7 +222,6 @@ export const getAutocomplete = onCall(
         const geoUrl = new URL('https://maps.googleapis.com/maps/api/geocode/json');
         geoUrl.searchParams.set('address', data.query);
         geoUrl.searchParams.set('key', apiKey);
-        geoUrl.searchParams.set('components', 'country:pk');
 
         const geoRes = await fetch(geoUrl.toString());
         const geoJson = await geoRes.json();
@@ -242,11 +241,10 @@ export const getAutocomplete = onCall(
       }
     }
 
-    // 3. Try Places API (New) Autocomplete with Pakistan region filter & location bias/restriction
+    // 3. Try Places API (New) Autocomplete with worldwide support & GPS location bias
     try {
       const newPlacesBody: Record<string, any> = {
         input: scopedTextQuery,
-        includedRegionCodes: ['pk'],
       };
 
       if (targetCenter) {
@@ -320,7 +318,6 @@ export const getAutocomplete = onCall(
       const url = new URL('https://maps.googleapis.com/maps/api/place/autocomplete/json');
       url.searchParams.set('input', scopedTextQuery);
       url.searchParams.set('key', apiKey);
-      url.searchParams.set('components', 'country:pk');
 
       if (targetCenter) {
         url.searchParams.set(

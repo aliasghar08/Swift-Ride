@@ -431,6 +431,12 @@ class LocationService {
     );
   }
 
+  Future<Map<String, String>> getDeviceRegionSignals() async {
+    final res = await _invokeSafe<Map<dynamic, dynamic>>('getDeviceRegionSignals');
+    if (res == null) return const {};
+    return res.map((k, v) => MapEntry(k.toString(), v?.toString() ?? ''));
+  }
+
   Future<void> setHasActiveRide(bool hasActiveRide) async {
     await _invokeSafe(
       NativeChannelConstants.methodSetHasActiveRide,

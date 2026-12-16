@@ -27,6 +27,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.telephony.TelephonyManager
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -876,6 +877,10 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler, Sens
                 fetchCurrentLocation(result)
             }
 
+            "getDeviceRegionSignals" -> {
+                result.success(getDeviceRegionSignals())
+            }
+
             "startLocationUpdates" -> {
                 val mode = call.argument<String>("mode") ?: "balanced"
                 val isOnline = call.argument<Boolean>("isOnline")
@@ -1041,7 +1046,7 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler, Sens
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         val isLegacyOrDeviceOnly = Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q ||
             isDeviceOnlyLocationMode(ctx)
-        val maxCacheAgeMs = if (isLegacyOrDeviceOnly) 600_000L else 120_000L
+        val maxCacheAgeMs = 900_000L // 15 minutes
         val maxCacheAccuracy = if (isLegacyOrDeviceOnly) 350f else 200f
 
         // 1. Instant Cache Seed Check: Inspect GPS_PROVIDER + NETWORK_PROVIDER + PASSIVE_PROVIDER
@@ -1064,15 +1069,17 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler, Sens
 
         if (freshCache != null) {
             result.success(serializeLocation(freshCache))
-            // Keep provider warm in background with a fresh-fix request
-            try {
-                if (isPlayServicesAvailable(ctx)) {
-                    getFusedClient().getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
-                }
-            } catch (_: SecurityException) {
-            } catch (_: ApiException) {
-            } catch (_: IllegalStateException) {
-            } catch (_: Exception) {}
+            // Trigger background live refresh if cached fix is older than 30 seconds
+            if ((now - freshCache.time) > 30_000L) {
+                try {
+                    if (isPlayServicesAvailable(ctx)) {
+                        getFusedClient().getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                    }
+                } catch (_: SecurityException) {
+                } catch (_: ApiException) {
+                } catch (_: IllegalStateException) {
+                } catch (_: Exception) {}
+            }
             return
         }
 
@@ -1164,7 +1171,17 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler, Sens
                         cleanupAndFinish(loc, null, null)
                     }
                 }.addOnFailureListener {
-                    // LocationManager continues racing
+                    // Fallback to balanced power accuracy while LocationManager continues racing
+                    try {
+                        getFusedClient().getCurrentLocation(
+                            Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                            cancellationTokenSource.token
+                        ).addOnSuccessListener { balancedLoc ->
+                            if (balancedLoc != null && isValidFix(balancedLoc, maxCacheAccuracy)) {
+                                cleanupAndFinish(balancedLoc, null, null)
+                            }
+                        }
+                    } catch (_: Exception) {}
                 }
             } catch (_: SecurityException) {
             } catch (_: ApiException) {
@@ -1172,8 +1189,8 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler, Sens
             } catch (_: Exception) {}
         }
 
-        // Extended cold-start window (12.0s) on older SDKs (<= 29) or Device Only mode
-        val timeoutMs = if (isLegacyOrDeviceOnly) 12_000L else 8_000L
+        // 15-second cold-start window across all parallel providers
+        val timeoutMs = 15_000L
         handler.postDelayed({
             cleanupAndFinish(
                 null,
@@ -1181,6 +1198,25 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler, Sens
                 "No valid GPS fix received within ${timeoutMs / 1000} seconds"
             )
         }, timeoutMs)
+    }
+
+    private fun getDeviceRegionSignals(): Map<String, String> {
+        val ctx = getActiveContext()
+        var simIso = ""
+        var networkIso = ""
+        try {
+            val tm = ctx.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            simIso = tm?.simCountryIso?.trim()?.uppercase() ?: ""
+            networkIso = tm?.networkCountryIso?.trim()?.uppercase() ?: ""
+        } catch (_: Exception) {}
+        val localeIso = java.util.Locale.getDefault().country?.trim()?.uppercase() ?: ""
+        val timeZoneId = java.util.TimeZone.getDefault().id ?: ""
+        return mapOf(
+            "simCountryIso" to simIso,
+            "networkCountryIso" to networkIso,
+            "localeCountryIso" to localeIso,
+            "timeZoneId" to timeZoneId
+        )
     }
 
     private fun promptLocationAccuracy(result: MethodChannel.Result) {

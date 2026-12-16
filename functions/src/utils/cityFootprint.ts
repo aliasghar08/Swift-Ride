@@ -36,9 +36,12 @@ export const DEFAULT_CITY_FOOTPRINT: CityFootprint = {
 };
 
 /**
- * Resolves the active Pakistani CityFootprint from live GPS coordinates.
+ * Resolves the active CityFootprint from live GPS coordinates.
+ * Preserves calibrated Pakistani city footprints and falls back to Jhang when
+ * coordinates are invalid/zero, while building a standard 5km -> 8km metro
+ * dispatch footprint around any coordinate worldwide.
  */
-export function resolveCityFootprint(lat: number, lng: number): CityFootprint {
+export function resolveCityFootprint(lat: number, lng: number, cityName?: string): CityFootprint {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
     return DEFAULT_CITY_FOOTPRINT;
   }
@@ -55,5 +58,14 @@ export function resolveCityFootprint(lat: number, lng: number): CityFootprint {
     }
   }
 
-  return bestCity ?? { ...DEFAULT_CITY_FOOTPRINT, centerLat: lat, centerLng: lng };
+  if (bestCity) return bestCity;
+
+  return {
+    name: cityName?.trim() || 'Metro Area',
+    centerLat: lat,
+    centerLng: lng,
+    radarRadiusKm: 15.0,
+    dispatchTier1Km: 5.0,
+    dispatchTier2Km: 8.0,
+  };
 }

@@ -9,9 +9,12 @@ import '../../core/provider/custom_provider.dart';
 import '../../core/routing/app_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/design_tokens.dart';
+import '../../core/utils/global_region_registry.dart';
 import '../../core/utils/phone_number_formatter.dart';
+import '../../domain/models/user_model.dart';
 import '../../domain/models/user_role.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/location_provider.dart';
 import '../../services/auth_service.dart';
 import '../common/google_logo.dart';
 import '../common/human_verification_widget.dart';
@@ -24,6 +27,44 @@ enum AuthStep { phone, autoVerifying, otp, profile }
 /// resend timer, profile onboarding, and quick test number autofill.
 class PhoneAuthScreen extends StatefulWidget {
   final VoidCallback? onAuthSuccess;
+
+  /// 5-tier automatic dialing-country resolver:
+  /// 1. Live or cached real GPS coordinates / reverse-geocoded ISO
+  /// 2. Native SIM / cellular network ISO
+  /// 3. System IANA Timezone ID
+  /// 4. Device system locale country code
+  /// 5. Permanent fallback: Pakistan (`PK +92`)
+  static RegionConfig resolveInitialRegion({
+    double? latitude,
+    double? longitude,
+    bool hasRealLocation = false,
+    String? locationIso,
+    String? simCountryIso,
+    String? networkCountryIso,
+    String? timeZoneId,
+    String? localeCountryIso,
+  }) {
+    if (hasRealLocation) {
+      final fromIso = GlobalRegionRegistry.resolveFromIso(locationIso);
+      if (fromIso != null) return fromIso;
+      if (latitude != null && longitude != null) {
+        final fromCoords =
+            GlobalRegionRegistry.resolveFromCoordinates(latitude, longitude);
+        if (fromCoords != null) return fromCoords;
+      }
+    }
+    final fromSim = GlobalRegionRegistry.resolveFromIso(simCountryIso) ??
+        GlobalRegionRegistry.resolveFromIso(networkCountryIso);
+    if (fromSim != null) return fromSim;
+
+    final fromTz = GlobalRegionRegistry.resolveFromTimezone(timeZoneId);
+    if (fromTz != null) return fromTz;
+
+    final fromLocale = GlobalRegionRegistry.resolveFromIso(localeCountryIso);
+    if (fromLocale != null) return fromLocale;
+
+    return GlobalRegionRegistry.fallbackRegion;
+  }
 
   const PhoneAuthScreen({super.key, this.onAuthSuccess});
 
@@ -72,6 +113,10 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
   bool _isGoogleLoading = false;
   bool _isAppleLoading = false;
   bool get _isSocialLoading => _isGoogleLoading || _isAppleLoading;
+  RegionConfig _selectedRegion = GlobalRegionRegistry.fallbackRegion;
+  bool _manualCountrySelected = false;
+  LocationProvider? _attachedLocationProvider;
+  VoidCallback? _locationListener;
 
   /// Sign in with Apple is only offered on Apple platforms (iOS / macOS).
   bool get _showAppleSignIn =>
@@ -131,12 +176,18 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
       final auth = CustomChangeNotifierProvider.read<AuthProvider>(context);
       if (auth.currentUser.phone.isNotEmpty) {
         final p = auth.currentUser.phone;
-        if (p.startsWith('+92')) {
-          _phoneController.text = p.substring(3);
+        final matched = GlobalRegionRegistry.regions
+            .where((r) => p.startsWith(r.dialCode))
+            .toList()
+          ..sort((a, b) => b.dialCode.length.compareTo(a.dialCode.length));
+        if (matched.isNotEmpty) {
+          _selectedRegion = matched.first;
+          _phoneController.text = p.substring(matched.first.dialCode.length);
         } else {
           _phoneController.text = p;
         }
       }
+      _initRegionAutoDetection();
       if (auth.currentUser.fullName.isNotEmpty &&
           auth.currentUser.fullName != 'Guest User') {
         _nameController.text = auth.currentUser.fullName;
@@ -152,8 +203,58 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
     });
   }
 
+  Future<void> _initRegionAutoDetection() async {
+    final locProv = CustomChangeNotifierProvider.maybeOf<LocationProvider>(context);
+    if (locProv != null) {
+      _attachedLocationProvider = locProv;
+      _locationListener = () {
+        if (!mounted || _manualCountrySelected || !locProv.hasRealFix) return;
+        final resolved = PhoneAuthScreen.resolveInitialRegion(
+          latitude: locProv.latitude,
+          longitude: locProv.longitude,
+          hasRealLocation: true,
+          locationIso: locProv.isoCountryCode,
+        );
+        if (resolved.isoCode != _selectedRegion.isoCode) {
+          setState(() => _selectedRegion = resolved);
+        }
+      };
+      locProv.addListener(_locationListener!);
+    }
+
+    final signals = locProv != null
+        ? await locProv.getDeviceRegionSignals()
+        : const <String, String>{};
+    if (!mounted || _manualCountrySelected) return;
+    final bindingName = WidgetsBinding.instance.runtimeType.toString();
+    final isTestBinding =
+        bindingName.contains('Test') || bindingName.contains('Automated');
+    final localeIso = isTestBinding
+        ? null
+        : WidgetsBinding.instance.platformDispatcher.locale.countryCode;
+    final resolved = PhoneAuthScreen.resolveInitialRegion(
+      latitude: locProv?.latitude,
+      longitude: locProv?.longitude,
+      hasRealLocation: locProv?.hasRealFix ?? false,
+      locationIso: locProv?.isoCountryCode,
+      simCountryIso: signals['simCountryIso'],
+      networkCountryIso: signals['networkCountryIso'],
+      timeZoneId: signals['timeZoneId'],
+      localeCountryIso: signals['localeCountryIso']?.isNotEmpty == true
+          ? signals['localeCountryIso']
+          : localeIso,
+    );
+    if (resolved.isoCode != _selectedRegion.isoCode) {
+      setState(() => _selectedRegion = resolved);
+    }
+  }
+
   @override
   void dispose() {
+    if (_locationListener != null && _attachedLocationProvider != null) {
+      _attachedLocationProvider!.removeListener(_locationListener!);
+      _locationListener = null;
+    }
     _countdownTimer?.cancel();
     _autoVerifyTimer?.cancel();
     _phoneController.removeListener(_handlePhoneInputChanged);
@@ -391,33 +492,130 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
     });
   }
 
+  Future<void> _showCountryPicker(bool isDark) async {
+    String query = '';
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final filtered = GlobalRegionRegistry.regions.where((r) {
+              if (query.trim().isEmpty) return true;
+              final q = query.trim().toLowerCase();
+              return r.name.toLowerCase().contains(q) ||
+                  r.isoCode.toLowerCase().contains(q) ||
+                  r.dialCode.contains(q);
+            }).toList();
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: 16,
+                  right: 16,
+                  top: 14,
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+                ),
+                child: SizedBox(
+                  height: 420,
+                  child: Column(
+                    children: [
+                      TextField(
+                        autofocus: true,
+                        decoration: const InputDecoration(
+                          hintText: 'Search country or dial code...',
+                          prefixIcon: Icon(Icons.search_rounded),
+                        ),
+                        onChanged: (v) => setModalState(() => query = v),
+                      ),
+                      const SizedBox(height: 10),
+                      Expanded(
+                        child: ListView.builder(
+                          itemCount: filtered.length,
+                          itemBuilder: (_, idx) {
+                            final region = filtered[idx];
+                            final selected =
+                                region.isoCode == _selectedRegion.isoCode;
+                            return ListTile(
+                              leading: Text(
+                                region.flagEmoji,
+                                style: const TextStyle(fontSize: 22),
+                              ),
+                              title: Text(region.name),
+                              trailing: Text(
+                                region.dialCode,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: selected
+                                      ? AppTheme.primaryBlue
+                                      : AppTheme.slateMuted,
+                                ),
+                              ),
+                              selected: selected,
+                              onTap: () {
+                                setState(() {
+                                  _selectedRegion = region;
+                                  _manualCountrySelected = true;
+                                });
+                                Navigator.of(ctx).pop();
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   String _formatPhoneNumber(String raw) {
+    final normalized = AppUser.normalizePhoneForRegion(
+      raw,
+      region: _selectedRegion,
+    );
+    if (normalized != null) return normalized;
     var trimmed = raw.trim();
     if (trimmed.startsWith('+')) {
       return '+${trimmed.replaceAll(RegExp(r'\D'), '')}';
     }
     var cleaned = trimmed.replaceAll(RegExp(r'\D'), '');
-    if (cleaned.startsWith('00')) {
-      return '+${cleaned.substring(2)}';
+    if (_selectedRegion.stripTrunkZero) {
+      while (cleaned.startsWith('0')) {
+        cleaned = cleaned.substring(1);
+      }
     }
-    cleaned = PhoneNumberFormatter.clean(cleaned);
-    return '+92$cleaned';
+    return '${_selectedRegion.dialCode}$cleaned';
   }
 
   Future<void> _handleSendOtp() async {
     _clearInlineError();
     final rawPhone = _phoneController.text.trim();
     if (rawPhone.isEmpty) {
-      _setError('Please enter your mobile phone number (e.g. 3XX XXXXXXX).');
+      _setError(
+        'Please enter your mobile phone number (e.g. ${_selectedRegion.phoneExample}).',
+      );
       return;
     }
 
     final fullPhone = _formatPhoneNumber(rawPhone);
     final rawDigits = fullPhone.replaceAll(RegExp(r'\D'), '');
-    // E.164 verification: must be at least + followed by 11+ total digits (e.g. +92 + 10 digits or +1 + 10 digits)
-    if (fullPhone.length < 12 || rawDigits.length < 11) {
+    final minTotalDigits = _selectedRegion.isPakistan ? 11 : 7;
+    if (!fullPhone.startsWith('+') ||
+        rawDigits.length < minTotalDigits ||
+        rawDigits.length > 15) {
       _setError(
-        'Please enter a valid 10-digit mobile number (e.g. 3XX XXXXXXX).',
+        _selectedRegion.isPakistan
+            ? 'Please enter a valid 10-digit mobile number (e.g. ${_selectedRegion.phoneExample}).'
+            : 'Please enter a valid mobile number (e.g. ${_selectedRegion.phoneExample}).',
       );
       return;
     }
@@ -1166,28 +1364,43 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
             child: Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: c.surfaceRaised,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      const Text('🇵🇰', style: TextStyle(fontSize: 16)),
-                      const SizedBox(width: 5),
-                      Text(
-                        '+92',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: layout.fontSize(14),
-                          color: isDark ? Colors.white : AppTheme.darkNavy,
+                InkWell(
+                  key: const Key('country_dial_code_picker'),
+                  onTap: () => _showCountryPicker(isDark),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.surfaceRaised,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _selectedRegion.flagEmoji,
+                          style: const TextStyle(fontSize: 16),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 5),
+                        Text(
+                          _selectedRegion.dialCode,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: layout.fontSize(14),
+                            color: isDark ? Colors.white : AppTheme.darkNavy,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.arrow_drop_down_rounded,
+                          size: 18,
+                          color: isDark ? Colors.white70 : AppTheme.slateMuted,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -1202,16 +1415,16 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
                       _clearInlineError();
                       _handlePhoneInputChanged();
                     },
-                    inputFormatters: [
-                      const PhoneNumberFormatter(),
-                    ],
+                    inputFormatters: _selectedRegion.isPakistan
+                        ? [const PhoneNumberFormatter()]
+                        : [FilteringTextInputFormatter.allow(RegExp(r'[0-9\s\-]'))],
                     style: TextStyle(
                       fontSize: layout.fontSize(15),
                       fontWeight: FontWeight.w600,
                       letterSpacing: 1.0,
                     ),
                     decoration: InputDecoration(
-                      hintText: '3XX XXXXXXX',
+                      hintText: _selectedRegion.phoneExample,
                       isDense: true,
                       filled: false,
                       fillColor: Colors.transparent,

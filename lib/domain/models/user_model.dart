@@ -1,3 +1,4 @@
+import '../../core/utils/global_region_registry.dart';
 import 'user_role.dart';
 
 class AppUser {
@@ -67,17 +68,43 @@ class AppUser {
 
   /// Normalises a phone number to digits with an optional leading '+'.
   ///
-  /// Returns null when the input cannot be a phone number, so callers can reject
-  /// it instead of storing something useless for emergency dispatch.
+  /// Supports valid international E.164 numbers (`7–15` digits) while preserving
+  /// Pakistan (`+92`) formatting.
   static String? normalizePhone(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return null;
 
     final hasPlus = trimmed.startsWith('+');
-    final digits = trimmed.replaceAll(RegExp(r'[^0-9]'), '');
-    if (digits.length < 9 || digits.length > 15) return null;
+    final digits = trimmed.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 7 || digits.length > 15) return null;
+    if (hasPlus && digits.startsWith('0')) return null;
 
     return hasPlus ? '+$digits' : digits;
+  }
+
+  /// Normalises a local or international phone string for [region]
+  /// (defaulting to Pakistan `+92`), stripping trunk `0` when applicable.
+  static String? normalizePhoneForRegion(
+    String raw, {
+    RegionConfig? region,
+  }) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('+')) {
+      return normalizePhone(trimmed);
+    }
+    var digits = trimmed.replaceAll(RegExp(r'\D'), '');
+    if (digits.startsWith('00') && digits.length > 4) {
+      return normalizePhone('+${digits.substring(2)}');
+    }
+    final active = region ?? GlobalRegionRegistry.fallbackRegion;
+    if (active.stripTrunkZero) {
+      while (digits.startsWith('0')) {
+        digits = digits.substring(1);
+      }
+    }
+    if (digits.isEmpty) return null;
+    return normalizePhone('${active.dialCode}$digits');
   }
 
   AppUser copyWith({

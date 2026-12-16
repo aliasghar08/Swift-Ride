@@ -1470,6 +1470,7 @@ const SaveEditedCnicDetailsSchema = z.object({
   fullName: z.string().optional(),
   fatherName: z.string().optional(),
   cnicNumber: z.string().optional(),
+  countryCode: z.string().min(2).max(4).optional(),
   gender: z.string().optional(),
   dateOfBirth: z.string().optional(),
   expiryDate: z.string().optional(),
@@ -1490,15 +1491,27 @@ export const saveEditedCnicDetails = onCall(
     const data = validateInput(SaveEditedCnicDetailsSchema, request.data);
     const driverId = caller.uid;
 
+    const isPakistan = !data.countryCode || data.countryCode.trim().toUpperCase() === 'PK';
     const rawCnic = data.cnicNumber?.trim();
     let normalizedCnic: string | null = null;
     if (rawCnic && rawCnic.length > 0) {
-      normalizedCnic = normalizePakistaniCnic(rawCnic);
-      if (!normalizedCnic) {
-        throw new HttpsError(
-          'invalid-argument',
-          'Invalid Pakistani CNIC format. Use XXXXX-XXXXXXX-X with a valid province prefix (1–7).'
-        );
+      if (isPakistan) {
+        normalizedCnic = normalizePakistaniCnic(rawCnic);
+        if (!normalizedCnic) {
+          throw new HttpsError(
+            'invalid-argument',
+            'Invalid Pakistani CNIC format. Use XXXXX-XXXXXXX-X with a valid province prefix (1–7).'
+          );
+        }
+      } else {
+        const cleanedIntl = rawCnic.toUpperCase().replace(/\s+/g, '');
+        if (!/^[A-Z0-9-]{5,20}$/.test(cleanedIntl)) {
+          throw new HttpsError(
+            'invalid-argument',
+            'Invalid Government ID / Driver License format. Enter 5–20 alphanumeric characters.'
+          );
+        }
+        normalizedCnic = cleanedIntl;
       }
 
       const dupSnap = await db
@@ -1509,7 +1522,9 @@ export const saveEditedCnicDetails = onCall(
       if (dupSnap.docs.some((d) => d.id !== driverId)) {
         throw new HttpsError(
           'already-exists',
-          'This CNIC number is already linked to another captain account.'
+          isPakistan
+            ? 'This CNIC number is already linked to another captain account.'
+            : 'This Government ID / License number is already linked to another captain account.'
         );
       }
     }

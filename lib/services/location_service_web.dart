@@ -53,6 +53,8 @@ class LocationService {
   bool get isBroadcasting => _isBroadcasting;
   bool get hasRealFix => _hasRealFix;
 
+  Future<Map<String, String>> getDeviceRegionSignals() async => const {};
+
   Future<bool> checkPermission() async {
     debugPrint('[WEB] checkPermission: called');
     try {

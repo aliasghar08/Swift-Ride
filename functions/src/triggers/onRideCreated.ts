@@ -4,6 +4,7 @@ import { APP_CONSTANTS, REQUIRE_DRIVER_VERIFICATION } from '../config/constants'
 import { notifyDriversOfRide, notifyDriverOfPoolDetour } from '../modules/notifications';
 import { resolveCityFootprint } from '../utils/cityFootprint';
 import { getVehiclePoolingProfile } from '../modules/rides/recalculateSharedFares';
+import { computePoolLowerBoundKm } from '../utils/poolDpOptimizer';
 import * as geofire from 'geofire-common';
 
 export const onRideCreated = onDocumentCreated(
@@ -237,6 +238,18 @@ export const onRideCreated = onDocumentCreated(
             existingDropoffGeo.longitude,
           ];
 
+          const poolProfile = getVehiclePoolingProfile(aRide.vehicleType, cityFootprint.name);
+          // Greedy O(1) triangular-inequality lower-bound pruning before detour math
+          const lowerBoundKm = computePoolLowerBoundKm(
+            driverCoord,
+            center,
+            dropoffCoord,
+            existingDropoffCoord,
+          );
+          if (poolProfile.maxPassengerSeats < 2 || lowerBoundKm > poolProfile.maxDetourKm) {
+            continue;
+          }
+
           // Haversine Detour Calculation:
           // Added Detour = dist(Driver, NewPickup) + dist(NewPickup, NewDropoff) + dist(NewDropoff, ExistingDropoff) - dist(Driver, ExistingDropoff)
           const distDriverToNewPickup = geofire.distanceBetween(driverCoord, center);
@@ -248,7 +261,6 @@ export const onRideCreated = onDocumentCreated(
             0,
             distDriverToNewPickup + distNewPickupToNewDrop + distNewDropToExistingDrop - distDirect
           );
-          const poolProfile = getVehiclePoolingProfile(aRide.vehicleType, cityFootprint.name);
           const sharedOverlapKm = Math.max(
             0,
             distDirect - Math.max(0, distDriverToNewPickup + distNewDropToExistingDrop)

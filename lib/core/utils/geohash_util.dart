@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'lru_memoizer.dart';
 
 /// Representation of a bounding box for a geohash.
 class GeohashBounds {
@@ -121,11 +122,29 @@ class GeohashUtil {
     return true;
   }
 
+  static final LruMemoizer<(int, int, int), String> _geohashCellCache =
+      LruMemoizer<(int, int, int), String>(maxEntries: 256);
+
   /// Encodes latitude and longitude into a geohash string of given precision.
   static String encode(double latitude, double longitude, [int precision = 7]) {
     if (precision < 1 || precision > 12) {
       throw ArgumentError.value(precision, 'precision', 'Precision must be between 1 and 12.');
     }
+    if (precision <= 6) {
+      final cellKey = (
+        (latitude * 1000).round(),
+        (longitude * 1000).round(),
+        precision,
+      );
+      return _geohashCellCache.getOrCompute(
+        cellKey,
+        () => _encodeInternal(latitude, longitude, precision),
+      );
+    }
+    return _encodeInternal(latitude, longitude, precision);
+  }
+
+  static String _encodeInternal(double latitude, double longitude, int precision) {
 
     double minLat = -90.0;
     double maxLat = 90.0;
@@ -531,6 +550,9 @@ class CityFootprint {
     CityFootprint(name: 'Chiniot', centerLat: 31.7200, centerLng: 72.9789, radarRadiusKm: 8.0, dispatchTier1Km: 4.0, dispatchTier2Km: 6.0),
   ];
 
+  static final LruMemoizer<(int, int), CityFootprint> _cityResolveCache =
+      LruMemoizer<(int, int), CityFootprint>(maxEntries: 64);
+
   /// Resolves the active city footprint from live GPS coordinates (defaulting to 10 km).
   static CityFootprint resolve(double lat, double lng) {
     if (lat == 0 && lng == 0) {
@@ -543,35 +565,37 @@ class CityFootprint {
         dispatchTier2Km: 7.5,
       );
     }
+    final cellKey = ((lat * 1000).round(), (lng * 1000).round());
+    return _cityResolveCache.getOrCompute(cellKey, () {
+      CityFootprint? best;
+      double bestDistKm = double.infinity;
 
-    CityFootprint? best;
-    double bestDistKm = double.infinity;
-
-    for (final city in cities) {
-      final dLat = (lat - city.centerLat) * (pi / 180.0);
-      final dLng = (lng - city.centerLng) * (pi / 180.0);
-      final a = sin(dLat / 2) * sin(dLat / 2) +
-          cos(city.centerLat * (pi / 180.0)) *
-              cos(lat * (pi / 180.0)) *
-              sin(dLng / 2) *
-              sin(dLng / 2);
-      final distKm = 6371.0 * 2 * atan2(sqrt(a), sqrt(1 - a));
-      final threshold = max(city.radarRadiusKm, 12.0);
-      if (distKm <= threshold && distKm < bestDistKm) {
-        bestDistKm = distKm;
-        best = city;
+      for (final city in cities) {
+        final dLat = (lat - city.centerLat) * (pi / 180.0);
+        final dLng = (lng - city.centerLng) * (pi / 180.0);
+        final a = sin(dLat / 2) * sin(dLat / 2) +
+            cos(city.centerLat * (pi / 180.0)) *
+                cos(lat * (pi / 180.0)) *
+                sin(dLng / 2) *
+                sin(dLng / 2);
+        final distKm = 6371.0 * 2 * atan2(sqrt(a), sqrt(1 - a));
+        final threshold = max(city.radarRadiusKm, 12.0);
+        if (distKm <= threshold && distKm < bestDistKm) {
+          bestDistKm = distKm;
+          best = city;
+        }
       }
-    }
 
-    return best ??
-        CityFootprint(
-          name: 'Regional Area',
-          centerLat: lat,
-          centerLng: lng,
-          radarRadiusKm: 10.0,
-          dispatchTier1Km: 5.0,
-          dispatchTier2Km: 7.5,
-        );
+      return best ??
+          CityFootprint(
+            name: 'Regional Area',
+            centerLat: lat,
+            centerLng: lng,
+            radarRadiusKm: 10.0,
+            dispatchTier1Km: 5.0,
+            dispatchTier2Km: 7.5,
+          );
+    });
   }
 
   /// Appropriate Google Maps camera zoom to frame [radarRadiusKm] cleanly.

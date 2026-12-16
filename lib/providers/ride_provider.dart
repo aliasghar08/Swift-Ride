@@ -657,12 +657,15 @@ class RideProvider extends ChangeNotifier {
     );
   }
 
-  /// Sorts driver offers ascending by fare (cheapest first, rating as tie-breaker).
+  /// Greedy sort: cheapest fare first, highest rating, then lowest ETA.
   List<RideOffer> _sortOffersCheapestFirst(List<RideOffer> offers) {
     final sorted = List<RideOffer>.from(offers);
     sorted.sort((a, b) {
       final comp = a.counterFare.compareTo(b.counterFare);
-      return comp != 0 ? comp : b.driverRating.compareTo(a.driverRating);
+      if (comp != 0) return comp;
+      final ratingComp = b.driverRating.compareTo(a.driverRating);
+      if (ratingComp != 0) return ratingComp;
+      return a.etaMinutes.compareTo(b.etaMinutes);
     });
     return sorted;
   }
@@ -682,22 +685,30 @@ class RideProvider extends ChangeNotifier {
         ? math.min(ride.maxAutoAcceptFare!, ride.fare)
         : ride.fare;
 
-    if (_isAcceptingOffer) return;
+    if (_isAcceptingOffer || offers.isEmpty) return;
 
+    // Greedy O(1) check: sortedOffers.first is the globally cheapest offer.
+    // Find first active pending offer (typically offers.first) and short-circuit.
+    RideOffer? bestOffer;
     for (final offer in offers) {
       final status = offer.status.toUpperCase();
-      if ((status == 'PENDING' || status.isEmpty) &&
-          offer.counterFare <= ceiling &&
-          !_inFlightOfferIds.contains(offer.id)) {
-        final message =
-            "Auto-Matched at PKR ${offer.counterFare.toInt()} (Within your PKR ${ceiling.toInt()} offer)!";
-        _autoNegotiateBanner = message;
-        debugPrint('[RideProvider] $message');
-        onAutoNegotiateAccepted?.call(message);
-        acceptCounterOffer(rideId, offer);
+      if (status == 'PENDING' || status.isEmpty) {
+        bestOffer = offer;
         break;
       }
     }
+    if (bestOffer == null) return;
+    if (bestOffer.counterFare > ceiling ||
+        _inFlightOfferIds.contains(bestOffer.id)) {
+      return;
+    }
+
+    final message =
+        "Auto-Matched at PKR ${bestOffer.counterFare.toInt()} (Within your PKR ${ceiling.toInt()} offer)!";
+    _autoNegotiateBanner = message;
+    debugPrint('[RideProvider] $message');
+    onAutoNegotiateAccepted?.call(message);
+    acceptCounterOffer(rideId, bestOffer);
   }
 
   /// Automatically or manually accepts a driver's counter offer.

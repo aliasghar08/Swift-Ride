@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import '../../core/utils/lru_memoizer.dart';
 import '../../services/native/cloud_functions_client.dart';
 import 'package:flutter/foundation.dart';
 import '../../domain/models/cargo_details_model.dart';
@@ -46,6 +47,14 @@ class PricingMLService {
   static const Duration _cloudTimeout = Duration(seconds: 3);
 
   final Map<String, _CachedEconomicsEntry> _quoteCache = {};
+  final LruMemoizer<Object, TripEconomics> _deterministicCache =
+      LruMemoizer<Object, TripEconomics>(
+    maxEntries: 128,
+    ttl: const Duration(minutes: 5),
+  );
+  @visibleForTesting
+  LruMemoizer<Object, TripEconomics> get deterministicCacheForTesting =>
+      _deterministicCache;
   String _activeModelVersion = 'cloud_v1';
 
   String get activeModelVersion => _activeModelVersion;
@@ -281,6 +290,23 @@ class PricingMLService {
     final int clampedStops = stopCount.clamp(0, 3);
     final int clampedWaitMin = extraWaitMin.clamp(0, 120);
 
+    final memoKey = (
+      (validDist * 10).round(),
+      validDur.round(),
+      (congestionRatio * 20).round(),
+      vehicleType.name,
+      validRoad.round(),
+      effectiveAc,
+      clampedSeats,
+      validFuelPrice.round(),
+      ((platformFeeRate ?? 0.02) * 1000).round(),
+      carEngineTier?.name ?? (carModel ?? ''),
+      clampedStops,
+      clampedWaitMin,
+      fuelAverageKmPerL?.round() ?? 0,
+    );
+
+    return _deterministicCache.getOrCompute(memoKey, () {
     final congestionFuelPenalty =
         1.0 + (congestionRatio - 1.0) * 0.23 + (clampedStops * 0.03);
     final roadFuelPenalty =
@@ -407,6 +433,7 @@ class PricingMLService {
       acEnabled: effectiveAc,
       platformFeeRate: effectiveFeeRate,
     );
+    });
   }
 
   /// Predicts trip economics via the Gen 2 `predictTripEconomics` Cloud Function

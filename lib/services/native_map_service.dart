@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/services/runtime_device_profiler.dart';
+import '../core/utils/lru_memoizer.dart';
 import 'android_map_poi_service.dart';
 import 'coordinate_parser.dart';
 import 'ios_map_poi_service.dart';
@@ -781,6 +782,9 @@ List<LatLng> _decimatePolylineIsolate(({List<LatLng> points, int maxPoints}) arg
     PolylineSimplifier.decimate(args.points, args.maxPoints);
 
 class PolylineSimplifier {
+  static final LruMemoizer<Object, List<LatLng>> _decimateCache =
+      LruMemoizer<Object, List<LatLng>>(maxEntries: 32);
+
   /// Offloads Douglas-Peucker decimation to a background isolate when the
   /// polyline exceeds 300 points so low-end UI threads stay jank-free.
   static Future<List<LatLng>> decimateAsync(List<LatLng> points, int maxPoints) {
@@ -795,22 +799,32 @@ class PolylineSimplifier {
   static List<LatLng> decimate(List<LatLng> points, int maxPoints) {
     if (points.length <= maxPoints || maxPoints < 2) return points;
 
-    double tolerance = 0.00005; // ~5m
-    var simplified = _douglasPeucker(points, tolerance);
-    while (simplified.length > maxPoints && tolerance < 0.05) {
-      tolerance *= 1.8;
-      simplified = _douglasPeucker(points, tolerance);
-    }
-    if (simplified.length <= maxPoints) return simplified;
+    final memoKey = (
+      points.length,
+      points.first.latitude,
+      points.first.longitude,
+      points.last.latitude,
+      points.last.longitude,
+      maxPoints,
+    );
+    return _decimateCache.getOrCompute(memoKey, () {
+      double tolerance = 0.00005; // ~5m
+      var simplified = _douglasPeucker(points, tolerance);
+      while (simplified.length > maxPoints && tolerance < 0.05) {
+        tolerance *= 1.8;
+        simplified = _douglasPeucker(points, tolerance);
+      }
+      if (simplified.length <= maxPoints) return simplified;
 
-    // Uniform stride fallback preserving start and end
-    final out = <LatLng>[points.first];
-    final step = (simplified.length - 1) / (maxPoints - 1);
-    for (int i = 1; i < maxPoints - 1; i++) {
-      out.add(simplified[(i * step).round()]);
-    }
-    out.add(points.last);
-    return out;
+      // Uniform stride fallback preserving start and end
+      final out = <LatLng>[points.first];
+      final step = (simplified.length - 1) / (maxPoints - 1);
+      for (int i = 1; i < maxPoints - 1; i++) {
+        out.add(simplified[(i * step).round()]);
+      }
+      out.add(points.last);
+      return out;
+    });
   }
 
   static List<LatLng> _douglasPeucker(List<LatLng> pts, double epsilon) {

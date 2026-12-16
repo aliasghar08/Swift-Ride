@@ -95,8 +95,20 @@ class _DriverDemandRadarScreenState extends State<DriverDemandRadarScreen> {
     final footprint = CityFootprint.resolve(lat, lng);
     final driverVehicleType = driverProv.driverProfile.vehicle.type;
 
-    final hotspots = widget.hotspotsOverride ??
+    final rawHotspots = widget.hotspotsOverride ??
         DriverViewModel().demandHotspots;
+    // Greedy net-yield hotspot ranking (highest hourly net return first)
+    final hotspots = List<DemandHotspot>.from(rawHotspots)
+      ..sort((a, b) {
+        double netYield(DemandHotspot h) {
+          final distKm = h.distanceToKm(lat, lng);
+          final deadheadFuelPkr = distKm * 12.0;
+          final deadheadMin = distKm * 2.5;
+          final netFare = (h.avgFarePkr * 0.98) - deadheadFuelPkr;
+          return netFare / (deadheadMin + 5.0 > 1.0 ? deadheadMin + 5.0 : 1.0);
+        }
+        return netYield(b).compareTo(netYield(a));
+      });
 
     final selected = _selectedHotspot ?? (hotspots.isNotEmpty ? hotspots.first : null);
 

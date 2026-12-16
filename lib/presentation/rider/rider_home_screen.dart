@@ -2482,6 +2482,35 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   ),
                 ),
               ],
+              if (_viewModel.transitStopOptimization case final opt?
+                  when !opt.isAlreadyOptimal && opt.savedDistanceKm >= 0.4) ...[
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: ActionChip(
+                    key: const Key('optimize_stop_order_chip'),
+                    avatar: const Icon(
+                      Icons.auto_fix_high_rounded,
+                      size: 15,
+                      color: AppTheme.emeraldGreen,
+                    ),
+                    label: Text(
+                      'Optimize Stop Order (Save ${opt.savedDistanceKm.toStringAsFixed(1)} km)',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.emeraldGreen,
+                      ),
+                    ),
+                    backgroundColor: AppTheme.emeraldGreen.withValues(alpha: 0.14),
+                    side: BorderSide(
+                      color: AppTheme.emeraldGreen.withValues(alpha: 0.45),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _viewModel.applyOptimalTransitStopOrder(),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

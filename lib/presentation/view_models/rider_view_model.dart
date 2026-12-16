@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/utils/geohash_util.dart';
+import '../../core/utils/route_dp_optimizer.dart';
 import '../../services/native_map_service.dart';
 import '../../core/utils/distance_calculator.dart';
 import '../../domain/models/cargo_details_model.dart';
@@ -795,6 +796,32 @@ class RiderViewModel extends ChangeNotifier {
     if (_transitStops.isEmpty) return;
     _transitStops.clear();
     _autoPrivateNotice = null;
+    notifyListeners();
+    await autoFetchRoute();
+  }
+
+  /// Evaluates Held-Karp Bitmask DP over [_transitStops] between pickup and dropoff.
+  TransitOptimizationResult? get transitStopOptimization {
+    final pickup = _pickupLocation;
+    final dropoff = _dropoffLocation;
+    if (pickup == null || dropoff == null || _transitStops.length < 2) {
+      return null;
+    }
+    return RouteDpOptimizer.optimizeTransitStops(
+      pickup: pickup,
+      dropoff: dropoff,
+      stops: _transitStops,
+    );
+  }
+
+  /// Applies the Bitmask DP optimal transit stop ordering in 1 tap and refreshes route.
+  Future<void> applyOptimalTransitStopOrder() async {
+    final opt = transitStopOptimization;
+    if (opt == null || opt.isAlreadyOptimal) return;
+    _transitStops
+      ..clear()
+      ..addAll(opt.optimizedStops);
+    _deviceService.triggerHaptic('selection');
     notifyListeners();
     await autoFetchRoute();
   }

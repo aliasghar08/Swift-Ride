@@ -81,6 +81,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
   double _bottomSheetHeight = 0.0;
   int _lastOfferCount = 0;
   int _offerExpandNonce = 0;
+  String? _lastRiderNavRideKey;
   double _poiCardHeight = 0.0;
   double _pinningBarHeight = 0.0;
   final double _bottomAdHeight = 0.0;
@@ -1135,6 +1136,38 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
         final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
         final isPinning = _isPinningOnMap || _viewModel.isPinMode;
         final isNavigating = currentRide != null;
+
+        if (currentRide == null) {
+          _lastRiderNavRideKey = null;
+        } else if (currentRide.status == RideStatus.accepted &&
+            _lastRiderNavRideKey != '${currentRide.id}_accepted') {
+          _lastRiderNavRideKey = '${currentRide.id}_accepted';
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Matched with Captain! Starting navigation...'),
+                backgroundColor: AppTheme.emeraldGreen,
+                duration: Duration(seconds: 2),
+              ),
+            );
+            final hasPassengerGps =
+                locProv.latitude != 0.0 || locProv.longitude != 0.0;
+            final navLat = hasPassengerGps
+                ? locProv.latitude
+                : currentRide.pickup.latitude;
+            final navLng = hasPassengerGps
+                ? locProv.longitude
+                : currentRide.pickup.longitude;
+            _mapController?.followNavigation(
+              target: LatLng(navLat, navLng),
+              bearing: locProv.heading,
+              zoom: 17.5,
+              tilt: 48.0,
+            );
+          });
+        }
         final double effectiveBottomHeight;
         if (isPinning) {
           effectiveBottomHeight =
@@ -1391,19 +1424,28 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                           ? (driverTelemetry.speed * 3.6).clamp(0.0, 160.0)
                           : 0.0;
 
+                  final hasPassengerGps =
+                      locProv.latitude != 0.0 || locProv.longitude != 0.0;
+                  final anchorLat = hasPassengerGps
+                      ? locProv.latitude
+                      : (driverTelemetry != null && !driverTelemetry.isStale
+                          ? driverTelemetry.latitude
+                          : currentRide.pickup.latitude);
+                  final anchorLng = hasPassengerGps
+                      ? locProv.longitude
+                      : (driverTelemetry != null && !driverTelemetry.isStale
+                          ? driverTelemetry.longitude
+                          : currentRide.pickup.longitude);
+                  final anchorHeading = hasPassengerGps
+                      ? locProv.heading
+                      : (driverTelemetry?.heading ?? 0.0);
+
                   return LiveNavigationHud(
                     isDriver: false,
                     activeRoute: activeRoute,
-                    currentVehicleLocation: LatLng(
-                      driverTelemetry != null && !driverTelemetry.isStale
-                          ? driverTelemetry.latitude
-                          : currentRide.pickup.latitude,
-                      driverTelemetry != null && !driverTelemetry.isStale
-                          ? driverTelemetry.longitude
-                          : currentRide.pickup.longitude,
-                    ),
+                    currentVehicleLocation: LatLng(anchorLat, anchorLng),
                     currentSpeedKmh: driverSpeedKmh,
-                    heading: driverTelemetry?.heading ?? 0.0,
+                    heading: anchorHeading,
                     destinationAddress: targetName,
                     remainingDistanceKm: activeRoute?.distanceKm ?? 2.5,
                     remainingDurationMin: activeRoute?.durationMin ?? 6.0,
@@ -1412,20 +1454,10 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                     isTrafficLayerActive: _showTraffic,
                     onRecenter: () {
                       setState(() => _userMovedMap = false);
-                      final lat = driverTelemetry != null &&
-                              !driverTelemetry.isStale
-                          ? driverTelemetry.latitude
-                          : currentRide.pickup.latitude;
-                      final lng = driverTelemetry != null &&
-                              !driverTelemetry.isStale
-                          ? driverTelemetry.longitude
-                          : currentRide.pickup.longitude;
-                      final heading = driverTelemetry?.heading ?? 0.0;
-
                       if (_is3DNavigationMode) {
                         _mapController?.followNavigation(
-                          target: LatLng(lat, lng),
-                          bearing: heading,
+                          target: LatLng(anchorLat, anchorLng),
+                          bearing: anchorHeading,
                           zoom: 17.5,
                           tilt: 48.0,
                         );
@@ -1433,7 +1465,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                         _mapController?.animateCamera(
                           CameraUpdate.newCameraPosition(
                             CameraPosition(
-                              target: LatLng(lat, lng),
+                              target: LatLng(anchorLat, anchorLng),
                               zoom: 16.5,
                               bearing: 0.0,
                               tilt: 0.0,
@@ -1444,20 +1476,10 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                     },
                     onToggle3D: (is3D) {
                       setState(() => _is3DNavigationMode = is3D);
-                      final lat = driverTelemetry != null &&
-                              !driverTelemetry.isStale
-                          ? driverTelemetry.latitude
-                          : currentRide.pickup.latitude;
-                      final lng = driverTelemetry != null &&
-                              !driverTelemetry.isStale
-                          ? driverTelemetry.longitude
-                          : currentRide.pickup.longitude;
-                      final heading = driverTelemetry?.heading ?? 0.0;
-
                       if (_is3DNavigationMode) {
                         _mapController?.followNavigation(
-                          target: LatLng(lat, lng),
-                          bearing: heading,
+                          target: LatLng(anchorLat, anchorLng),
+                          bearing: anchorHeading,
                           zoom: 17.5,
                           tilt: 48.0,
                         );
@@ -1465,7 +1487,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                         _mapController?.animateCamera(
                           CameraUpdate.newCameraPosition(
                             CameraPosition(
-                              target: LatLng(lat, lng),
+                              target: LatLng(anchorLat, anchorLng),
                               zoom: 16.5,
                               bearing: 0.0,
                               tilt: 0.0,
@@ -4200,7 +4222,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Scanning nearby captains...',
+                          rideProv.propagationMessage,
                           style: TextStyle(
                             fontSize: layout.fontSize(12),
                             fontWeight: FontWeight.w600,

@@ -1,4 +1,5 @@
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
+import { FieldValue } from 'firebase-admin/firestore';
 import { db } from '../config/firebase';
 import { APP_CONSTANTS, REQUIRE_DRIVER_VERIFICATION } from '../config/constants';
 import { notifyDriversOfRide, notifyDriverOfPoolDetour } from '../modules/notifications';
@@ -155,8 +156,12 @@ export const onRideCreated = onDocumentCreated(
       rideData.isIntercity === true || rideData.isScheduled === true
         ? Math.max(tier2RadiusKm, 15)
         : tier2RadiusKm;
+    let dispatchTier = 1;
+    let dispatchRadiusKm = tier1RadiusKm;
     let matchingDrivers = await queryDriversWithinRadius(tier1RadiusKm);
     if (matchingDrivers.length < 5 && effectiveTier2RadiusKm > tier1RadiusKm) {
+      dispatchTier = 2;
+      dispatchRadiusKm = effectiveTier2RadiusKm;
       matchingDrivers = await queryDriversWithinRadius(effectiveTier2RadiusKm);
     }
 
@@ -192,6 +197,17 @@ export const onRideCreated = onDocumentCreated(
       bookedSeats,
       totalSeats,
       cargoMeta
+    );
+
+    // Write live propagation telemetry onto rides/{rideId} for Passenger UI stepper
+    await snapshot.ref.set(
+      {
+        notifiedDriverCount: topDriverIds.length,
+        dispatchTier,
+        dispatchRadiusKm,
+        lastPropagatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
     );
 
     console.log(

@@ -345,6 +345,9 @@ class RideModel {
   final DateTime? scheduledAt;
   final bool isIntercity;
   final String? corridorTag;
+  final int? notifiedDriverCount;
+  final int? dispatchTier;
+  final double? dispatchRadiusKm;
 
   static bool isValidScheduledTime(DateTime scheduledAt, {DateTime? now}) {
     final ref = now ?? DateTime.now();
@@ -422,6 +425,9 @@ class RideModel {
     this.scheduledAt,
     this.isIntercity = false,
     this.corridorTag,
+    this.notifiedDriverCount,
+    this.dispatchTier,
+    this.dispatchRadiusKm,
   })  : remainingSeats = remainingSeats ?? (4 - bookedSeats),
         soloMaxFare = soloMaxFare ?? (acceptedFare ?? offeredFare),
         currentEffectiveFare = currentEffectiveFare ?? (soloMaxFare ?? (acceptedFare ?? offeredFare));
@@ -478,6 +484,9 @@ class RideModel {
     DateTime? scheduledAt,
     bool? isIntercity,
     String? corridorTag,
+    int? notifiedDriverCount,
+    int? dispatchTier,
+    double? dispatchRadiusKm,
   }) {
     return RideModel(
       id: id ?? this.id,
@@ -528,6 +537,9 @@ class RideModel {
       scheduledAt: scheduledAt ?? this.scheduledAt,
       isIntercity: isIntercity ?? this.isIntercity,
       corridorTag: corridorTag ?? this.corridorTag,
+      notifiedDriverCount: notifiedDriverCount ?? this.notifiedDriverCount,
+      dispatchTier: dispatchTier ?? this.dispatchTier,
+      dispatchRadiusKm: dispatchRadiusKm ?? this.dispatchRadiusKm,
     );
   }
 
@@ -713,6 +725,13 @@ class RideModel {
       scheduledAt: _parseNullableDateTime(map['scheduledAt']),
       isIntercity: map['isIntercity'] == true,
       corridorTag: map['corridorTag']?.toString(),
+      notifiedDriverCount: map['notifiedDriverCount'] != null
+          ? _parseInt(map['notifiedDriverCount'], 0)
+          : null,
+      dispatchTier: map['dispatchTier'] != null
+          ? _parseInt(map['dispatchTier'], 1)
+          : null,
+      dispatchRadiusKm: _parseNullableDouble(map['dispatchRadiusKm']),
     );
   }
 }

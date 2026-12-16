@@ -13,6 +13,7 @@ import '../common/ai_consent_dialog.dart';
 import '../common/collapsible_route_sheet.dart';
 import '../common/confirm_action.dart';
 import '../../core/utils/currency_formatter.dart';
+import '../../core/utils/navigation_math.dart';
 import '../../core/utils/geohash_util.dart';
 import '../../ai/ml/pricing_ml_service.dart';
 import '../../domain/models/cargo_batch_model.dart';
@@ -111,6 +112,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
   final Set<String> _seenRequestIds = <String>{};
   String? _selectedRequestId;
   final Map<String, double> _sentOffersByRideId = <String, double>{};
+  final Set<String> _sendingOfferRideIds = <String>{};
+  final OffRouteTracker _offRouteTracker = OffRouteTracker();
+  String? _lastNavRideStageKey;
   int _driverExpandNonce = 0;
   final double _bottomAdHeight = 0.0;
   List<LatLng> _coPilotRoutePoints = const [];
@@ -610,13 +614,23 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
       return;
     }
 
-    final error = await _viewModel.submitCounterOffer(
-      rideProv: rideProv,
-      driver: driver,
-      driverName: driverName,
-      rideId: rideId,
-      fare: fare,
-    );
+    if (mounted) {
+      setState(() => _sendingOfferRideIds.add(rideId));
+    }
+    final String? error;
+    try {
+      error = await _viewModel.submitCounterOffer(
+        rideProv: rideProv,
+        driver: driver,
+        driverName: driverName,
+        rideId: rideId,
+        fare: fare,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _sendingOfferRideIds.remove(rideId));
+      }
+    }
     if (!mounted) return;
     if (error == null) {
       setState(() => _sentOffersByRideId[rideId] = fare);
@@ -1047,6 +1061,70 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     final driver = driverProv.driverProfile;
 
     _ensureRiderPhone(currentRide?.riderId);
+
+    if (currentRide == null) {
+      _lastNavRideStageKey = null;
+      _offRouteTracker.reset();
+    } else if (currentRide.status == RideStatus.accepted ||
+        currentRide.status == RideStatus.driverArrived ||
+        currentRide.status == RideStatus.inProgress) {
+      final stageKey =
+          '${currentRide.id}_${currentRide.status.name}_stop_${currentRide.currentStopIndex}';
+      if (_lastNavRideStageKey != stageKey) {
+        final wasAcceptedTransition = currentRide.status == RideStatus.accepted &&
+            (_lastNavRideStageKey == null ||
+                !_lastNavRideStageKey!.startsWith('${currentRide.id}_accepted'));
+        _lastNavRideStageKey = stageKey;
+        _offRouteTracker.reset();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (wasAcceptedTransition) {
+            Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Ride Accepted! Starting turn-by-turn navigation...'),
+                backgroundColor: AppTheme.emeraldGreen,
+                duration: Duration(seconds: 2),
+              ),
+            );
+            _mapController?.followNavigation(
+              target: LatLng(locProv.latitude, locProv.longitude),
+              bearing: locProv.heading,
+              zoom: 17.5,
+              tilt: 48.0,
+            );
+          }
+          unawaited(
+            _viewModel.getOrFetchRoute(
+              currentRide,
+              driverLat: locProv.latitude,
+              driverLng: locProv.longitude,
+            ),
+          );
+        });
+      } else {
+        final activePts =
+            _viewModel.getCachedRoutePlan(currentRide.id)?.routes.firstOrNull?.polylinePoints;
+        if (activePts != null &&
+            (locProv.latitude != 0.0 || locProv.longitude != 0.0) &&
+            _offRouteTracker.shouldReroute(
+              LatLng(locProv.latitude, locProv.longitude),
+              activePts,
+            )) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            unawaited(
+              _viewModel.getOrFetchRoute(
+                currentRide,
+                driverLat: locProv.latitude,
+                driverLng: locProv.longitude,
+                forceRefresh: true,
+              ),
+            );
+          });
+        }
+      }
+    }
 
     return ListenableBuilder(
       listenable: _viewModel,

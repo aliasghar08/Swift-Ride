@@ -36,6 +36,8 @@ const PredictTripEconomicsSchema = z.object({
   fuelPrice: z.number().min(0).max(1000).optional(),
   pickupLat: z.number().min(-90).max(90).optional(),
   pickupLng: z.number().min(-180).max(180).optional(),
+  hourOfDay: z.number().min(0).max(23).optional(),
+  approachDistanceKm: z.number().min(0).max(30).optional().default(0),
 });
 
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -179,7 +181,14 @@ export const predictTripEconomics = onCall(
       getDemandMultiplier(data.pickupLat, data.pickupLng),
     ]);
 
-    const rawInputs: number[] = [
+    // Default hourOfDay to Pakistan Standard Time (UTC+5)
+    const pktHour =
+      data.hourOfDay ?? ((new Date().getUTCHours() + 5) % 24);
+    const sinHour = Math.sin((2 * Math.PI * pktHour) / 24);
+    const cosHour = Math.cos((2 * Math.PI * pktHour) / 24);
+    const approachKm = data.approachDistanceKm ?? 0;
+
+    const base8: number[] = [
       data.distanceKm,
       data.durationMin,
       data.congestionRatio ?? 1.0,
@@ -189,11 +198,16 @@ export const predictTripEconomics = onCall(
       data.bookedSeats ?? 1,
       fuelPrice,
     ];
+    const rawInputs: number[] =
+      Array.isArray(model.features) && model.features.length >= 11
+        ? [...base8, sinHour, cosHour, approachKm]
+        : base8;
 
-    const [rawFuelLiters, rawMaintPkr, rawFarePkr] = forwardPass(
-      rawInputs,
-      model,
-    );
+    const outputs = forwardPass(rawInputs, model);
+    const rawFuelLiters = outputs[0] ?? 0.05;
+    const rawMaintPkr = outputs[1] ?? 2.0;
+    const rawFarePkr = outputs[2] ?? 100.0;
+    const rawAcceptProb = outputs.length >= 4 ? outputs[3] : 0.78;
 
     const predictedFuelLiters = Number(
       Math.max(0.03, rawFuelLiters || 0.05).toFixed(3),
@@ -211,6 +225,9 @@ export const predictTripEconomics = onCall(
     const driverNetProfit = Number(
       (predictedFarePkr - (fuelCostPkr + predictedMaintenancePkr)).toFixed(2),
     );
+    const fastAcceptProbability = Number(
+      Math.min(0.99, Math.max(0.05, rawAcceptProb || 0.78)).toFixed(4),
+    );
 
     return {
       predictedFuelLiters,
@@ -218,9 +235,10 @@ export const predictTripEconomics = onCall(
       fuelCostPkr,
       predictedFarePkr,
       driverNetProfit,
+      fastAcceptProbability,
       fuelPrice,
       demandMultiplier,
-      modelVersion: model.version || 'cloud_v1',
+      modelVersion: model.version || 'v3-11feat-150k',
       isAiPredicted: true,
     };
   },

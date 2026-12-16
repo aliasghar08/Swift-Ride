@@ -1,6 +1,6 @@
+import csv
 import os
 import numpy as np
-import pandas as pd
 
 np.random.seed(42)
 n_samples = 150000
@@ -157,32 +157,70 @@ min_rate = np.where(
 
 ac_surcharge = np.where(ac_enabled == 1, 1.08, 1.0)
 seat_boost = np.where(booked_seats > 1, 1.0 + (booked_seats - 1) * 0.05, 1.0)
-raw_fare = ((base_fare + (distance_km * km_rate) + (duration_min * min_rate)) * ac_surcharge) * seat_boost
+
+# Cyclical time-of-day rush-hour signals + driver approach deadhead distance
+hour_of_day = np.random.randint(0, 24, n_samples)
+sin_hour = np.sin(2.0 * np.pi * hour_of_day / 24.0)
+cos_hour = np.cos(2.0 * np.pi * hour_of_day / 24.0)
+is_rush_hour = ((hour_of_day >= 8) & (hour_of_day <= 10)) | ((hour_of_day >= 17) & (hour_of_day <= 20))
+rush_mult = np.where(is_rush_hour, 1.06, 1.0)
+approach_km = np.where(np.random.rand(n_samples) < 0.35, 0.0, np.random.uniform(0.2, 4.5, n_samples))
+
+raw_fare = ((base_fare + (distance_km * km_rate) + (duration_min * min_rate)) * ac_surcharge) * seat_boost * rush_mult
 
 fuel_cost = fuel_liters * fuel_price
 direct_expenses = fuel_cost + maintenance_pkr
 safe_fare = np.maximum(raw_fare, direct_expenses * 1.35)
 fare_pkr = np.round(safe_fare / 5.0) * 5.0
 
-df = pd.DataFrame({
-    'distance_km': np.round(distance_km, 2),
-    'duration_min': np.round(duration_min, 1),
-    'congestion_ratio': np.round(congestion_ratio, 2),
-    'vehicle_tier': vehicle_tier,
-    'road_condition': road_condition,
-    'ac_enabled': ac_enabled,
-    'booked_seats': booked_seats,
-    'fuel_price': np.round(fuel_price, 2),
-    'target_fuel_liters': np.round(fuel_liters, 3),
-    'target_maintenance_pkr': np.round(maintenance_pkr, 1),
-    'target_fare_pkr': fare_pkr,
-})
+# Fast-Accept Probability (0-1): higher margin & lower deadhead approach -> higher fast-accept probability
+margin_ratio = (fare_pkr - direct_expenses) / np.maximum(direct_expenses, 10.0)
+accept_logit = 1.6 * (margin_ratio - 0.35) - 0.28 * approach_km - 0.15 * (congestion_ratio - 1.3)
+fast_accept_prob = np.clip(1.0 / (1.0 + np.exp(-accept_logit)), 0.05, 0.99)
 
-# Shuffle stratified regimes
-df = df.sample(frac=1.0, random_state=42).reset_index(drop=True)
+columns = [
+    'distance_km',
+    'duration_min',
+    'congestion_ratio',
+    'vehicle_tier',
+    'road_condition',
+    'ac_enabled',
+    'booked_seats',
+    'fuel_price',
+    'sin_hour',
+    'cos_hour',
+    'approach_km',
+    'target_fuel_liters',
+    'target_maintenance_pkr',
+    'target_fare_pkr',
+    'target_fast_accept_prob',
+]
 
-out_dir = os.path.dirname(__file__)
+data_cols = [
+    np.round(distance_km, 2),
+    np.round(duration_min, 1),
+    np.round(congestion_ratio, 2),
+    vehicle_tier,
+    road_condition,
+    ac_enabled,
+    booked_seats,
+    np.round(fuel_price, 2),
+    np.round(sin_hour, 4),
+    np.round(cos_hour, 4),
+    np.round(approach_km, 2),
+    np.round(fuel_liters, 3),
+    np.round(maintenance_pkr, 1),
+    fare_pkr,
+    np.round(fast_accept_prob, 4),
+]
+
+perm = np.random.permutation(n_samples)
+out_dir = os.path.dirname(os.path.abspath(__file__))
 out_path = os.path.join(out_dir, 'economics_data.csv')
-df.to_csv(out_path, index=False)
-print(f"✅ Generated {len(df)} stratified trip records calibrated for Pakistan regional fleet at {out_path}.")
-print(df['vehicle_tier'].value_counts().sort_index().rename('count_by_tier'))
+with open(out_path, 'w', newline='') as f:
+    writer = csv.writer(f)
+    writer.writerow(columns)
+    for idx in perm:
+        writer.writerow([col[idx].item() for col in data_cols])
+
+print(f"✅ Generated {n_samples} stratified trip records calibrated for Pakistan regional fleet at {out_path}.")

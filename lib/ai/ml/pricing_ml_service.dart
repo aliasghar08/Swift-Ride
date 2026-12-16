@@ -432,6 +432,9 @@ class PricingMLService {
       carEngineTier: physics.carEngineTier,
       acEnabled: effectiveAc,
       platformFeeRate: effectiveFeeRate,
+      fastAcceptProbability: ((roundedFare - (fuelCost + maintenanceCost)) /
+              math.max(fuelCost + maintenanceCost, 10.0))
+          .clamp(0.05, 0.99),
     );
     });
   }
@@ -521,6 +524,8 @@ class PricingMLService {
     double? pickupLng,
     int stopCount = 0,
     int extraWaitMin = 0,
+    int? hourOfDay,
+    double approachDistanceKm = 0.0,
   }) async {
     final baseline = calculateDeterministicEconomics(
       distanceKm: distanceKm,
@@ -584,6 +589,8 @@ class PricingMLService {
         'pickupLat': pickupLat,
         'pickupLng': pickupLng,
       },
+      'hourOfDay': hourOfDay ?? DateTime.now().hour,
+      'approachDistanceKm': approachDistanceKm,
     };
 
     try {
@@ -671,6 +678,9 @@ class PricingMLService {
         carEngineTier: physics.carEngineTier,
         acEnabled: effectiveAc,
         platformFeeRate: effectiveFeeRate,
+        fastAcceptProbability:
+            (response['fastAcceptProbability'] as num?)?.toDouble() ??
+                baseline.fastAcceptProbability,
       );
 
       _quoteCache[cacheKey] =

@@ -29,6 +29,7 @@ class TripEconomics {
   final CarEngineTier? carEngineTier;
   final bool? acEnabled;
   final double platformFeeRate;
+  final double? fastAcceptProbability;
 
   const TripEconomics({
     required this.distanceKm,
@@ -55,6 +56,7 @@ class TripEconomics {
     this.carEngineTier,
     this.acEnabled,
     this.platformFeeRate = 0.02,
+    this.fastAcceptProbability,
   });
 
   /// True if 0% platform fee waiver is active (keeps 100% of fares).

@@ -406,18 +406,36 @@ class DriverViewModel extends ChangeNotifier {
   /// Returns cached RoutePlan for a ride if already loaded.
   RoutePlan? getCachedRoutePlan(String rideId) => _cachedRoutePlans[rideId];
 
-  /// Asynchronously loads or returns cached RoutePlan for a ride (keyed by rideId + currentStopIndex).
-  Future<RoutePlan?> getOrFetchRoute(RideModel ride) async {
-    final cacheKey = '${ride.id}_stop_${ride.currentStopIndex}';
-    if (_cachedRoutePlans.containsKey(cacheKey)) {
+  /// Asynchronously loads or returns cached RoutePlan for a ride.
+  /// - Stage 1 (`accepted` / `driverArrived`): routes from driver's live GPS to `ride.pickup`.
+  /// - Stage 2 (`inProgress`): routes from driver's live GPS to `ride.dropoff` (+ upcoming stops).
+  Future<RoutePlan?> getOrFetchRoute(
+    RideModel ride, {
+    double? driverLat,
+    double? driverLng,
+    bool forceRefresh = false,
+  }) async {
+    final isStage1 = ride.status == RideStatus.accepted ||
+        ride.status == RideStatus.driverArrived;
+    final stageKey = isStage1 ? 'stage1' : 'stage2';
+    final cacheKey = '${ride.id}_${stageKey}_stop_${ride.currentStopIndex}';
+    if (!forceRefresh && _cachedRoutePlans.containsKey(cacheKey)) {
       return _cachedRoutePlans[cacheKey];
     }
     try {
-      final origin = LatLng(ride.pickup.latitude, ride.pickup.longitude);
-      final dest = LatLng(ride.dropoff.latitude, ride.dropoff.longitude);
-      final waypoints = ride.upcomingStops
-          .map((s) => LatLng(s.location.latitude, s.location.longitude))
-          .toList();
+      final hasDriverGps =
+          driverLat != null && driverLng != null && (driverLat != 0.0 || driverLng != 0.0);
+      final origin = hasDriverGps
+          ? LatLng(driverLat, driverLng)
+          : LatLng(ride.pickup.latitude, ride.pickup.longitude);
+      final dest = isStage1
+          ? LatLng(ride.pickup.latitude, ride.pickup.longitude)
+          : LatLng(ride.dropoff.latitude, ride.dropoff.longitude);
+      final waypoints = isStage1
+          ? const <LatLng>[]
+          : ride.upcomingStops
+              .map((s) => LatLng(s.location.latitude, s.location.longitude))
+              .toList();
       final plan = await MapService().fetchRoute(origin, dest, waypoints: waypoints);
       if (plan != null) {
         _cachedRoutePlans[cacheKey] = plan;

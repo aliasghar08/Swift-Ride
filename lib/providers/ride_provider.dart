@@ -106,6 +106,31 @@ class RideProvider extends ChangeNotifier {
 
   /// True while a driver offer is being accepted, so the UI can disable repeats.
   bool get isAcceptingOffer => _isAcceptingOffer;
+  int get notifiedDriverCount => _currentRide?.notifiedDriverCount ?? 0;
+  int get dispatchTier => _currentRide?.dispatchTier ?? 1;
+  double get dispatchRadiusKm => _currentRide?.dispatchRadiusKm ?? 5.0;
+
+  /// Granular live propagation status message for Passenger & Driver UI steppers.
+  String get propagationMessage {
+    if (_isSubmitting) {
+      return 'Sending ride request to dispatch...';
+    }
+    if (_isAcceptingOffer) {
+      return 'Locking in Captain & generating boarding PIN...';
+    }
+    if (_activeOffers.isNotEmpty) {
+      return '${_activeOffers.length} captain offer(s) received — tap Accept to start immediately';
+    }
+    final count = notifiedDriverCount;
+    final radius = dispatchRadiusKm.toStringAsFixed(1);
+    if (dispatchTier >= 2) {
+      return 'Expanding search radius to $radius km to reach more captains...';
+    }
+    if (count > 0) {
+      return 'Notified $count online captains within $radius km • Waiting for offers...';
+    }
+    return 'Broadcasting within $radius km...';
+  }
 
   bool get isLoadingHistory => _isLoadingHistory;
   bool get hasMoreHistory => _hasMoreHistory;

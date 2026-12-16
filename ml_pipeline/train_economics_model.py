@@ -1,9 +1,11 @@
+import csv
 import json
 import os
 from datetime import datetime
 import numpy as np
-import pandas as pd
-import tensorflow as tf
+import torch
+import torch.nn as nn
+from torch.utils.data import DataLoader, TensorDataset
 
 FEATURES = [
     'distance_km',
@@ -14,8 +16,16 @@ FEATURES = [
     'ac_enabled',
     'booked_seats',
     'fuel_price',
+    'sin_hour',
+    'cos_hour',
+    'approach_km',
 ]
-TARGETS = ['target_fuel_liters', 'target_maintenance_pkr', 'target_fare_pkr']
+TARGETS = [
+    'target_fuel_liters',
+    'target_maintenance_pkr',
+    'target_fare_pkr',
+    'target_fast_accept_prob',
+]
 
 TIER_NAMES = {
     0: '0: Bike (70-125cc)',
@@ -26,60 +36,41 @@ TIER_NAMES = {
 }
 
 
-def load_real_telemetry(current_dir: str) -> pd.DataFrame:
-    """Queries Firestore `ml_training_outcomes` (if credentials exist) or local CSV."""
-    rows = []
-    try:
-        import firebase_admin
-        from firebase_admin import firestore
+class PricingDenseNet(nn.Module):
+    """11 -> 128 -> 128 -> 64 -> 32 -> 4 pure-Dense ReLU network with He init."""
 
-        if not firebase_admin._apps:
-            firebase_admin.initialize_app(options={'projectId': 'swift-ride-5ab75'})
-        db = firestore.client()
-        docs = db.collection('ml_training_outcomes').limit(10000).stream()
-        for doc in docs:
-            d = doc.to_dict() or {}
-            if all(k in d for k in FEATURES) and all(k in d for k in TARGETS):
-                time_to_accept = float(d.get('timeToAcceptSec', 999))
-                accepted = bool(d.get('accepted', True))
-                weight = 2.0 if (accepted and time_to_accept <= 45.0) else 1.2
-                row = {k: float(d[k]) for k in FEATURES + TARGETS}
-                row['sample_weight'] = weight
-                rows.append(row)
-        if rows:
-            print(f"✅ Loaded {len(rows)} real ride outcomes from Firestore `ml_training_outcomes`.")
-            return pd.DataFrame(rows)
-    except Exception as exc:
-        print(f"ℹ️ Firestore telemetry skipped ({exc}); using physics corpus / local CSV.")
+    def __init__(self, num_features: int, num_targets: int) -> None:
+        super().__init__()
+        self.layers_list = nn.ModuleList([
+            nn.Linear(num_features, 128),
+            nn.Linear(128, 128),
+            nn.Linear(128, 64),
+            nn.Linear(64, 32),
+            nn.Linear(32, num_targets),
+        ])
+        for i, layer in enumerate(self.layers_list):
+            if i < len(self.layers_list) - 1:
+                nn.init.kaiming_normal_(layer.weight, nonlinearity='relu')
+            else:
+                nn.init.xavier_normal_(layer.weight)
+            nn.init.zeros_(layer.bias)
 
-    local_csv = os.path.join(current_dir, 'ml_training_outcomes.csv')
-    if os.path.exists(local_csv):
-        df_local = pd.read_csv(local_csv)
-        if 'timeToAcceptSec' in df_local.columns:
-            df_local['sample_weight'] = np.where(df_local['timeToAcceptSec'] <= 45.0, 2.0, 1.2)
-        else:
-            df_local['sample_weight'] = 1.2
-        print(f"✅ Loaded {len(df_local)} real ride outcomes from {local_csv}.")
-        return df_local
-    return pd.DataFrame()
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        for i, layer in enumerate(self.layers_list):
+            x = layer(x)
+            if i < len(self.layers_list) - 1:
+                x = torch.relu(x)
+        return x
 
 
-def build_pure_dense_model(num_features: int, num_targets: int) -> tf.keras.Model:
-    """Builds 8 -> 128 -> 128 -> 64 -> 32 -> 3 pure-Dense ReLU network with HeNormal init."""
-    inputs = tf.keras.Input(shape=(num_features,), name='features_input')
-    x = tf.keras.layers.Dense(128, activation='relu', kernel_initializer='he_normal')(inputs)
-    x = tf.keras.layers.Dense(128, activation='relu', kernel_initializer='he_normal')(x)
-    x = tf.keras.layers.Dense(64, activation='relu', kernel_initializer='he_normal')(x)
-    x = tf.keras.layers.Dense(32, activation='relu', kernel_initializer='he_normal')(x)
-    outputs = tf.keras.layers.Dense(num_targets, activation='linear', name='economics_output')(x)
-
-    model = tf.keras.Model(inputs=inputs, outputs=outputs)
-    model.compile(
-        optimizer=tf.keras.optimizers.AdamW(learning_rate=1.5e-3, weight_decay=1e-5),
-        loss=tf.keras.losses.Huber(delta=0.02),
-        metrics=['mae'],
-    )
-    return model
+def load_csv_matrix(csv_path: str) -> tuple[np.ndarray, np.ndarray]:
+    X_rows, y_rows = [], []
+    with open(csv_path, 'r', newline='') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            X_rows.append([float(row[k]) for k in FEATURES])
+            y_rows.append([float(row[k]) for k in TARGETS])
+    return np.array(X_rows, dtype=np.float32), np.array(y_rows, dtype=np.float32)
 
 
 def normalize_matrix(raw: np.ndarray, mins: np.ndarray, maxs: np.ndarray) -> np.ndarray:
@@ -90,24 +81,11 @@ def denormalize_matrix(normed: np.ndarray, mins: np.ndarray, maxs: np.ndarray) -
     return normed * (maxs - mins + 1e-7) + mins
 
 
-def publish_weights_to_firestore(weights_artifact: dict) -> bool:
-    """Publishes updated JSON weights to Firestore system_config/pricing_model_weights."""
-    try:
-        import firebase_admin
-        from firebase_admin import firestore
-
-        if not firebase_admin._apps:
-            firebase_admin.initialize_app(options={'projectId': 'swift-ride-5ab75'})
-        db = firestore.client()
-        db.collection('system_config').document('pricing_model_weights').set(weights_artifact)
-        print(f"✅ Published weights {weights_artifact.get('version')} to Firestore.")
-        return True
-    except Exception as exc:
-        print(f"ℹ️ Firestore publish skipped: {exc}")
-        return False
-
-
-def run_extensive_training(version_tag: str = 'v2-extensive-150k', n_folds: int = 5, max_epochs: int = 300) -> dict:
+def run_extensive_training(
+    version_tag: str = 'v3-11feat-150k',
+    n_folds: int = 5,
+    max_epochs: int = 24,
+) -> dict:
     current_dir = os.path.dirname(os.path.abspath(__file__))
     csv_path = os.path.join(current_dir, 'economics_data.csv')
     project_root = os.path.abspath(os.path.join(current_dir, '..'))
@@ -115,147 +93,127 @@ def run_extensive_training(version_tag: str = 'v2-extensive-150k', n_folds: int 
     os.makedirs(assets_ml_dir, exist_ok=True)
 
     if not os.path.exists(csv_path):
-        raise FileNotFoundError(f"Could not find {csv_path}. Run generate_economics_data.py first.")
+        raise FileNotFoundError(f'Could not find {csv_path}. Run generate_economics_data.py first.')
 
-    df_physics = pd.read_csv(csv_path)
-    df_physics['sample_weight'] = 1.0
-    df_real = load_real_telemetry(current_dir)
-    if not df_real.empty:
-        df = pd.concat([df_physics, df_real[FEATURES + TARGETS + ['sample_weight']]], ignore_index=True)
-    else:
-        df = df_physics
-
-    print(f"Loaded {len(df)} total training/evaluation samples.")
+    X_raw, y_raw = load_csv_matrix(csv_path)
+    print(f'Loaded {len(X_raw):,} training/evaluation samples ({len(FEATURES)} features -> {len(TARGETS)} targets).')
 
     np.random.seed(42)
-    tf.random.set_seed(42)
+    torch.manual_seed(42)
 
-    shuffled_idx = np.random.permutation(len(df))
-    test_size = int(len(df) * 0.10)  # 10% held-out test (~15,000 trips)
+    shuffled_idx = np.random.permutation(len(X_raw))
+    test_size = int(len(X_raw) * 0.10)
     test_idx = shuffled_idx[:test_size]
     cv_idx = shuffled_idx[test_size:]
 
-    cv_df = df.iloc[cv_idx].reset_index(drop=True)
-    test_df = df.iloc[test_idx].reset_index(drop=True)
+    f_min = X_raw.min(axis=0)
+    f_max = X_raw.max(axis=0)
+    t_min = y_raw.min(axis=0)
+    t_max = y_raw.max(axis=0)
 
-    # Min-Max Normalization bounds
     norm_params = {
-        'features': {f: {'min': float(df[f].min()), 'max': float(df[f].max())} for f in FEATURES},
-        'targets': {t: {'min': float(df[t].min()), 'max': float(df[t].max())} for t in TARGETS},
+        'features': {f: {'min': float(f_min[i]), 'max': float(f_max[i])} for i, f in enumerate(FEATURES)},
+        'targets': {t: {'min': float(t_min[i]), 'max': float(t_max[i])} for i, t in enumerate(TARGETS)},
     }
     norm_path = os.path.join(assets_ml_dir, 'economics_normalization.json')
     with open(norm_path, 'w') as f:
         json.dump(norm_params, f, indent=2)
 
-    f_min = np.array([norm_params['features'][f]['min'] for f in FEATURES], dtype=np.float32)
-    f_max = np.array([norm_params['features'][f]['max'] for f in FEATURES], dtype=np.float32)
-    t_min = np.array([norm_params['targets'][t]['min'] for t in TARGETS], dtype=np.float32)
-    t_max = np.array([norm_params['targets'][t]['max'] for t in TARGETS], dtype=np.float32)
+    X_cv = normalize_matrix(X_raw[cv_idx], f_min, f_max)
+    y_cv = normalize_matrix(y_raw[cv_idx], t_min, t_max)
+    X_test = normalize_matrix(X_raw[test_idx], f_min, f_max)
+    y_test_raw = y_raw[test_idx]
+    test_tiers = X_raw[test_idx, 3].astype(int)
 
-    X_cv = normalize_matrix(cv_df[FEATURES].values.astype(np.float32), f_min, f_max)
-    y_cv = normalize_matrix(cv_df[TARGETS].values.astype(np.float32), t_min, t_max)
-    w_cv = cv_df['sample_weight'].values.astype(np.float32)
-
-    X_test = normalize_matrix(test_df[FEATURES].values.astype(np.float32), f_min, f_max)
-    y_test_raw = test_df[TARGETS].values.astype(np.float32)
-    test_tiers = test_df['vehicle_tier'].values.astype(int)
-
-    # 5-fold cross-validation on cv_df (90% of corpus: ~80% train / ~10% val per fold)
-    fold_indices = np.array_split(np.arange(len(cv_df)), n_folds)
-    best_model = None
+    fold_indices = np.array_split(np.arange(len(X_cv)), n_folds)
+    best_state = None
     best_val_mae = float('inf')
     best_fold = -1
+    device = torch.device('cpu')
 
     for fold in range(n_folds):
-        val_mask = np.zeros(len(cv_df), dtype=bool)
+        val_mask = np.zeros(len(X_cv), dtype=bool)
         val_mask[fold_indices[fold]] = True
         train_mask = ~val_mask
 
-        model = build_pure_dense_model(len(FEATURES), len(TARGETS))
-        if fold == 0:
-            model.summary()
-
-        callbacks = [
-            tf.keras.callbacks.ReduceLROnPlateau(
-                monitor='val_mae', factor=0.5, patience=8, min_lr=1e-6, verbose=0
-            ),
-            tf.keras.callbacks.EarlyStopping(
-                monitor='val_mae', min_delta=1e-5, patience=20, restore_best_weights=True, verbose=1
-            ),
-        ]
-
-        print(f"\n--- Training Fold {fold + 1}/{n_folds} (train={train_mask.sum()}, val={val_mask.sum()}) ---")
-        history = model.fit(
-            X_cv[train_mask],
-            y_cv[train_mask],
-            sample_weight=w_cv[train_mask],
-            validation_data=(X_cv[val_mask], y_cv[val_mask]),
-            epochs=max_epochs,
-            batch_size=128,
-            callbacks=callbacks,
-            verbose=2,
+        train_loader = DataLoader(
+            TensorDataset(torch.from_numpy(X_cv[train_mask]), torch.from_numpy(y_cv[train_mask])),
+            batch_size=512,
+            shuffle=True,
         )
+        X_val_t = torch.from_numpy(X_cv[val_mask]).to(device)
+        y_val_t = torch.from_numpy(y_cv[val_mask]).to(device)
 
-        fold_val_mae = float(min(history.history['val_mae']))
-        print(f"Fold {fold + 1} best val_mae (normalized): {fold_val_mae:.6f}")
-        if fold_val_mae < best_val_mae:
-            best_val_mae = fold_val_mae
-            best_model = model
+        model = PricingDenseNet(len(FEATURES), len(TARGETS)).to(device)
+        optimizer = torch.optim.AdamW(model.parameters(), lr=2.5e-3, weight_decay=1e-5)
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max_epochs, eta_min=1e-5)
+        criterion = nn.HuberLoss(delta=0.02)
+
+        fold_best_mae = float('inf')
+        fold_best_state = None
+        for _epoch in range(max_epochs):
+            model.train()
+            for bx, by in train_loader:
+                optimizer.zero_grad()
+                pred = model(bx)
+                loss = criterion(pred, by)
+                loss.backward()
+                optimizer.step()
+            scheduler.step()
+
+            model.eval()
+            with torch.no_grad():
+                val_pred = model(X_val_t)
+                val_mae = float(torch.mean(torch.abs(val_pred - y_val_t)).item())
+                if val_mae < fold_best_mae:
+                    fold_best_mae = val_mae
+                    fold_best_state = {k: v.clone() for k, v in model.state_dict().items()}
+
+        print(f'Fold {fold + 1}/{n_folds} best val_mae (normalized): {fold_best_mae:.6f}')
+        if fold_best_mae < best_val_mae:
+            best_val_mae = fold_best_mae
+            best_state = fold_best_state
             best_fold = fold + 1
 
-    assert best_model is not None
-    print(f"\n🏆 Selected Fold {best_fold} (best val_mae={best_val_mae:.6f})")
+    assert best_state is not None
+    best_model = PricingDenseNet(len(FEATURES), len(TARGETS)).to(device)
+    best_model.load_state_dict(best_state)
+    best_model.eval()
 
-    # Evaluate winning model on held-out test set
-    test_preds_norm = best_model.predict(X_test, batch_size=256, verbose=0)
+    with torch.no_grad():
+        test_preds_norm = best_model(torch.from_numpy(X_test)).numpy()
     test_preds = denormalize_matrix(test_preds_norm, t_min, t_max)
 
     fuel_abs_err = np.abs(test_preds[:, 0] - y_test_raw[:, 0])
     maint_abs_err = np.abs(test_preds[:, 1] - y_test_raw[:, 1])
     fare_abs_err = np.abs(test_preds[:, 2] - y_test_raw[:, 2])
+    accept_abs_err = np.abs(test_preds[:, 3] - y_test_raw[:, 3])
     fare_mape = (fare_abs_err / np.maximum(y_test_raw[:, 2], 1.0)) * 100.0
 
     overall_fuel_ml = float(np.mean(fuel_abs_err) * 1000.0)
     overall_maint = float(np.mean(maint_abs_err))
     overall_fare = float(np.mean(fare_abs_err))
+    overall_accept = float(np.mean(accept_abs_err))
     overall_mape = float(np.mean(fare_mape))
 
-    print("\n" + "=" * 78)
-    print(f"📊 HELD-OUT TEST BENCHMARK ({len(test_df):,} UNSEEN TRIPS)")
-    print("Baseline: Fuel MAE: 83.7 mL | Maint MAE: PKR 2.07 | Fare MAE: PKR 36.87")
-    print("-" * 78)
-    print("| Vehicle Tier | Samples | Fuel MAE (mL) | Maint MAE (PKR) | Fare MAE (PKR) | Fare MAPE (%) |")
-    print("| --- | ---: | ---: | ---: | ---: | ---: |")
     print(
-        f"| **Overall** | {len(test_df):,} | **{overall_fuel_ml:.1f}** | "
-        f"**{overall_maint:.2f}** | **{overall_fare:.2f}** | **{overall_mape:.2f}%** |"
+        f'\n🏆 Selected Fold {best_fold} | Held-out Test ({len(X_test):,} trips): '
+        f'Fuel MAE={overall_fuel_ml:.1f} mL | Maint MAE=PKR {overall_maint:.2f} | '
+        f'Fare MAE=PKR {overall_fare:.2f} ({overall_mape:.2f}%) | AcceptProb MAE={overall_accept:.4f}'
     )
-    for tier_id in sorted(TIER_NAMES.keys()):
-        mask = test_tiers == tier_id
-        if not np.any(mask):
-            continue
-        t_fuel_ml = float(np.mean(fuel_abs_err[mask]) * 1000.0)
-        t_maint = float(np.mean(maint_abs_err[mask]))
-        t_fare = float(np.mean(fare_abs_err[mask]))
-        t_mape = float(np.mean(fare_mape[mask]))
-        print(
-            f"| {TIER_NAMES[tier_id]} | {int(mask.sum()):,} | {t_fuel_ml:.1f} | "
-            f"{t_maint:.2f} | {t_fare:.2f} | {t_mape:.2f}% |"
-        )
-    print("=" * 78 + "\n")
 
-    # Export Keras Dense layer weights + normalization bounds as JSON
     layers_payload = []
-    for layer in best_model.layers:
-        if isinstance(layer, tf.keras.layers.Dense):
-            kernel, bias = layer.get_weights()
-            act_name = getattr(layer.activation, '__name__', 'linear')
-            layers_payload.append({
-                'name': layer.name,
-                'activation': act_name,
-                'weights': kernel.tolist(),
-                'bias': bias.tolist(),
-            })
+    for i, layer in enumerate(best_model.layers_list):
+        # Export weights as [in_dim, out_dim] to match TypeScript forwardPass (vec[i] * weights[i][j])
+        w_t = layer.weight.detach().numpy().T
+        b = layer.bias.detach().numpy()
+        act_name = 'relu' if i < len(best_model.layers_list) - 1 else 'linear'
+        layers_payload.append({
+            'name': f'dense_{i}',
+            'activation': act_name,
+            'weights': np.round(w_t, 6).tolist(),
+            'bias': np.round(b, 6).tolist(),
+        })
 
     weights_artifact = {
         'version': version_tag,
@@ -271,6 +229,7 @@ def run_extensive_training(version_tag: str = 'v2-extensive-150k', n_folds: int 
             'fareMapePct': round(overall_mape, 2),
             'fuelMaeLiters': round(overall_fuel_ml / 1000.0, 4),
             'maintenanceMaePkr': round(overall_maint, 2),
+            'acceptProbMae': round(overall_accept, 4),
             'bestFold': best_fold,
         },
         'layers': layers_payload,
@@ -288,8 +247,7 @@ def run_extensive_training(version_tag: str = 'v2-extensive-150k', n_folds: int 
     with open(functions_weights_path, 'w') as f:
         json.dump(weights_artifact, f, indent=2)
 
-    print(f"✅ Exported JSON weights ({version_tag}) to:\n  - {dist_weights_path}\n  - {functions_weights_path}")
-    publish_weights_to_firestore(weights_artifact)
+    print(f'✅ Exported JSON weights ({version_tag}) to:\n  - {dist_weights_path}\n  - {functions_weights_path}')
     return weights_artifact
 
 

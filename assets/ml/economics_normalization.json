@@ -1,0 +1,66 @@
+{
+  "features": {
+    "distance_km": {
+      "min": 0.800000011920929,
+      "max": 45.0
+    },
+    "duration_min": {
+      "min": 1.7000000476837158,
+      "max": 207.6999969482422
+    },
+    "congestion_ratio": {
+      "min": 1.0,
+      "max": 2.5999999046325684
+    },
+    "vehicle_tier": {
+      "min": 0.0,
+      "max": 4.0
+    },
+    "road_condition": {
+      "min": 0.0,
+      "max": 2.0
+    },
+    "ac_enabled": {
+      "min": 0.0,
+      "max": 1.0
+    },
+    "booked_seats": {
+      "min": 1.0,
+      "max": 4.0
+    },
+    "fuel_price": {
+      "min": 250.0,
+      "max": 420.0
+    },
+    "sin_hour": {
+      "min": -1.0,
+      "max": 1.0
+    },
+    "cos_hour": {
+      "min": -1.0,
+      "max": 1.0
+    },
+    "approach_km": {
+      "min": 0.0,
+      "max": 4.5
+    }
+  },
+  "targets": {
+    "target_fuel_liters": {
+      "min": 0.029999999329447746,
+      "max": 5.921999931335449
+    },
+    "target_maintenance_pkr": {
+      "min": 2.0,
+      "max": 412.1000061035156
+    },
+    "target_fare_pkr": {
+      "min": 90.0,
+      "max": 4555.0
+    },
+    "target_fast_accept_prob": {
+      "min": 0.2198999971151352,
+      "max": 0.9900000095367432
+    }
+  }
+}

@@ -589,6 +589,39 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     super.dispose();
   }
 
+  Widget _buildPickupCuePill(String? pickupNote, ResponsiveLayoutHelper layout) {
+    final clean = pickupNote?.trim() ?? '';
+    if (clean.isEmpty) return const SizedBox.shrink();
+    const cueColor = Color(0xFFF59E0B);
+    return Container(
+      margin: const EdgeInsets.only(top: 6, bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: cueColor.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: cueColor.withValues(alpha: 0.55)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.flag_rounded, size: 14, color: cueColor),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              'Pickup Cue: $clean',
+              style: TextStyle(
+                fontSize: layout.fontSize(11.5),
+                fontWeight: FontWeight.w800,
+                color: cueColor,
+              ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _submitBidWithFeedback({
     required RideProvider rideProv,
     required DriverProfile driver,
@@ -3462,6 +3495,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                     ),
                                   ),
                                 ),
+                                _buildPickupCuePill(request.pickupNote, layout),
                                 Container(
                                   margin: const EdgeInsets.only(top: 6, bottom: 6),
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -4251,6 +4285,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                       ],
                     ),
                   ),
+                  _buildPickupCuePill(ride.pickupNote, layout),
                   Container(
                     margin: const EdgeInsets.only(bottom: 6),
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -4400,6 +4435,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
             },
           ),
         ] else if (ride.status == RideStatus.accepted) ...[
+          _buildPickupCuePill(ride.pickupNote, layout),
           Row(
             children: [
               Expanded(
@@ -4494,6 +4530,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
             ],
           ),
         ] else if (ride.status == RideStatus.driverArrived) ...[
+          _buildPickupCuePill(ride.pickupNote, layout),
           GlassContainer(
             isDark: true,
             borderRadius: 16,

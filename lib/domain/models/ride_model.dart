@@ -350,6 +350,7 @@ class RideModel {
   final int? notifiedDriverCount;
   final int? dispatchTier;
   final double? dispatchRadiusKm;
+  final String? pickupNote;
 
   static bool isValidScheduledTime(DateTime scheduledAt, {DateTime? now}) {
     final ref = now ?? DateTime.now();
@@ -432,6 +433,7 @@ class RideModel {
     this.notifiedDriverCount,
     this.dispatchTier,
     this.dispatchRadiusKm,
+    this.pickupNote,
   })  : remainingSeats = remainingSeats ?? (4 - bookedSeats),
         soloMaxFare = soloMaxFare ?? (acceptedFare ?? offeredFare),
         currentEffectiveFare = currentEffectiveFare ?? (soloMaxFare ?? (acceptedFare ?? offeredFare));
@@ -493,6 +495,7 @@ class RideModel {
     int? notifiedDriverCount,
     int? dispatchTier,
     double? dispatchRadiusKm,
+    String? pickupNote,
   }) {
     return RideModel(
       id: id ?? this.id,
@@ -551,6 +554,7 @@ class RideModel {
       notifiedDriverCount: notifiedDriverCount ?? this.notifiedDriverCount,
       dispatchTier: dispatchTier ?? this.dispatchTier,
       dispatchRadiusKm: dispatchRadiusKm ?? this.dispatchRadiusKm,
+      pickupNote: pickupNote ?? this.pickupNote,
     );
   }
 
@@ -605,6 +609,7 @@ class RideModel {
         if (scheduledAt != null) 'scheduledAt': scheduledAt!.toIso8601String(),
         'isIntercity': isIntercity,
         if (corridorTag != null) 'corridorTag': corridorTag,
+        if (pickupNote != null && pickupNote!.trim().isNotEmpty) 'pickupNote': pickupNote!.trim(),
       };
 
   static double _parseDouble(dynamic val, [double fallback = 0.0]) {
@@ -749,6 +754,7 @@ class RideModel {
           ? _parseInt(map['dispatchTier'], 1)
           : null,
       dispatchRadiusKm: _parseNullableDouble(map['dispatchRadiusKm']),
+      pickupNote: map['pickupNote']?.toString(),
     );
   }
 }

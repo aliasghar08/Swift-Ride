@@ -52,6 +52,7 @@ const RequestRideSchema = z.object({
   scheduledAt: z.string().nullable().optional(),
   isIntercity: z.boolean().optional().default(false),
   corridorTag: z.string().max(80).nullable().optional(),
+  pickupNote: z.string().max(120).nullable().optional(),
 });
 
 export const requestRide = onCall(
@@ -155,6 +156,7 @@ export const requestRide = onCall(
     const effectiveBookedSeats =
       normalizedStops.length > 0 && maxCapacity >= 2 ? maxCapacity : bookedSeats;
 
+    const cleanPickupNote = data.pickupNote?.trim().slice(0, 80) || '';
     const trackingToken = randomBytes(16).toString('hex');
     const rideRef = db.collection(APP_CONSTANTS.COLLECTIONS.RIDES).doc();
     const ridePayload = {
@@ -162,6 +164,7 @@ export const requestRide = onCall(
       driverId: null,
       status: 'REQUESTED',
       pickup: data.pickup,
+      ...(cleanPickupNote ? { pickupNote: cleanPickupNote } : {}),
       dropoff: data.dropoff,
       offeredFare: data.offeredFare,
       suggestedFare,

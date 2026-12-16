@@ -91,6 +91,7 @@ class RiderViewModel extends ChangeNotifier {
   bool _isScheduled = false;
   DateTime? _scheduledAt;
   String? _corridorTag;
+  String? _pickupNote;
 
   String get bookingType => _bookingType;
   bool get isCargoMode => _bookingType == 'cargo';
@@ -98,6 +99,17 @@ class RiderViewModel extends ChangeNotifier {
   bool get isScheduled => _isScheduled;
   DateTime? get scheduledAt => _scheduledAt;
   String? get corridorTag => _corridorTag;
+  String? get pickupNote => _pickupNote;
+
+  void setPickupNote(String? note) {
+    final trimmed = note?.trim();
+    final next = (trimmed == null || trimmed.isEmpty)
+        ? null
+        : (trimmed.length > 80 ? trimmed.substring(0, 80) : trimmed);
+    if (_pickupNote == next) return;
+    _pickupNote = next;
+    notifyListeners();
+  }
 
   void setSchedule({
     required bool isScheduled,
@@ -774,6 +786,7 @@ class RiderViewModel extends ChangeNotifier {
       ..addAll(ride.stops.map((s) => s.location));
     _selectedVehicleType = VehicleTypeX.fromString(ride.vehicleType);
     _bookedSeats = ride.bookedSeats.clamp(1, _selectedVehicleType.seats);
+    _pickupNote = ride.pickupNote;
     _hasPickupFromGps = false;
     _fareTouchedByUser = false;
     notifyListeners();
@@ -793,6 +806,7 @@ class RiderViewModel extends ChangeNotifier {
       ..addAll(ride.stops.reversed.map((s) => s.location));
     _selectedVehicleType = VehicleTypeX.fromString(ride.vehicleType);
     _bookedSeats = ride.bookedSeats.clamp(1, _selectedVehicleType.seats);
+    _pickupNote = ride.pickupNote;
     _hasPickupFromGps = false;
     _fareTouchedByUser = false;
     notifyListeners();
@@ -1174,6 +1188,7 @@ class RiderViewModel extends ChangeNotifier {
       scheduledAt: _scheduledAt,
       isIntercity: _estimatedDistanceKm >= 35.0 || (_corridorTag?.isNotEmpty ?? false),
       corridorTag: _corridorTag,
+      pickupNote: _pickupNote,
     );
 
     if (rideId == null) {

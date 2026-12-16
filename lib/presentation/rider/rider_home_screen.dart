@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -13,6 +14,7 @@ import '../../domain/models/payment_rail.dart';
 import '../../domain/models/ride_model.dart';
 import '../../domain/models/ride_offer_model.dart';
 import '../../domain/models/ride_status.dart';
+import '../../ai/ml/pricing_ml_service.dart';
 import '../../domain/models/trip_economics_model.dart';
 import '../../domain/models/vehicle_type.dart';
 import '../../providers/auth_provider.dart';
@@ -93,6 +95,13 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
   String _pinnedAddress = '';
   Timer? _cameraIdleDebounce;
   int _pinReverseGeocodeSeq = 0;
+
+  // Curb-Snap Pickup Suggestion State (debounced 450ms + sequence-guarded)
+  CurbSnapSuggestion? _curbSnapSuggestion;
+  String? _curbSnapPickupKey;
+  String? _dismissedCurbSnapKey;
+  Timer? _curbSnapDebounce;
+  int _curbSnapSeq = 0;
 
   // UI Minimization States
   bool _isTopCardMinimized = false;
@@ -861,6 +870,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
     _gpsFallbackTimer?.cancel();
     _locDebounceTimer?.cancel();
     _cameraIdleDebounce?.cancel();
+    _curbSnapDebounce?.cancel();
     if (_locProvListener != null && _attachedLocProv != null) {
       _attachedLocProv!.removeListener(_locProvListener!);
       _locProvListener = null;
@@ -2989,6 +2999,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                             ],
                           ),
                         ),
+                        _buildLiveMatchGauge(layout),
                         if (_viewModel.routeError != null &&
                             _viewModel.dropoffLocation != null) ...[
                           SizedBox(height: layout.scale(10)),
@@ -3090,7 +3101,9 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                           index: 1,
                           child: _buildVehicleTypeSelector(layout),
                         ),
-                        SizedBox(height: layout.scale(14)),
+                        SizedBox(height: layout.scale(10)),
+                        _buildPickupLandmarkChips(layout, c),
+                        SizedBox(height: layout.scale(12)),
                         StaggeredEntryWidget(
                           index: 2,
                           child: Column(
@@ -3402,68 +3415,266 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
             );
   }
 
-  Widget _buildCurbSnapBanner(ResponsiveLayoutHelper layout) {
-    final pickup = _viewModel.pickupLocation;
-    if (pickup == null) return const SizedBox.shrink();
-    return FutureBuilder<CurbSnapSuggestion?>(
-      future: MapService.instance.suggestAccessiblePickup(
-        LatLng(pickup.latitude, pickup.longitude),
-      ),
-      builder: (context, snapshot) {
-        final snap = snapshot.data;
-        if (snap == null) return const SizedBox.shrink();
+  Widget _buildLiveMatchGauge(ResponsiveLayoutHelper layout) {
+    final econ = _viewModel.selectedEconomics;
+    if (econ == null) return const SizedBox.shrink();
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _viewModel.fareController,
+      builder: (context, value, _) {
+        final parsed = double.tryParse(value.text.trim());
+        final sweetSpot = _viewModel.aiSuggestedSweetSpot ?? econ.riderFare;
+        final proposedFare =
+            (parsed != null && parsed > 0) ? parsed : sweetSpot;
+        final outlook = PricingMLService.evaluateBidMatchOutlook(
+          proposedFarePkr: proposedFare,
+          sweetSpotFarePkr: sweetSpot,
+        );
+        final Color gaugeColor = outlook.tier == 'high'
+            ? const Color(0xFF10B981)
+            : (outlook.tier == 'moderate'
+                ? const Color(0xFFF59E0B)
+                : const Color(0xFFEF4444));
+        final pct = (outlook.probability * 100).round();
         return Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: layout.horizontalPadding,
-            vertical: 6,
-          ),
-          child: Material(
-            color: AppTheme.primaryBlue.withValues(alpha: 0.92),
-            borderRadius: BorderRadius.circular(14),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.directions_walk_rounded,
-                    color: Colors.white,
-                    size: 16,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Move pickup ${snap.walkDistanceMeters.round()}m to ${snap.roadOrGateName} for faster pickup',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
+          padding: const EdgeInsets.only(top: 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: gaugeColor.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: gaugeColor.withValues(alpha: 0.4),
                     ),
                   ),
-                  TextButton(
-                    onPressed: () {
-                      _viewModel.setPickup(
-                        LocationPoint.withGeotag(
-                          latitude: snap.snappedLocation.latitude,
-                          longitude: snap.snappedLocation.longitude,
-                          address: snap.roadOrGateName,
+                  child: Row(
+                    children: [
+                      Icon(Icons.speed_rounded, size: 14, color: gaugeColor),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '${outlook.label} ($pct%)',
+                          style: TextStyle(
+                            color: gaugeColor,
+                            fontSize: layout.fontSize(11),
+                            fontWeight: FontWeight.w700,
+                          ),
+                          overflow: TextOverflow.ellipsis,
                         ),
-                      );
-                    },
-                    child: const Text(
-                      'Apply',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (outlook.tier == 'low' && outlook.suggestedBoostPkr > 0) ...[
+                const SizedBox(width: 6),
+                InkWell(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    _viewModel.quickIncrementFare(
+                      outlook.suggestedBoostPkr.toDouble(),
+                    );
+                  },
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEF4444),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '+PKR ${outlook.suggestedBoostPkr} Boost',
                       style: TextStyle(
                         color: Colors.white,
+                        fontSize: layout.fontSize(11),
                         fontWeight: FontWeight.w800,
                       ),
                     ),
                   ),
-                ],
-              ),
-            ),
+                ),
+              ],
+            ],
           ),
         );
       },
+    );
+  }
+
+  static const List<String> _pickupLandmarkPresets = <String>[
+    'Main Gate',
+    'Near Masjid',
+    'Corner Shop',
+    'Blue Gate',
+    'Hospital Gate',
+  ];
+
+  Widget _buildPickupLandmarkChips(ResponsiveLayoutHelper layout, AppColors c) {
+    final selected = _viewModel.pickupNote;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'Pickup Landmark (Optional):',
+          style: TextStyle(
+            fontSize: layout.fontSize(11.5),
+            fontWeight: FontWeight.w700,
+            color: AppTheme.slateMuted,
+          ),
+        ),
+        const SizedBox(height: 6),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: _pickupLandmarkPresets.map((label) {
+              final isSelected = selected == label;
+              return Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  label: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: layout.fontSize(11.5),
+                      fontWeight: FontWeight.w700,
+                      color: isSelected ? Colors.white : c.textPrimary,
+                    ),
+                  ),
+                  selected: isSelected,
+                  selectedColor: AppTheme.primaryBlue,
+                  backgroundColor: c.surfaceRaised,
+                  side: BorderSide(
+                    color: isSelected
+                        ? AppTheme.primaryBlue
+                        : AppTheme.slateMuted.withValues(alpha: 0.25),
+                  ),
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) {
+                    HapticFeedback.selectionClick();
+                    _viewModel.setPickupNote(isSelected ? null : label);
+                  },
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _scheduleCurbSnapLookup(LocationPoint pickup) {
+    // Google Maps Platform Terms: run Roads API curb-snapping only when NativePlatformMap (Google Maps) is active.
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS)) {
+      return;
+    }
+    final key =
+        '${(pickup.latitude * 4000).round()}_${(pickup.longitude * 4000).round()}';
+    if (key == _curbSnapPickupKey) return;
+    _curbSnapPickupKey = key;
+    _curbSnapSuggestion = null;
+    _curbSnapDebounce?.cancel();
+    final seq = ++_curbSnapSeq;
+    _curbSnapDebounce = Timer(const Duration(milliseconds: 450), () async {
+      final snap = await MapService.instance.suggestAccessiblePickup(
+        LatLng(pickup.latitude, pickup.longitude),
+      );
+      if (!mounted || seq != _curbSnapSeq) return;
+      setState(() {
+        _curbSnapSuggestion = snap;
+      });
+    });
+  }
+
+  Widget _buildCurbSnapBanner(ResponsiveLayoutHelper layout) {
+    final pickup = _viewModel.pickupLocation;
+    if (pickup == null) return const SizedBox.shrink();
+    _scheduleCurbSnapLookup(pickup);
+    final key =
+        '${(pickup.latitude * 4000).round()}_${(pickup.longitude * 4000).round()}';
+    final snap = _curbSnapSuggestion;
+    if (snap == null || _dismissedCurbSnapKey == key) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: layout.horizontalPadding,
+        vertical: 6,
+      ),
+      child: Material(
+        color: AppTheme.primaryBlue.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.directions_walk_rounded,
+                color: Colors.white,
+                size: 16,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Move pickup ${snap.walkDistanceMeters.round()}m to ${snap.roadOrGateName} for faster pickup',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  setState(() {
+                    _dismissedCurbSnapKey = key;
+                    _curbSnapSuggestion = null;
+                  });
+                  _viewModel.setPickup(
+                    LocationPoint.withGeotag(
+                      latitude: snap.snappedLocation.latitude,
+                      longitude: snap.snappedLocation.longitude,
+                      address: snap.roadOrGateName,
+                    ),
+                  );
+                },
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  minimumSize: const Size(0, 30),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text(
+                  'Apply',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: () {
+                  setState(() {
+                    _dismissedCurbSnapKey = key;
+                    _curbSnapSuggestion = null;
+                  });
+                },
+                icon: const Icon(
+                  Icons.close_rounded,
+                  color: Colors.white70,
+                  size: 18,
+                ),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                tooltip: 'Dismiss',
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

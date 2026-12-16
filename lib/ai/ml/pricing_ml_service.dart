@@ -8,6 +8,20 @@ import '../../domain/models/ride_model.dart';
 import '../../domain/models/trip_economics_model.dart';
 import '../../domain/models/vehicle_type.dart';
 
+class BidMatchOutlook {
+  final double probability;
+  final String tier; // 'high' | 'moderate' | 'low'
+  final String label;
+  final int suggestedBoostPkr;
+
+  const BidMatchOutlook({
+    required this.probability,
+    required this.tier,
+    required this.label,
+    required this.suggestedBoostPkr,
+  });
+}
+
 class SharedFareRecalculationResult {
   final List<SharedPassengerLeg> legs;
   final double totalDriverGross;
@@ -857,6 +871,52 @@ class PricingMLService {
       kmPerL: kmL,
       wearPerKm: wear,
       carEngineTier: effectiveCarTier,
+    );
+  }
+
+  /// Synchronously evaluates live bid match probability relative to [baselineEconomics]
+  /// (or [sweetSpotFarePkr]) as the Passenger adjusts their proposed fare.
+  static BidMatchOutlook evaluateBidMatchOutlook({
+    required double proposedFarePkr,
+    TripEconomics? baselineEconomics,
+    double? sweetSpotFarePkr,
+    double? fastAcceptProbability,
+    double? costFloorPkr,
+  }) {
+    final fallbackFloor = costFloorPkr ?? baselineEconomics?.costFloor ?? 50.0;
+    final rawSweetSpot = sweetSpotFarePkr ?? baselineEconomics?.totalFare ?? 0.0;
+    final sweetSpot = rawSweetSpot > 0
+        ? rawSweetSpot
+        : math.max(50.0, fallbackFloor * 1.15);
+    final baseProb = (fastAcceptProbability ??
+            baselineEconomics?.fastAcceptProbability ??
+            0.72)
+        .clamp(0.15, 0.95);
+    final deltaRatio =
+        sweetSpot > 0 ? (proposedFarePkr - sweetSpot) / sweetSpot : 0.0;
+    final adjusted = (baseProb + deltaRatio * 1.15).clamp(0.08, 0.98);
+
+    if (adjusted >= 0.70) {
+      return BidMatchOutlook(
+        probability: adjusted,
+        tier: 'high',
+        label: 'High match chance • ~1–3 min',
+        suggestedBoostPkr: 0,
+      );
+    }
+    if (adjusted >= 0.42) {
+      return BidMatchOutlook(
+        probability: adjusted,
+        tier: 'moderate',
+        label: 'Moderate match chance • ~3–6 min',
+        suggestedBoostPkr: 0,
+      );
+    }
+    return BidMatchOutlook(
+      probability: adjusted,
+      tier: 'low',
+      label: 'Low match chance • +PKR 25 boosts speed',
+      suggestedBoostPkr: 25,
     );
   }
 }

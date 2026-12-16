@@ -1940,18 +1940,19 @@ class MapService {
     HttpClient? client;
     try {
       client = HttpClient();
-      client.connectionTimeout = const Duration(milliseconds: 2500);
+      client.connectionTimeout = const Duration(milliseconds: 3500);
       final apiKey = googleMapsApiKey;
+      if (apiKey.trim().isEmpty) return null;
       final url = Uri.parse(
         'https://roads.googleapis.com/v1/nearestRoads?points=$lat,$lng&key=$apiKey',
       );
-      final req = await client.getUrl(url).timeout(const Duration(milliseconds: 2500));
+      final req = await client.getUrl(url).timeout(const Duration(milliseconds: 3500));
       if (Platform.isIOS) {
         req.headers.set('X-Ios-Bundle-Identifier', 'com.dartnexuslab.swiftride');
       } else if (Platform.isAndroid) {
         req.headers.set('X-Android-Package', 'com.dartnexuslab.swiftride');
       }
-      final resp = await req.close().timeout(const Duration(milliseconds: 2500));
+      final resp = await req.close().timeout(const Duration(milliseconds: 3500));
       if (resp.statusCode == 200) {
         final body = await resp.transform(utf8.decoder).join();
         final data = jsonDecode(body) as Map<String, dynamic>;
@@ -1966,6 +1967,13 @@ class MapService {
           String? roadName;
           if (placeId != null && placeId.isNotEmpty) {
             roadName = await _fetchRoadNameFromPlaceId(placeId);
+          }
+          if (roadName == null || roadName.trim().isEmpty) {
+            final fallbackAddr = await reverseGeocode(sLat, sLng);
+            if (fallbackAddr.trim().isNotEmpty &&
+                fallbackAddr != 'Selected Location') {
+              roadName = fallbackAddr.split(',').first.trim();
+            }
           }
 
           return (lat: sLat, lng: sLng, roadName: roadName);
@@ -2019,7 +2027,7 @@ class MapService {
         roadOrGateName:
             (snapped.roadName != null && snapped.roadName!.trim().isNotEmpty)
                 ? snapped.roadName!.trim()
-                : 'Main Road',
+                : 'Nearest Main Road',
         walkDistanceMeters: walkMeters,
       );
     });

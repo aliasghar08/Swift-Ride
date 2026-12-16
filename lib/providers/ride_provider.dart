@@ -269,6 +269,7 @@ class RideProvider extends ChangeNotifier {
     DateTime? scheduledAt,
     bool isIntercity = false,
     String? corridorTag,
+    String? pickupNote,
   }) async {
     if (Firebase.apps.isEmpty) {
       _setError('Ride requests need an internet connection.');
@@ -338,6 +339,8 @@ class RideProvider extends ChangeNotifier {
           if (scheduledAt != null) 'scheduledAt': scheduledAt.toIso8601String(),
           'isIntercity': effectiveIntercity,
           if (corridorTag != null) 'corridorTag': corridorTag,
+          if (pickupNote != null && pickupNote.trim().isNotEmpty)
+            'pickupNote': pickupNote.trim(),
         },
       );
 
@@ -439,6 +442,7 @@ class RideProvider extends ChangeNotifier {
     DateTime? scheduledAt,
     bool isIntercity = false,
     String? corridorTag,
+    String? pickupNote,
   }) async {
     final rideId = 'ride_${DateTime.now().millisecondsSinceEpoch}';
     final pin = (1000 + (DateTime.now().microsecondsSinceEpoch % 9000)).toString();
@@ -480,6 +484,7 @@ class RideProvider extends ChangeNotifier {
       scheduledAt: scheduledAt,
       isIntercity: isIntercity,
       corridorTag: corridorTag,
+      pickupNote: pickupNote,
     );
 
     try {

@@ -1,4 +1,5 @@
 import '../core/utils/async_queues.dart';
+import '../core/utils/global_region_registry.dart';
 import '../domain/models/ride_model.dart';
 import 'native/native_audio_service.dart';
 import 'native/native_storage_service.dart';
@@ -96,12 +97,54 @@ class DriverVoiceOfferService {
     return 'Nayi ride: $pickupArea se $dropoffArea, $distStr kilometer, karaya $fare rupay, aapki bachat $net rupay.';
   }
 
+  /// Formats a ride, shared pool, or cargo offer using [region] (`ur-PK` Roman Urdu
+  /// in Pakistan, `en-US` English with local currency globally).
+  static String formatOffer(
+    RideModel ride, {
+    required double netProfitPkr,
+    bool isSharedPool = false,
+    double detourKm = 0.0,
+    RegionConfig? region,
+  }) {
+    final active = region ?? GlobalRegionRegistry.fallbackRegion;
+    if (active.isPakistan) {
+      return formatRomanUrduOffer(
+        ride,
+        netProfitPkr: netProfitPkr,
+        isSharedPool: isSharedPool,
+        detourKm: detourKm,
+      );
+    }
+
+    final pickupArea = _shortArea(ride.pickup.address);
+    final dropoffArea = _shortArea(ride.dropoff.address);
+    final fare = ride.offeredFare.round();
+    final net = netProfitPkr.round();
+    final distStr = ride.distanceKm.toStringAsFixed(1);
+    final sym = active.currencySymbol;
+
+    if (isSharedPool) {
+      final detourStr = detourKm.toStringAsFixed(1);
+      return 'Shared pool rider: $pickupArea to $dropoffArea, extra distance $detourStr kilometers, extra fare $sym $fare.';
+    }
+
+    if (ride.isCargo && ride.cargoDetails != null) {
+      final weightStr = ride.cargoDetails!.weightKg % 1 == 0
+          ? ride.cargoDetails!.weightKg.toStringAsFixed(0)
+          : ride.cargoDetails!.weightKg.toStringAsFixed(1);
+      return 'New cargo $weightStr kilograms: $pickupArea to $dropoffArea, fare $sym $fare, net profit $sym $net.';
+    }
+
+    return 'New ride: $pickupArea to $dropoffArea, $distStr kilometers, fare $sym $fare, net profit $sym $net.';
+  }
+
   /// Speaks [ride] aloud once if voice alerts are enabled and no higher-priority audio is active.
   Future<bool> announceOfferIfEligible(
     RideModel ride, {
     required double netProfitPkr,
     bool isSharedPool = false,
     double detourKm = 0.0,
+    RegionConfig? region,
   }) async {
     if (!_enabled || _isTurnByTurnSpeaking || _isInPhoneCall || _isSpeakingOffer) {
       return false;
@@ -110,11 +153,13 @@ class DriverVoiceOfferService {
 
     _announcedRideIds.enqueue(ride.id);
     _isSpeakingOffer = true;
-    final text = formatRomanUrduOffer(
+    final activeRegion = region ?? GlobalRegionRegistry.fallbackRegion;
+    final text = formatOffer(
       ride,
       netProfitPkr: netProfitPkr,
       isSharedPool: isSharedPool,
       detourKm: detourKm,
+      region: activeRegion,
     );
     try {
       if (_speaker != null) {
@@ -123,7 +168,7 @@ class DriverVoiceOfferService {
       await _audio.enqueueVoicePrompt(
         text: text,
         fallbackText: text,
-        locale: 'ur-PK',
+        locale: activeRegion.defaultVoiceLocale,
         priority: VoicePromptPriority.normal,
       );
       return true;

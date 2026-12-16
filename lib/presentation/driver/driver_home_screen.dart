@@ -2955,9 +2955,14 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                     carModel: driver.vehicle.model,
                     platformFeeRate: driverProv.effectivePlatformFeeRate,
                   );
+                  final activeRegion =
+                      CustomChangeNotifierProvider.maybeOf<LocationProvider>(
+                              context)
+                          ?.activeRegion;
                   DriverVoiceOfferService.instance.announceOfferIfEligible(
                     first,
                     netProfitPkr: econ.driverNetProfit,
+                    region: activeRegion,
                   );
                   if (_viewModel.autoAcceptMode != AutoAcceptMode.off) {
                     _viewModel.evaluateIncomingRidesForAutoAccept(
@@ -3525,7 +3530,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                     Expanded(
                                       flex: 3,
                                       child: SizedBox(
-                                        height: layout.touchTarget(44),
+                                        height: layout.touchTarget(52),
                                         child: ElevatedButton(
                                           style: ElevatedButton.styleFrom(
                                             backgroundColor: AppTheme.emeraldGreen,
@@ -4324,7 +4329,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                       Expanded(
                         flex: 3,
                         child: SizedBox(
-                          height: layout.touchTarget(48),
+                          height: layout.touchTarget(52),
                           child: ElevatedButton(
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppTheme.emeraldGreen,

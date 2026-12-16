@@ -1,10 +1,13 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
 import 'dart:io';
-import '../../services/native/native_media_service.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../core/provider/custom_provider.dart';
 import '../../core/services/runtime_device_profiler.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/models/chat_message_model.dart';
+import '../../providers/location_provider.dart';
+import '../../services/native/native_media_service.dart';
 import '../../services/ride_chat_service.dart';
 
 class RideChatSheet extends StatefulWidget {
@@ -56,23 +59,50 @@ class _RideChatSheetState extends State<RideChatSheet> {
   Timer? _typingTimer;
   bool _isSending = false;
 
-  List<String> get _quickReplies {
-    if (widget.currentUserRole == 'driver') {
-      return const [
-        "I've arrived at pickup",
-        '2 mins away',
-        'Where are you standing?',
-        'Stuck in traffic',
-        'Please keep PIN ready',
-      ];
+  static List<String> quickRepliesFor({
+    required String role,
+    required bool isPakistan,
+  }) {
+    if (role == 'driver') {
+      return isPakistan
+          ? const [
+              'Main 2 min mein pahunch raha hoon',
+              'Main gate par khara hoon',
+              'Traffic thori zyada hai',
+              'Aap exact location share kar dein?',
+            ]
+          : const [
+              "I'll arrive in 2 minutes",
+              "I'm waiting at the main gate",
+              'Traffic is a bit heavy',
+              'Could you share your exact spot?',
+            ];
     }
-    return const [
-      'Coming out now',
-      'At the main gate',
-      'Please call on arrival',
-      'I am here',
-      'At the pickup point',
-    ];
+    return isPakistan
+        ? const [
+            'Main gate par khara hoon',
+            '2 minute mein bahar aa raha hoon',
+            'Call kar lein',
+            'Pin location bilkul sahi hai',
+          ]
+        : const [
+            "I'm at the main gate",
+            'Coming out in 2 minutes',
+            'Please give me a call',
+            'My pickup pin is exact',
+          ];
+  }
+
+  List<String> get _quickReplies {
+    final isPakistan =
+        CustomChangeNotifierProvider.maybeOf<LocationProvider>(context)
+                ?.activeRegion
+                .isPakistan ??
+            true;
+    return quickRepliesFor(
+      role: widget.currentUserRole,
+      isPakistan: isPakistan,
+    );
   }
 
   @override
@@ -557,7 +587,10 @@ class _RideChatSheetState extends State<RideChatSheet> {
                       : Colors.grey.withValues(alpha: 0.12),
                   side: BorderSide.none,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  onPressed: () => _sendMessage(reply),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    _sendMessage(reply);
+                  },
                 );
               },
             ),

@@ -147,8 +147,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Captain Tariq'), findsOneWidget);
-      expect(find.text('Coming out now'), findsOneWidget);
-      expect(find.text('At the main gate'), findsOneWidget);
+      expect(find.text('Main gate par khara hoon'), findsOneWidget);
+      expect(find.text('2 minute mein bahar aa raha hoon'), findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
       expect(find.byIcon(Icons.send_rounded), findsOneWidget);
     });
@@ -170,11 +170,11 @@ void main() {
 
       await tester.pumpAndSettle();
 
-      expect(find.text("I've arrived at pickup"), findsOneWidget);
-      await tester.tap(find.text("I've arrived at pickup"));
+      expect(find.text('Main 2 min mein pahunch raha hoon'), findsOneWidget);
+      await tester.tap(find.text('Main 2 min mein pahunch raha hoon'));
       await tester.pumpAndSettle();
 
-      expect(find.text("I've arrived at pickup"), findsWidgets);
+      expect(find.text('Main 2 min mein pahunch raha hoon'), findsWidgets);
     });
   });
 }

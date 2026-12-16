@@ -61,24 +61,53 @@ export const onRideCreated = onDocumentCreated(
       const seenIds = new Set<string>();
 
       for (const b of bounds) {
-        let q = db
-          .collection(APP_CONSTANTS.COLLECTIONS.DRIVERS)
-          .where('isOnline', '==', true);
+        const buildBaseQuery = () => {
+          let q = db
+            .collection(APP_CONSTANTS.COLLECTIONS.DRIVERS)
+            .where('isOnline', '==', true);
 
-        if (REQUIRE_DRIVER_VERIFICATION) {
-          q = q.where('isVerified', '==', true).where('cnicStatus', '==', 'verified');
+          if (REQUIRE_DRIVER_VERIFICATION) {
+            q = q.where('isVerified', '==', true).where('cnicStatus', '==', 'verified');
+          }
+          return q;
+        };
+
+        const boundSnaps: FirebaseFirestore.QuerySnapshot[] = [];
+        try {
+          boundSnaps.push(
+            await buildBaseQuery()
+              .orderBy('currentLocation.geohash')
+              .startAt(b[0])
+              .endAt(b[1])
+              .get()
+          );
+        } catch (err) {
+          console.warn('Geohash query note (currentLocation.geohash):', err);
         }
 
-        q = q
-          .orderBy('currentLocation.geohash')
-          .startAt(b[0])
-          .endAt(b[1]);
-
+        // Fallback for driver docs storing top-level `geohash`
         try {
-          const snap = await q.get();
+          boundSnaps.push(
+            await buildBaseQuery()
+              .orderBy('geohash')
+              .startAt(b[0])
+              .endAt(b[1])
+              .get()
+          );
+        } catch (_) {}
+
+        for (const snap of boundSnaps) {
           for (const doc of snap.docs) {
             if (seenIds.has(doc.id)) continue;
+            if (rideData.riderId && doc.id === rideData.riderId) continue;
             const dData = doc.data();
+
+            // Seat capacity check (if driver vehicle specifies seats)
+            const requestedSeats = Number(rideData.bookedSeats ?? 1);
+            const driverSeats = Number(dData.seats ?? dData.maxSeats ?? dData.vehicle?.seats);
+            if (Number.isFinite(driverSeats) && driverSeats > 0 && requestedSeats > driverSeats) {
+              continue;
+            }
 
             // Women-Only mode dispatch rules:
             if (rideData.femaleDriverOnly === true) {
@@ -172,8 +201,6 @@ export const onRideCreated = onDocumentCreated(
               }
             }
           }
-        } catch (err) {
-          console.warn('Geohash query note:', err);
         }
       }
       return found;
@@ -238,8 +265,9 @@ export const onRideCreated = onDocumentCreated(
       favoriteDriverIds
     );
 
+    let pushSentCount = 0;
     if (favoriteTopIds.length > 0) {
-      await Promise.allSettled(
+      const favResults = await Promise.allSettled(
         favoriteTopIds.map((favId) =>
           sendNotificationToUser(favId, {
             title: 'Favorite Passenger Request ⭐',
@@ -252,22 +280,31 @@ export const onRideCreated = onDocumentCreated(
           })
         )
       );
+      for (const r of favResults) {
+        if (r.status === 'fulfilled') {
+          pushSentCount += r.value.sentCount;
+        }
+      }
     }
 
-    await notifyDriversOfRide(
+    pushSentCount += await notifyDriversOfRide(
       regularTopIds,
       rideId,
       pickupSummary,
       rideData.offeredFare,
       bookedSeats,
       totalSeats,
-      cargoMeta
+      cargoMeta,
+      rideData.dropoff?.address,
+      rideData.vehicleType,
+      rideData.distanceKm
     );
 
     // Write live propagation telemetry onto rides/{rideId} for Passenger UI stepper
     await snapshot.ref.set(
       {
         notifiedDriverCount: topDriverIds.length,
+        pushSentCount,
         dispatchTier,
         dispatchRadiusKm,
         lastPropagatedAt: FieldValue.serverTimestamp(),

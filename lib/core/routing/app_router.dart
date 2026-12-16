@@ -88,6 +88,9 @@ class _MainShellScreenState extends State<MainShellScreen> {
       }
 
       if (asDriver) {
+        PushNotificationService.instance.ensurePermissionAndSyncToken(
+          userId: auth.currentUser.id,
+        );
         rideProv.watchAvailableRides();
         // Load the real driver profile and earnings. The cockpit previously
         // showed a fabricated driver with invented takings.

@@ -20,56 +20,100 @@ export interface SwiftRidePushPayload {
   extraData?: Record<string, string>;
 }
 
+export interface PushDispatchResult {
+  sentCount: number;
+  failureCount: number;
+}
+
+function extractTokensFromDoc(data: FirebaseFirestore.DocumentData | undefined): string[] {
+  if (!data) return [];
+  const collected: string[] = [];
+  if (Array.isArray(data.fcmTokens)) {
+    for (const raw of data.fcmTokens) {
+      if (typeof raw === 'string' && raw.trim().length > 0) {
+        collected.push(raw.trim());
+      }
+    }
+  }
+  if (typeof data.fcmToken === 'string' && data.fcmToken.trim().length > 0) {
+    collected.push(data.fcmToken.trim());
+  }
+  return collected;
+}
+
+export async function resolveUserFcmTokens(uid: string): Promise<{
+  tokens: string[];
+  userData?: FirebaseFirestore.DocumentData;
+  driverData?: FirebaseFirestore.DocumentData;
+}> {
+  const [userDoc, driverDoc] = await Promise.all([
+    db.collection(APP_CONSTANTS.COLLECTIONS.USERS).doc(uid).get(),
+    db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).doc(uid).get(),
+  ]);
+  const userData = userDoc.data();
+  const driverData = driverDoc.data();
+  const deduped = new Set<string>([
+    ...extractTokensFromDoc(userData),
+    ...extractTokensFromDoc(driverData),
+  ]);
+  return {
+    tokens: Array.from(deduped),
+    userData,
+    driverData,
+  };
+}
+
+export function buildPushMulticastMessage(
+  tokens: string[],
+  payload: SwiftRidePushPayload
+): admin.messaging.MulticastMessage {
+  return {
+    tokens,
+    notification: {
+      title: payload.title,
+      body: payload.body,
+    },
+    data: {
+      type: payload.type,
+      rideId: payload.rideId,
+      click_action: 'FLUTTER_NOTIFICATION_CLICK',
+      ...(payload.extraData ?? {}),
+    },
+    android: {
+      priority: 'high',
+      ttl: 60000,
+      notification: {
+        channelId: 'swift_ride_dispatch',
+        sound: 'default',
+        priority: 'max',
+        visibility: 'public',
+      },
+    },
+    apns: {
+      headers: { 'apns-priority': '10' },
+      payload: {
+        aps: {
+          sound: 'default',
+          badge: 1,
+          'content-available': 1,
+        },
+      },
+    },
+  };
+}
+
 export async function sendPushToUser(
   uid: string,
   payload: SwiftRidePushPayload
-): Promise<void> {
+): Promise<PushDispatchResult> {
   try {
-    const userDoc = await db.collection(APP_CONSTANTS.COLLECTIONS.USERS).doc(uid).get();
-    let tokens: string[] = userDoc.data()?.fcmTokens ?? [];
+    const { tokens, userData, driverData } = await resolveUserFcmTokens(uid);
+    if (tokens.length === 0) return { sentCount: 0, failureCount: 0 };
 
-    if (tokens.length === 0) {
-      const driverDoc = await db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).doc(uid).get();
-      tokens = driverDoc.data()?.fcmTokens ?? [];
-    }
-
-    if (tokens.length === 0) return;
-
-    const message: admin.messaging.MulticastMessage = {
-      tokens,
-      notification: {
-        title: payload.title,
-        body: payload.body,
-      },
-      data: {
-        type: payload.type,
-        rideId: payload.rideId,
-        click_action: 'FLUTTER_NOTIFICATION_CLICK',
-        ...(payload.extraData ?? {}),
-      },
-      android: {
-        priority: 'high',
-        notification: {
-          channelId: 'swift_ride_dispatch',
-          sound: 'default',
-          priority: 'max',
-        },
-      },
-      apns: {
-        headers: { 'apns-priority': '10' },
-        payload: {
-          aps: {
-            sound: 'default',
-            badge: 1,
-            'content-available': 1,
-          },
-        },
-      },
-    };
-
+    const message = buildPushMulticastMessage(tokens, payload);
     const response = await messaging.sendEachForMulticast(message);
 
-    // Prune expired/uninstalled tokens automatically
+    // Prune expired/uninstalled tokens automatically from both users and drivers
     const invalidTokens: string[] = [];
     response.responses.forEach((res, idx) => {
       if (
@@ -82,36 +126,54 @@ export async function sendPushToUser(
     });
 
     if (invalidTokens.length > 0) {
+      const invalidSet = new Set(invalidTokens);
       const userRef = db.collection(APP_CONSTANTS.COLLECTIONS.USERS).doc(uid);
-      await userRef.update({
+      const userCleanup: Record<string, unknown> = {
         fcmTokens: admin.firestore.FieldValue.arrayRemove(...invalidTokens),
-      }).catch(() => {});
+      };
+      if (typeof userData?.fcmToken === 'string' && invalidSet.has(userData.fcmToken)) {
+        userCleanup.fcmToken = admin.firestore.FieldValue.delete();
+      }
+      await userRef.update(userCleanup).catch(() => {});
 
       const driverRef = db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).doc(uid);
-      await driverRef.update({
+      const driverCleanup: Record<string, unknown> = {
         fcmTokens: admin.firestore.FieldValue.arrayRemove(...invalidTokens),
-      }).catch(() => {});
+      };
+      if (typeof driverData?.fcmToken === 'string' && invalidSet.has(driverData.fcmToken)) {
+        driverCleanup.fcmToken = admin.firestore.FieldValue.delete();
+      }
+      await driverRef.update(driverCleanup).catch(() => {});
     }
+
+    return {
+      sentCount: response.successCount,
+      failureCount: response.failureCount,
+    };
   } catch (err) {
     console.warn(`[PushNotification] Failed to send push to user ${uid}:`, err);
+    return { sentCount: 0, failureCount: 0 };
   }
 }
 
 export async function sendPushToDrivers(
   driverIds: string[],
   payload: SwiftRidePushPayload
-): Promise<void> {
-  await Promise.all(driverIds.map((driverId) => sendPushToUser(driverId, payload)));
+): Promise<number> {
+  const results = await Promise.all(
+    driverIds.map((driverId) => sendPushToUser(driverId, payload))
+  );
+  return results.reduce((sum, r) => sum + r.sentCount, 0);
 }
 
 // Backward-compatible wrapper for existing triggers
 export async function sendNotificationToUser(
   userId: string,
   payload: { title: string; body: string; data?: Record<string, string> }
-): Promise<void> {
+): Promise<PushDispatchResult> {
   const typeStr = (payload.data?.type as any) || 'RIDE_STATUS_UPDATE';
   const rideIdStr = payload.data?.rideId || '';
-  await sendPushToUser(userId, {
+  return sendPushToUser(userId, {
     title: payload.title,
     body: payload.body,
     type: typeStr,
@@ -127,17 +189,31 @@ export async function notifyDriversOfRide(
   offeredFare: number,
   bookedSeats: number = 1,
   totalSeats: number = 4,
-  cargoMeta?: { weightKg: number; sizePreset?: string; isFragile?: boolean }
-): Promise<void> {
+  cargoMeta?: { weightKg: number; sizePreset?: string; isFragile?: boolean },
+  dropoffAddress?: string,
+  vehicleType?: string,
+  distanceKm?: number
+): Promise<number> {
+  if (driverIds.length === 0) return 0;
   const emptySeats = Math.max(0, totalSeats - bookedSeats);
-  if (!cargoMeta && emptySeats <= 0) return;
+  if (!cargoMeta && emptySeats <= 0) return 0;
 
+  const fareRounded = Math.round(offeredFare);
+  const vehicleLabel = vehicleType ? vehicleType.toUpperCase() : 'RIDE';
   const title = cargoMeta
-    ? `New Cargo • ${cargoMeta.weightKg} kg`
-    : 'New SwiftRide Request Nearby!';
+    ? `New Cargo • ${cargoMeta.weightKg} kg • PKR ${fareRounded}`
+    : `New ${vehicleLabel} Request • PKR ${fareRounded}`;
+
+  const routeSegment = dropoffAddress
+    ? `${pickupAddress} -> ${dropoffAddress}`
+    : pickupAddress;
+  const distanceSegment =
+    typeof distanceKm === 'number' && Number.isFinite(distanceKm) && distanceKm > 0
+      ? ` (${distanceKm.toFixed(1)} km)`
+      : '';
   const body = cargoMeta
-    ? `Fare offer: PKR ${offeredFare.toFixed(0)} - Pickup: ${pickupAddress}${cargoMeta.sizePreset ? ` (${cargoMeta.sizePreset})` : ''}`
-    : `Fare offer: $${offeredFare.toFixed(2)} - Pickup: ${pickupAddress} (${emptySeats} seat${emptySeats === 1 ? '' : 's'} available)`;
+    ? `${routeSegment}${distanceSegment}${cargoMeta.sizePreset ? ` • ${cargoMeta.sizePreset}` : ''}`
+    : `${routeSegment}${distanceSegment} • ${emptySeats} seat${emptySeats === 1 ? '' : 's'} needed`;
 
   const payload: SwiftRidePushPayload = {
     title,
@@ -145,7 +221,10 @@ export async function notifyDriversOfRide(
     type: 'NEW_RIDE_REQUEST',
     rideId,
     extraData: {
+      fare: fareRounded.toString(),
       offeredFare: offeredFare.toString(),
+      pickupAddress,
+      ...(dropoffAddress ? { dropoffAddress } : {}),
       bookedSeats: bookedSeats.toString(),
       totalSeats: totalSeats.toString(),
       emptySeats: emptySeats.toString(),
@@ -158,7 +237,7 @@ export async function notifyDriversOfRide(
     },
   };
 
-  await sendPushToDrivers(driverIds, payload);
+  return sendPushToDrivers(driverIds, payload);
 }
 
 export async function notifyDriverOfPoolDetour(

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'firestore/firestore_user_service.dart';
 import 'native/native_notification_service.dart';
 import 'native/native_push_service.dart';
+import 'push_notification_service.dart';
 
 /// Registers this device for push and routes incoming messages via [NativePushService].
 class FcmService {
@@ -45,12 +46,16 @@ class FcmService {
       _token = await push.getToken();
       if (_token != null) {
         await _users.addFcmToken(userId, _token!);
+        await PushNotificationService.instance.syncTokenToFirestore(_token!, userId: userId);
       }
 
       _tokenRefreshSub = push.onTokenRefresh.listen((fresh) {
         _token = fresh;
         final uid = _userId;
-        if (uid != null) unawaited(_users.addFcmToken(uid, fresh));
+        if (uid != null) {
+          unawaited(_users.addFcmToken(uid, fresh));
+          unawaited(PushNotificationService.instance.syncTokenToFirestore(fresh, userId: uid));
+        }
       });
 
       _eventSub = push.onNotificationEvent.listen((payload) {
@@ -76,8 +81,9 @@ class FcmService {
   Future<void> _showForeground(PushNotificationPayload message) async {
     final type = message.data['type'];
     final isSos = type == 'SOS';
+    final isRideRequest = type == 'NEW_RIDE_REQUEST' || type == 'RIDE_REQUEST';
 
-    if (type == 'RIDE_REQUEST' || type == 'AVAILABLE_RIDE' || type == 'NEW_RIDE') {
+    if (isRideRequest || type == 'AVAILABLE_RIDE' || type == 'NEW_RIDE') {
       final emptySeatsVal = message.data['emptySeats'];
       final bookedSeatsVal = message.data['bookedSeats'];
       final totalSeatsVal = message.data['totalSeats'];
@@ -104,7 +110,9 @@ class FcmService {
           DateTime.now().millisecondsSinceEpoch.remainder(1 << 31),
       title: message.title ?? (isSos ? '🚨 EMERGENCY SOS' : 'SwiftRide'),
       body: message.body ?? '',
-      channelId: isSos ? 'swiftride_emergency' : 'swiftride_alerts',
+      channelId: isSos
+          ? 'swiftride_emergency'
+          : (isRideRequest ? 'swift_ride_dispatch' : 'swiftride_alerts'),
       payload: jsonEncode(message.data),
     );
   }

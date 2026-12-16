@@ -26,7 +26,10 @@ class PushNotificationService {
       debugPrint('[PushNotificationService] Firebase uninitialized; skipping setup.');
       return;
     }
-    if (_initialized) return;
+    if (_initialized) {
+      await ensurePermissionAndSyncToken();
+      return;
+    }
     _initialized = true;
 
     try {
@@ -67,13 +70,34 @@ class PushNotificationService {
     }
   }
 
-  Future<void> syncTokenToFirestore(String token) async {
+  /// Requests notification permission (if needed) and syncs the active FCM
+  /// token to both `users/{uid}` and `drivers/{uid}`. Safe to call on role
+  /// switch to Driver Mode or when toggling Online.
+  Future<bool> ensurePermissionAndSyncToken({String? userId}) async {
+    if (Firebase.apps.isEmpty) return false;
     try {
-      if (Firebase.apps.isEmpty) return;
-      final uid = FirebaseAuth.instance.currentUser?.uid;
+      final granted = await _push.requestPermission();
+      if (!granted) return false;
+      final token = await _push.getToken();
+      if (token == null || token.isEmpty) return false;
+      await syncTokenToFirestore(token, userId: userId);
+      return true;
+    } catch (e) {
+      debugPrint('[PushNotificationService] ensurePermissionAndSyncToken notice: $e');
+      return false;
+    }
+  }
+
+  Future<void> syncTokenToFirestore(String token, {String? userId}) async {
+    try {
+      if (Firebase.apps.isEmpty || token.isEmpty) return;
+      final uid = (userId != null && userId.isNotEmpty)
+          ? userId
+          : FirebaseAuth.instance.currentUser?.uid;
       if (uid == null || uid.isEmpty) return;
 
       final payload = {
+        'fcmToken': token,
         'fcmTokens': FieldValue.arrayUnion([token]),
         'lastTokenUpdatedAt': FieldValue.serverTimestamp(),
         'platform': defaultTargetPlatform.name,

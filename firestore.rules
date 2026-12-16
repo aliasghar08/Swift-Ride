@@ -14,6 +14,9 @@ service cloud.firestore {
     //   - rating: number (0.0 - 5.0)
     //   - totalRides: number (>= 0)
     //   - fcmTokens: list of strings (max 10 tokens)
+    //   - fcmToken: string | null (optional, max 512 chars)
+    //   - lastTokenUpdatedAt: timestamp (optional)
+    //   - platform: string (optional, max 32 chars)
     //   - authProvider: string | null (optional, "google" | "apple" | "phone" etc., max 50 chars)
     //   - photoUrl: string | null (optional, valid URL format, max 1000 chars)
     //   - trustedContacts: list of strings (max 5 contacts)
@@ -63,6 +66,10 @@ service cloud.firestore {
     //   - firstOnlineAt: timestamp | null (server-managed)
     //   - activeVehicleId: string | null (server-managed)
     //   - vehicleCount: number (>= 0, server-managed)
+    //   - fcmTokens: list of strings (optional, max 10 tokens)
+    //   - fcmToken: string | null (optional, max 512 chars)
+    //   - lastTokenUpdatedAt: timestamp (optional)
+    //   - platform: string (optional, max 32 chars)
     //   - createdAt: timestamp (immutable)
     //
     // Subcollection: drivers/{driverId}/vehicles/{vehicleId}
@@ -261,6 +268,16 @@ service cloud.firestore {
         // FCM Tokens list (max 10 tokens)
         (!('fcmTokens' in data) ||
           (data.fcmTokens is list && data.fcmTokens.size() <= 10)) &&
+        // Latest FCM Token (optional string <= 512 chars or null)
+        (!('fcmToken' in data) ||
+          data.fcmToken == null ||
+          (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+        // Last FCM token update timestamp (optional timestamp)
+        (!('lastTokenUpdatedAt' in data) ||
+          data.lastTokenUpdatedAt is timestamp) &&
+        // Device platform (optional string <= 32 chars)
+        (!('platform' in data) ||
+          (data.platform is string && data.platform.size() <= 32)) &&
         // Trusted contacts feed the SOS fan-out, so bound how many can be set.
         (!('trustedContacts' in data) ||
           (data.trustedContacts is list && data.trustedContacts.size() <= 5)) &&
@@ -361,7 +378,20 @@ service cloud.firestore {
           data.activeVehicleId == null ||
           (data.activeVehicleId is string && data.activeVehicleId.size() <= 128)) &&
         (!('vehicleCount' in data) ||
-          (data.vehicleCount is number && data.vehicleCount >= 0));
+          (data.vehicleCount is number && data.vehicleCount >= 0)) &&
+        // FCM Tokens list (optional, max 10 tokens)
+        (!('fcmTokens' in data) ||
+          (data.fcmTokens is list && data.fcmTokens.size() <= 10)) &&
+        // Latest FCM Token (optional string <= 512 chars or null)
+        (!('fcmToken' in data) ||
+          data.fcmToken == null ||
+          (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+        // Last FCM token update timestamp (optional timestamp)
+        (!('lastTokenUpdatedAt' in data) ||
+          data.lastTokenUpdatedAt is timestamp) &&
+        // Device platform (optional string <= 32 chars)
+        (!('platform' in data) ||
+          (data.platform is string && data.platform.size() <= 32));
     }
 
     // Driver Vehicle Validators (My Garage subcollection)

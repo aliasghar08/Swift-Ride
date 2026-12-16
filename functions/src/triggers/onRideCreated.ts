@@ -2,7 +2,11 @@ import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db } from '../config/firebase';
 import { APP_CONSTANTS, REQUIRE_DRIVER_VERIFICATION } from '../config/constants';
-import { notifyDriversOfRide, notifyDriverOfPoolDetour } from '../modules/notifications';
+import {
+  notifyDriversOfRide,
+  notifyDriverOfPoolDetour,
+  sendNotificationToUser,
+} from '../modules/notifications';
 import { resolveCityFootprint } from '../utils/cityFootprint';
 import { getVehiclePoolingProfile } from '../modules/rides/recalculateSharedFares';
 import { computePoolLowerBoundKm } from '../utils/poolDpOptimizer';
@@ -198,8 +202,45 @@ export const onRideCreated = onDocumentCreated(
           }
         : undefined;
 
+    // 3b. Priority head-start dispatch for online Favorite Captains
+    let favoriteDriverIds: string[] = [];
+    if (rideData.riderId) {
+      try {
+        const riderDoc = await db
+          .collection(APP_CONSTANTS.COLLECTIONS.USERS)
+          .doc(rideData.riderId)
+          .get();
+        const rawFavs = riderDoc.data()?.favoriteDriverIds;
+        if (Array.isArray(rawFavs)) {
+          favoriteDriverIds = rawFavs.map((id) => String(id));
+        }
+      } catch (_) {}
+    }
+    const favoriteTopIds = topDriverIds.filter((id) =>
+      favoriteDriverIds.includes(id)
+    );
+    const regularTopIds = topDriverIds.filter(
+      (id) => !favoriteDriverIds.includes(id)
+    );
+
+    if (favoriteTopIds.length > 0) {
+      await Promise.allSettled(
+        favoriteTopIds.map((favId) =>
+          sendNotificationToUser(favId, {
+            title: 'Favorite Passenger Request ⭐',
+            body: `${pickupSummary} • PKR ${Math.round(rideData.offeredFare)} (5s priority head-start)`,
+            data: {
+              rideId,
+              type: 'FAVORITE_PASSENGER_REQUEST',
+              priorityHeadStart: 'true',
+            },
+          })
+        )
+      );
+    }
+
     await notifyDriversOfRide(
-      topDriverIds,
+      regularTopIds,
       rideId,
       pickupSummary,
       rideData.offeredFare,

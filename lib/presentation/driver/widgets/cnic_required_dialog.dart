@@ -12,6 +12,7 @@ class CnicRequiredDialog extends StatelessWidget {
     this.cnicBackVerified = false,
     this.rejectionReason,
     required this.onVerifyNow,
+    this.onAutoVerifiedProceed,
   });
 
   final String cnicStatus;
@@ -19,10 +20,13 @@ class CnicRequiredDialog extends StatelessWidget {
   final bool cnicBackVerified;
   final String? rejectionReason;
   final VoidCallback onVerifyNow;
+  final VoidCallback? onAutoVerifiedProceed;
 
   static bool _isDriverCnicVerified(BuildContext context) {
     try {
-      return CustomChangeNotifierProvider.of<DriverProvider>(context).isCnicVerified;
+      return CustomChangeNotifierProvider.of<DriverProvider>(
+        context,
+      ).isCnicVerified;
     } catch (_) {
       return false;
     }
@@ -35,8 +39,9 @@ class CnicRequiredDialog extends StatelessWidget {
     bool cnicBackVerified = false,
     String? rejectionReason,
     required VoidCallback onVerifyNow,
+    VoidCallback? onAutoVerifiedProceed,
   }) {
-    if (cnicStatus == 'verified' ||
+    if (cnicStatus.toLowerCase() == 'verified' ||
         (cnicFrontVerified && cnicBackVerified) ||
         _isDriverCnicVerified(context)) {
       return Future<void>.value();
@@ -50,15 +55,25 @@ class CnicRequiredDialog extends StatelessWidget {
         cnicBackVerified: cnicBackVerified,
         rejectionReason: rejectionReason,
         onVerifyNow: onVerifyNow,
+        onAutoVerifiedProceed: onAutoVerifiedProceed,
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (cnicStatus == 'verified' ||
+    final liveVerified = _isDriverCnicVerified(context);
+    if (cnicStatus.toLowerCase() == 'verified' ||
         (cnicFrontVerified && cnicBackVerified) ||
-        _isDriverCnicVerified(context)) {
+        liveVerified) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        final nav = Navigator.of(context, rootNavigator: true);
+        if (nav.canPop()) {
+          nav.pop(true);
+        }
+        onAutoVerifiedProceed?.call();
+      });
       return const SizedBox.shrink();
     }
     final isRejected = cnicStatus == 'rejected';

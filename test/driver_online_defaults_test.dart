@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:swiftride/core/provider/custom_provider.dart';
 import 'package:swiftride/domain/models/driver_document_model.dart';
 import 'package:swiftride/domain/models/driver_profile_model.dart';
 import 'package:swiftride/domain/models/vehicle_info_model.dart';
+import 'package:swiftride/presentation/driver/widgets/cnic_required_dialog.dart';
 import 'package:swiftride/presentation/driver/widgets/driver_status_credibility_dialog.dart';
 import 'package:swiftride/presentation/view_models/driver_view_model.dart';
 import 'package:swiftride/providers/driver_provider.dart';
@@ -472,6 +474,63 @@ void main() {
 
       await viewModel.checkAndAutoGoOnline(driverProv: driverProv, locProv: locProv);
       expect(driverProv.isOnline, isFalse);
+    });
+
+    test('ensureProfileHydrated resolves isCnicVerified from cnic_verified_once_<uid> cache', () async {
+      final storage = NativeStorageService();
+      const uid = 'd_cached_cnic_uid';
+      await storage.setBool('cnic_verified_once_$uid', true);
+
+      final driverProv = DriverProvider(firestoreService: FakeFirestoreDriverService());
+      driverProv.setDriverProfileForTesting(
+        DriverProfile.empty(userId: uid).copyWith(cnicStatus: 'unverified'),
+      );
+
+      expect(driverProv.isCnicVerified, isFalse);
+      await driverProv.ensureProfileHydrated();
+      expect(driverProv.isCnicVerified, isTrue);
+    });
+
+    testWidgets('CnicRequiredDialog auto-dismisses and invokes onAutoVerifiedProceed when isCnicVerified becomes true', (tester) async {
+      final driverProv = DriverProvider(firestoreService: FakeFirestoreDriverService());
+      driverProv.setDriverProfileForTesting(
+        DriverProfile.empty(userId: 'd_dialog_race').copyWith(cnicStatus: 'unverified'),
+      );
+
+      bool proceeded = false;
+      await tester.pumpWidget(
+        CustomChangeNotifierProvider<DriverProvider>(
+          notifier: driverProv,
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () => CnicRequiredDialog.show(
+                    context,
+                    cnicStatus: 'unverified',
+                    onVerifyNow: () {},
+                    onAutoVerifiedProceed: () => proceeded = true,
+                  ),
+                  child: const Text('Open Dialog'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Dialog'));
+      await tester.pumpAndSettle();
+      expect(find.text('One-Time CNIC Verification'), findsOneWidget);
+
+      // Simulate late Firestore stream delivering verified CNIC status
+      driverProv.setDriverProfileForTesting(
+        DriverProfile.empty(userId: 'd_dialog_race').copyWith(cnicStatus: 'verified'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('One-Time CNIC Verification'), findsNothing);
+      expect(proceeded, isTrue);
     });
   });
 }

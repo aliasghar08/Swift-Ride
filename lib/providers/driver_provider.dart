@@ -100,7 +100,34 @@ class DriverProvider extends ChangeNotifier {
       return false;
     } finally {
       _isLoadingProfile = false;
+      final waiters = List<Completer<void>>.from(_profileHydrationWaiters);
+      _profileHydrationWaiters.clear();
+      for (final c in waiters) {
+        if (!c.isCompleted) c.complete();
+      }
       notifyListeners();
+    }
+  }
+
+  final List<Completer<void>> _profileHydrationWaiters = <Completer<void>>[];
+
+  /// Waits briefly for an in-flight `loadForUser` / `cnic_verified_once_<uid>`
+  /// hydration to settle before evaluating Go-Online CNIC gating.
+  Future<void> ensureProfileHydrated({
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    if (isCnicVerified) return;
+    if (_driverProfile.userId.isNotEmpty) {
+      await _hydrateCnicVerifiedOnceCache(_driverProfile.userId);
+      if (isCnicVerified) return;
+    }
+    if (!_isLoadingProfile) return;
+    final completer = Completer<void>();
+    _profileHydrationWaiters.add(completer);
+    try {
+      await completer.future.timeout(timeout);
+    } catch (_) {
+      _profileHydrationWaiters.remove(completer);
     }
   }
 
@@ -357,7 +384,7 @@ class DriverProvider extends ChangeNotifier {
 
   bool get isCnicVerified =>
       (cnicFrontVerified && cnicBackVerified) ||
-      _driverProfile.cnicStatus == 'verified' ||
+      _driverProfile.cnicStatus.toLowerCase() == 'verified' ||
       _driverProfile.isVerified ||
       (_cachedCnicVerifiedOnce &&
           _cachedCnicVerifiedUid == _driverProfile.userId &&
@@ -380,7 +407,7 @@ class DriverProvider extends ChangeNotifier {
     final uid = _driverProfile.userId;
     if (uid.isEmpty) return;
     final verified = (cnicFrontVerified && cnicBackVerified) ||
-        _driverProfile.cnicStatus == 'verified' ||
+        _driverProfile.cnicStatus.toLowerCase() == 'verified' ||
         _driverProfile.isVerified;
     if (verified) {
       _cachedCnicVerifiedUid = uid;
@@ -465,7 +492,7 @@ class DriverProvider extends ChangeNotifier {
     return _driverProfile.vehicle.isConfigured &&
         (!AppConstants.kRequireDriverVerification ||
             _driverProfile.isVerified ||
-            hasPassedAiVerification);
+            isCnicVerified);
   }
 
   /// Updates driver's vehicle legal and visual details and persists to Firestore.

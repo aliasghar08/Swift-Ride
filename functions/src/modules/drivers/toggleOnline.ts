@@ -80,14 +80,33 @@ export const toggleOnline = onCall(
     }
 
     const isVerified = driverData?.isVerified === true;
-    let isCnicVerified = driverData?.cnicStatus === 'verified' || isVerified;
+    const frontStatus = String(driverData?.cnicFrontStatus || '').toUpperCase();
+    const backStatus = String(driverData?.cnicBackStatus || '').toUpperCase();
+    const bothSidesStatusVerified = frontStatus === 'VERIFIED' && backStatus === 'VERIFIED';
+    let isCnicVerified =
+      String(driverData?.cnicStatus || '').toLowerCase() === 'verified' ||
+      isVerified ||
+      bothSidesStatusVerified;
+
+    if (bothSidesStatusVerified && String(driverData?.cnicStatus || '').toLowerCase() !== 'verified') {
+      await driverRef.set(
+        {
+          cnicStatus: 'verified',
+          cnicRejectionReason: null,
+          cnicVerifiedAt: driverData?.cnicVerifiedAt ?? FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+
     if (!isCnicVerified && data.isOnline) {
       const [frontSnap, backSnap] = await Promise.all([
         driverRef.collection('documents').doc('CNIC_FRONT').get(),
         driverRef.collection('documents').doc('CNIC_BACK').get(),
       ]);
-      const frontVerified = frontSnap.data()?.status === 'VERIFIED';
-      const backVerified = backSnap.data()?.status === 'VERIFIED';
+      const frontVerified = String(frontSnap.data()?.status || '').toUpperCase() === 'VERIFIED';
+      const backVerified = String(backSnap.data()?.status || '').toUpperCase() === 'VERIFIED';
       if (frontVerified && backVerified) {
         isCnicVerified = true;
         await driverRef.set(

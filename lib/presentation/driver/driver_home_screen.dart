@@ -588,7 +588,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     required double fare,
   }) async {
     final driverProv = CustomChangeNotifierProvider.of<DriverProvider>(context);
-    if (!driverProv.isCnicVerified && driver.cnicStatus != 'verified') {
+    if (!driverProv.isCnicVerified) {
+      await driverProv.ensureProfileHydrated();
+      if (!mounted) return;
+    }
+    if (!driverProv.isCnicVerified && driver.cnicStatus.toLowerCase() != 'verified') {
       await CnicRequiredDialog.show(
         context,
         cnicStatus: driver.cnicStatus,
@@ -1468,6 +1472,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                             return;
                                           }
                                         } else {
+                                          if (!driverProv.isCnicVerified) {
+                                            await driverProv.ensureProfileHydrated();
+                                            if (!context.mounted) return;
+                                          }
                                           if ((AppConstants.kRequireDriverVerification ||
                                                   kRequireCnicToGoOnline) &&
                                               !driverProv.isCnicVerified) {
@@ -1486,33 +1494,21 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                                   ),
                                                 );
                                               },
+                                              onAutoVerifiedProceed: () {
+                                                if (!mounted) return;
+                                                unawaited(
+                                                  _viewModel.toggleOnline(
+                                                    driverProv: driverProv,
+                                                    locProv: locProv,
+                                                    online: true,
+                                                  ),
+                                                );
+                                              },
                                             );
                                             return;
                                           }
                                           if (!driver.vehicle.isConfigured) {
                                             _showVehicleSetupRequiredDialog(context);
-                                            return;
-                                          }
-                                          if (kRequireCnicToGoOnline && !driverProv.isCnicVerified) {
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              SnackBar(
-                                                content: const Text(
-                                                  'Pakistani CNIC verification is required before going online.',
-                                                ),
-                                                backgroundColor: AppTheme.amberWarning,
-                                                action: SnackBarAction(
-                                                  label: 'Verify CNIC',
-                                                  textColor: Colors.black,
-                                                  onPressed: () {
-                                                    Navigator.of(context).push(
-                                                      MaterialPageRoute(
-                                                        builder: (_) => const DriverVerificationScreen(),
-                                                      ),
-                                                    );
-                                                  },
-                                                ),
-                                              ),
-                                            );
                                             return;
                                           }
                                           if (kEnableLicenseGracePeriod && driverProv.isLicenseGraceExpired) {

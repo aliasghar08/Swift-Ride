@@ -662,6 +662,9 @@ class DriverViewModel extends ChangeNotifier {
     required LocationProvider locProv,
   }) async {
     final driver = driverProv.driverProfile;
+    if (!driverProv.isCnicVerified) {
+      await driverProv.ensureProfileHydrated();
+    }
     if (kRequireCnicToGoOnline && !driverProv.isCnicVerified) {
       return;
     }

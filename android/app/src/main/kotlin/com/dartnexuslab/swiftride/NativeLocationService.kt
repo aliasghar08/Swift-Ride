@@ -63,7 +63,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 2. Three-tier adaptive movement-based GPS polling via FusedLocationProviderClient.
  * 3. Direct Firebase Realtime Database & Cloud Firestore telemetry sync when Flutter
  *    isolate is detached or swiped away.
- * 4. 4-hour stationary auto-sleep safety cutoff.
+ * 4. Manual-only offline policy (adaptive low-power polling when stationary; never auto-sleeps).
  * 5. MethodChannel API for permissions, fast-fix geolocation, and native geocoding.
  */
 class NativeLocationService() : Service(), MethodChannel.MethodCallHandler, SensorEventListener {
@@ -103,6 +103,7 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler, Sens
 
         const val PREFS_NAME = "swift_ride_driver_state"
         const val KEY_IS_DRIVER_ONLINE = "is_driver_online"
+        const val ACTION_REPOST_NOTIFICATION = "com.dartnexuslab.swiftride.ACTION_REPOST_NOTIFICATION"
         const val KEY_DRIVER_UID = "driver_uid"
         const val KEY_HAS_ACTIVE_RIDE = "has_active_ride"
         const val KEY_HAS_REQUESTED_PERMISSION = "has_requested_location_permission"
@@ -294,11 +295,22 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler, Sens
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val repostIntent = Intent(ctx, NativeLocationService::class.java).apply {
+            action = ACTION_REPOST_NOTIFICATION
+        }
+        val repostPendingIntent = PendingIntent.getService(
+            ctx,
+            2,
+            repostIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         return NotificationCompat.Builder(ctx, NOTIFICATION_CHANNEL_ID)
             .setContentTitle("Swift Ride: Online for rides")
             .setContentText("Broadcasting live location for ride dispatch")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openAppPendingIntent)
+            .setDeleteIntent(repostPendingIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -572,17 +584,8 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler, Sens
                 val prefs = getActiveContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val hasActiveRide = prefs.getBoolean(KEY_HAS_ACTIVE_RIDE, false)
 
-                // 4-hour stationary auto-sleep safety cutoff (when not on an active ride)
-                val autoSleepMs = 4L * 60L * 60L * 1000L
-                if (!hasActiveRide && elapsed >= autoSleepMs) {
-                    android.util.Log.i("NativeLocationService", "Stationary >= 4h with no active ride: auto-sleeping driver location service")
-                    setDriverOfflineDirectly()
-                    stopForegroundCompat()
-                    stopSelf()
-                    return
-                }
-
                 // Confirmed atRest (>45s with <25m displacement): drop to low-power Network/Balanced watch
+                // Manual-only offline policy: never auto-sleep or stopSelf() when stationary.
                 if (!hasActiveRide && elapsed > 45_000L && currentTier != TIER_STATIONARY) {
                     applyAdaptiveLocationRequest()
                 }

@@ -618,6 +618,10 @@ class DriverViewModel extends ChangeNotifier {
     }
 
     // Persist whether driver explicitly toggled offline (defaulting to false / online by default)
+    final uid = driverProv.driverProfile.userId;
+    if (uid.isNotEmpty) {
+      await _storage.setBool('driver_explicitly_offline_$uid', !online);
+    }
     await _storage.setBool('driver_explicitly_offline', !online);
 
     // Sync state with native Android Location Service for swipe-kill survival & battery throttling
@@ -664,7 +668,9 @@ class DriverViewModel extends ChangeNotifier {
     if (driverProv.isLicenseGraceExpired) return;
     if (!driver.vehicle.isConfigured) return;
 
-    final explicitlyOffline = await _storage.getBool('driver_explicitly_offline') ?? false;
+    final uid = driver.userId;
+    final perUidOffline = uid.isNotEmpty ? await _storage.getBool('driver_explicitly_offline_$uid') : null;
+    final explicitlyOffline = perUidOffline ?? (await _storage.getBool('driver_explicitly_offline')) ?? false;
     if (explicitlyOffline) return;
 
     if (!driverProv.isOnline) {

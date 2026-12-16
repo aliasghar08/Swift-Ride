@@ -129,6 +129,7 @@ class FirestoreDriverService {
         });
       } else {
         final currentVerified = (doc.data()?['isVerified'] as bool?) ?? false;
+        final currentOnline = (doc.data()?['isOnline'] as bool?) ?? sanitizedDriver.isOnline;
         await docRef.update({
           'licenseNumber': sanitizedDriver.licenseNumber,
           'vehicleMake': sanitizedDriver.vehicle.make,
@@ -143,7 +144,7 @@ class FirestoreDriverService {
           if (sanitizedDriver.vehicle.frontPhotoUrl != null) 'frontPhotoUrl': sanitizedDriver.vehicle.frontPhotoUrl,
           if (sanitizedDriver.vehicle.interiorPhotoUrl != null) 'interiorPhotoUrl': sanitizedDriver.vehicle.interiorPhotoUrl,
           'isVerified': currentVerified,
-          'isOnline': currentVerified ? sanitizedDriver.isOnline : false,
+          'isOnline': currentOnline,
           'acceptsStandardCarRides': sanitizedDriver.acceptsStandardCarRides,
           if (sanitizedDriver.gender != null) 'gender': sanitizedDriver.gender,
           'femalePassengersOnly': sanitizedDriver.femalePassengersOnly,

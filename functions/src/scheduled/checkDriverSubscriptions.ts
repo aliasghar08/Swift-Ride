@@ -23,7 +23,6 @@ export const checkDriverSubscriptions = onSchedule(
     expiredDriversSnap.docs.forEach((doc) => {
       batch.update(doc.ref, {
         subscriptionStatus: 'INACTIVE',
-        isOnline: false, // Take offline if subscription expired
         updatedAt: FieldValue.serverTimestamp(),
       });
     });

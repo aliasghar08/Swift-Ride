@@ -66,6 +66,26 @@ class DriverProvider extends ChangeNotifier {
       if (loaded != null) {
         _driverProfile = loaded;
         _persistCnicVerifiedOnceIfNeeded();
+        if (_driverProfile.vehicle.isConfigured && isCnicVerified) {
+          final uid = _driverProfile.userId;
+          final perUidOffline = await _storageService.getBool('driver_explicitly_offline_$uid');
+          final legacyOffline = await _storageService.getBool('driver_explicitly_offline');
+          final explicitlyOffline = perUidOffline ?? legacyOffline ?? false;
+          if (!explicitlyOffline) {
+            if (_driverProfile.isOnline) {
+              unawaited(LocationService().setDriverOnlineState(true, driverUid: uid));
+            } else {
+              final err = await _firestoreService.setOnline(
+                isOnline: true,
+                femalePassengersOnly: _driverProfile.femalePassengersOnly,
+              );
+              if (err == null) {
+                _driverProfile = _driverService.setOnlineStatus(_driverProfile, true);
+                unawaited(LocationService().setDriverOnlineState(true, driverUid: uid));
+              }
+            }
+          }
+        }
       } else {
         // No driver record yet: keep the real identity but claim nothing else.
         _driverProfile = DriverProfile.empty(userId: userId);
@@ -136,6 +156,10 @@ class DriverProvider extends ChangeNotifier {
     if (error == null) {
       _driverProfile = _driverService.setOnlineStatus(_driverProfile, online);
       _availabilityError = null;
+      if (_driverProfile.userId.isNotEmpty) {
+        unawaited(_storageService.setBool('driver_explicitly_offline_${_driverProfile.userId}', !online));
+      }
+      unawaited(_storageService.setBool('driver_explicitly_offline', !online));
       unawaited(LocationService().setDriverOnlineState(online, driverUid: _driverProfile.id));
     } else {
       _availabilityError = error;
@@ -620,6 +644,7 @@ class DriverProvider extends ChangeNotifier {
         deviceSupportsOnDeviceMl: deviceSupportsOnDeviceMl,
         onDeviceOcr: onDeviceOcr,
         phoneNumber: phoneNumber,
+        expectedUid: uid,
       );
 
       _documentsByType[type.code] = doc;

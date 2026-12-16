@@ -434,5 +434,44 @@ void main() {
       );
       expect(driverProv.isOnline, isTrue);
     });
+
+    test('Manual-only offline persists per-UID flag and stays online until explicit toggleOnline(false)', () async {
+      final storage = NativeStorageService();
+      const uid = 'd_manual_offline_uid';
+      await storage.remove('driver_explicitly_offline_$uid');
+      await storage.remove('driver_explicitly_offline');
+
+      final driverProv = DriverProvider(firestoreService: FakeFirestoreDriverService());
+      final viewModel = DriverViewModel();
+      final locProv = LocationProvider();
+
+      driverProv.setDriverProfileForTesting(
+        DriverProfile.empty(userId: uid).copyWith(
+          isVerified: false,
+          cnicStatus: 'verified',
+          isOnline: false,
+          vehicle: const VehicleInfo(
+            make: 'Honda',
+            model: 'City',
+            year: 2023,
+            plate: 'LEA-23-7777',
+            color: 'White',
+          ),
+        ),
+      );
+
+      // Default: not explicitly offline -> goes online automatically
+      await viewModel.checkAndAutoGoOnline(driverProv: driverProv, locProv: locProv);
+      expect(driverProv.isOnline, isTrue);
+      expect(await storage.getBool('driver_explicitly_offline_$uid'), isFalse);
+
+      // Explicit toggle offline -> sets per-UID flag to true and stays offline on subsequent checks
+      await viewModel.toggleOnline(driverProv: driverProv, locProv: locProv, online: false);
+      expect(driverProv.isOnline, isFalse);
+      expect(await storage.getBool('driver_explicitly_offline_$uid'), isTrue);
+
+      await viewModel.checkAndAutoGoOnline(driverProv: driverProv, locProv: locProv);
+      expect(driverProv.isOnline, isFalse);
+    });
   });
 }

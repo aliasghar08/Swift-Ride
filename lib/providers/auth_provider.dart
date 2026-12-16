@@ -140,9 +140,7 @@ class AuthProvider extends ChangeNotifier {
 
   void _initAuthListener() {
     _authSubscription = _authService.authStateChanges.listen((user) async {
-      if (user != null &&
-          (!user.isAnonymous ||
-              (user.phoneNumber != null && user.phoneNumber!.isNotEmpty))) {
+      if (user != null && !user.isAnonymous) {
         try {
           final profile = await _firestoreUserService.getUser(user.uid);
           if (profile != null &&

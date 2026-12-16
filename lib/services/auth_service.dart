@@ -91,20 +91,10 @@ class AuthService {
   User? get currentFirebaseUser => _auth?.currentUser;
   User? get currentUser => currentFirebaseUser;
 
-  /// Whether a real phone-verified Firebase user is currently authenticated.
-  /// Anonymous guest sessions (minted for Cloud Function callables) return false.
+  /// Whether a non-anonymous Firebase user is currently authenticated.
   bool get isAuthenticated {
     final user = currentFirebaseUser;
-    if (user == null) return false;
-    if (!user.isAnonymous) return true;
-    return user.phoneNumber != null && user.phoneNumber!.isNotEmpty;
-  }
-
-  /// Anonymous sign-in is disabled to ensure only real authenticated users
-  /// (Phone OTP, Google, Apple) can access Firestore and backend services.
-  Future<UserCredential?> signInAnonymously() async {
-    debugPrint('[AuthService] Anonymous sign-in is disabled.');
-    return null;
+    return user != null && !user.isAnonymous;
   }
 
   /// Designated App Store Review & QA demo phone numbers that always accept OTP `123456`.
@@ -169,29 +159,8 @@ class AuthService {
               final cred = await auth.signInWithCustomToken(customToken);
               user = cred.user;
             }
-          } catch (_) {
-            final digits = phoneNumber.replaceAll(RegExp(r'\D'), '');
-            if (digits.isNotEmpty) {
-              final demoEmail = 'demo_$digits@swiftride.test';
-              const demoPass = 'SwiftRideDemo#2026';
-              try {
-                user = (await auth.signInWithEmailAndPassword(
-                  email: demoEmail,
-                  password: demoPass,
-                ))
-                    .user;
-              } on FirebaseAuthException catch (e) {
-                if (e.code == 'user-not-found' || e.code == 'invalid-credential') {
-                  try {
-                    user = (await auth.createUserWithEmailAndPassword(
-                      email: demoEmail,
-                      password: demoPass,
-                    ))
-                        .user;
-                  } catch (_) {}
-                }
-              } catch (_) {}
-            }
+          } catch (e) {
+            debugPrint('[AuthService] signInDemoUser notice: $e');
           }
           user ??= auth.currentUser;
         }
@@ -444,50 +413,7 @@ class AuthService {
             return cred;
           }
         } catch (e) {
-          debugPrint(
-            '[AuthService] signInDemoUser custom token failed, trying email/password fallback: $e',
-          );
-          final digits = phoneNumber.replaceAll(RegExp(r'\D'), '');
-          if (digits.isNotEmpty) {
-            final demoEmail = 'demo_$digits@swiftride.test';
-            const demoPass = 'SwiftRideDemo#2026';
-            try {
-              final cred = await auth.signInWithEmailAndPassword(
-                email: demoEmail,
-                password: demoPass,
-              );
-              debugPrint(
-                '[AuthService] Demo session signed in via email fallback: ${cred.user?.uid}',
-              );
-              return cred;
-            } on FirebaseAuthException catch (authErr) {
-              if (authErr.code == 'user-not-found' ||
-                  authErr.code == 'invalid-credential') {
-                try {
-                  final cred = await auth.createUserWithEmailAndPassword(
-                    email: demoEmail,
-                    password: demoPass,
-                  );
-                  debugPrint(
-                    '[AuthService] Demo account created via email fallback: ${cred.user?.uid}',
-                  );
-                  return cred;
-                } catch (createErr) {
-                  debugPrint(
-                    '[AuthService] Demo email fallback create failed: $createErr',
-                  );
-                }
-              } else {
-                debugPrint(
-                  '[AuthService] Demo email fallback sign-in failed: [${authErr.code}] ${authErr.message}',
-                );
-              }
-            } catch (fallbackErr) {
-              debugPrint(
-                '[AuthService] Demo email fallback error: $fallbackErr',
-              );
-            }
-          }
+          debugPrint('[AuthService] signInDemoUser custom token failed: $e');
         }
       }
       return null;
@@ -498,25 +424,6 @@ class AuthService {
         verificationId: verificationId,
         smsCode: smsCode.trim(),
       );
-
-      // If user was previously an anonymous guest, upgrade/link the account
-      final current = auth.currentUser;
-      if (current != null && current.isAnonymous) {
-        try {
-          debugPrint(
-            '[AuthService] Linking anonymous session with phone credential...',
-          );
-          final linkedCred = await current.linkWithCredential(credential);
-          if (phoneNumber != null && phoneNumber.isNotEmpty) {
-            await registerTrustedDevice(phoneNumber);
-          }
-          return linkedCred;
-        } catch (linkError) {
-          debugPrint(
-            '[AuthService] linkWithCredential error, falling back to signInWithCredential: $linkError',
-          );
-        }
-      }
 
       final userCred = await auth.signInWithCredential(credential);
       if (phoneNumber != null && phoneNumber.isNotEmpty) {

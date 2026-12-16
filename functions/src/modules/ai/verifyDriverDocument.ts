@@ -12,6 +12,7 @@ import {
   buildCalibratedCnicPrompt,
   loadCnicCalibrationConfig,
 } from './cnicCalibration';
+import { recordVerificationAuditLog } from './verificationAuditLogger';
 import {
   CanonicalDocType,
   DOCUMENT_RESPONSE_SCHEMAS,
@@ -1167,6 +1168,14 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
   const validDownloadUrl =
     downloadUrl && downloadUrl.trim().length > 0 ? downloadUrl.trim() : null;
 
+  const verificationModeUsed = isCnicBackRulePath
+    ? 'CNIC_BACK_RULE_VERIFIED'
+    : extraction.selfTrainedOnnxVerified
+      ? 'SELF_TRAINED_ONNX_VERIFIED'
+      : usedOnDeviceFastPath
+        ? 'ON_DEVICE_ML_VERIFIED'
+        : 'AUTONOMOUS_AI';
+
   await docRef.set(
     stripUndefined({
       documentType: firestoreDocId,
@@ -1181,13 +1190,7 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       storagePath: storagePath || null,
       ...(validDownloadUrl ? { downloadUrl: validDownloadUrl } : {}),
       isVerified: status === 'VERIFIED',
-      verificationMode: isCnicBackRulePath
-        ? 'CNIC_BACK_RULE_VERIFIED'
-        : extraction.selfTrainedOnnxVerified
-          ? 'SELF_TRAINED_ONNX_VERIFIED'
-          : usedOnDeviceFastPath
-            ? 'ON_DEVICE_ML_VERIFIED'
-            : 'AUTONOMOUS_AI',
+      verificationMode: verificationModeUsed,
       verifiedAt: status === 'VERIFIED' ? FieldValue.serverTimestamp() : null,
       updatedAt: FieldValue.serverTimestamp(),
       aiModel: isCnicBackRulePath
@@ -1200,6 +1203,21 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
     }),
     { merge: true }
   );
+
+  await recordVerificationAuditLog({
+    driverId,
+    docType: firestoreDocId,
+    decision: status,
+    verificationMode: verificationModeUsed,
+    confidence: extraction.confidence,
+    extractedFields: result.extractedFields as Record<string, unknown>,
+    rejectionReason,
+    summary,
+    actorUid: 'system_ai',
+    source: storagePath ? 'onDriverDocumentUploaded' : 'verifyDriverDocument',
+    storagePath: storagePath || null,
+    downloadUrl: validDownloadUrl,
+  });
 
   // Infer gender from CNIC if verified
   if (status === 'VERIFIED') {

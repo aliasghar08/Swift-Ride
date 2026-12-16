@@ -5,6 +5,7 @@ export {
   getAdminRides,
   getDriverDocuments,
   runAutonomousVerificationSweep,
+  backfillVerificationAuditLogs,
 } from './verifyDriver';
 export {
   adminReviewDriverVerification,

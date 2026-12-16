@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SwiftRide — AI &amp; Manual Verification Audit Portal</title>
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <style>
+    :root {
+      --bg: #0b1220;
+      --surface: #111b2e;
+      --surface-2: #17233b;
+      --border: rgba(148, 163, 184, 0.18);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #2563eb;
+      --cyan: #06b6d4;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .container {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 24px 20px 64px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 24px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-badge {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--primary), var(--cyan));
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 18px;
+      color: #fff;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 700;
+    }
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    button, select, input {
+      font: inherit;
+      color: var(--text);
+    }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 9px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.875rem;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn:hover { background: #1e2d4a; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn-green {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: rgba(16, 185, 129, 0.4);
+      color: #6ee7b7;
+    }
+    .btn-red {
+      background: rgba(239, 68, 68, 0.16);
+      border-color: rgba(239, 68, 68, 0.4);
+      color: #fca5a5;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+    }
+    .auth-box {
+      max-width: 440px;
+      margin: 64px auto;
+    }
+    .auth-box h2 { margin-top: 0; font-size: 1.25rem; }
+    .field { margin-bottom: 14px; }
+    .field label {
+      display: block;
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .field input, .filters input, .filters select {
+      width: 100%;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      outline: none;
+    }
+    .field input:focus, .filters input:focus, .filters select:focus {
+      border-color: var(--cyan);
+    }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi-label { font-size: 0.8rem; color: var(--muted); }
+    .kpi-value { font-size: 1.65rem; font-weight: 800; margin-top: 6px; }
+    .filters {
+      display: grid;
+      grid-template-columns: 2fr 1fr 1fr auto;
+      gap: 12px;
+      margin-bottom: 18px;
+      align-items: center;
+    }
+    @media (max-width: 820px) {
+      .filters { grid-template-columns: 1fr; }
+    }
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--surface);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.875rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      color: var(--muted);
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      background: var(--surface-2);
+    }
+    tr:hover td { background: rgba(255, 255, 255, 0.02); }
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .pill-verified { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; }
+    .pill-rejected { background: rgba(239, 68, 68, 0.16); color: #fca5a5; }
+    .pill-manual { background: rgba(6, 182, 212, 0.16); color: #67e8f9; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; }
+    .muted { color: var(--muted); }
+    .error-banner {
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: #fecaca;
+      padding: 12px 14px;
+      border-radius: 12px;
+      margin-bottom: 16px;
+      font-size: 0.875rem;
+    }
+    .status-banner {
+      background: rgba(6, 182, 212, 0.12);
+      border: 1px solid rgba(6, 182, 212, 0.35);
+      color: #a5f3fc;
+      padding: 10px 14px;
+      border-radius: 12px;
+      margin-bottom: 16px;
+      font-size: 0.875rem;
+    }
+    .hidden { display: none !important; }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.76);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 50;
+    }
+    .modal {
+      width: 100%;
+      max-width: 780px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 22px;
+    }
+    .doc-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      margin-top: 14px;
+    }
+    .doc-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .doc-card img {
+      width: 100%;
+      max-height: 220px;
+      object-fit: contain;
+      border-radius: 8px;
+      background: #020617;
+      margin: 10px 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="brand-badge">SR</div>
+        <div>
+          <h1>Verification Audit Portal</h1>
+          <p>Centralized AI &amp; Manual Driver Document Audit Log</p>
+        </div>
+      </div>
+      <div id="userControls" class="header-actions hidden">
+        <span id="adminIdentity" class="muted mono"></span>
+        <button id="syncBtn" class="btn">Sync Historical Logs</button>
+        <button id="exportCsvBtn" class="btn">Export CSV</button>
+        <button id="signOutBtn" class="btn">Sign Out</button>
+      </div>
+    </header>
+
+    <div id="authGate" class="card auth-box">
+      <h2>Admin Sign-In Required</h2>
+      <p class="muted" style="font-size:0.875rem;margin-top:0;">
+        Sign in with an authorized SwiftRide administrator account to view verification logs and inspect driver documents.
+      </p>
+      <div id="authError" class="error-banner hidden"></div>
+      <button id="googleSignInBtn" class="btn btn-primary" style="width:100%;margin-bottom:14px;">
+        Continue with Google
+      </button>
+      <form id="emailSignInForm">
+        <div class="field">
+          <label for="emailInput">Admin Email</label>
+          <input id="emailInput" type="email" autocomplete="email" required />
+        </div>
+        <div class="field">
+          <label for="passwordInput">Password</label>
+          <input id="passwordInput" type="password" autocomplete="current-password" required />
+        </div>
+        <button type="submit" class="btn" style="width:100%;">Sign In with Email</button>
+      </form>
+    </div>
+
+    <div id="deniedGate" class="card auth-box hidden">
+      <h2>Access Denied</h2>
+      <p class="muted" style="font-size:0.9rem;">
+        Your account does not have administrator privileges (<span class="mono">role: admin</span>).
+      </p>
+      <button id="deniedSignOutBtn" class="btn">Sign Out</button>
+    </div>
+
+    <main id="dashboard" class="hidden">
+      <div id="statusBanner" class="status-banner hidden"></div>
+      <div id="dashboardError" class="error-banner hidden"></div>
+
+      <section class="kpis">
+        <div class="card">
+          <div class="kpi-label">Loaded Audit Events</div>
+          <div id="kpiTotal" class="kpi-value">0</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">AI / Rule Verified</div>
+          <div id="kpiVerified" class="kpi-value" style="color:var(--green);">0</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">Rejected</div>
+          <div id="kpiRejected" class="kpi-value" style="color:var(--red);">0</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">Manual Overrides</div>
+          <div id="kpiManual" class="kpi-value" style="color:var(--cyan);">0</div>
+        </div>
+      </section>
+
+      <section class="filters">
+        <input id="searchInput" type="search" placeholder="Search by Driver UID, CNIC, License, or Name..." />
+        <select id="decisionFilter">
+          <option value="ALL">All Decisions</option>
+          <option value="VERIFIED">AI Verified</option>
+          <option value="REJECTED">AI Rejected</option>
+          <option value="MANUAL_VERIFIED">Manual Verified</option>
+          <option value="MANUAL_REJECTED">Manual Rejected</option>
+        </select>
+        <select id="docTypeFilter">
+          <option value="ALL">All Document Types</option>
+          <option value="CNIC_FRONT">CNIC Front</option>
+          <option value="CNIC_BACK">CNIC Back</option>
+          <option value="DRIVING_LICENSE">Driving License</option>
+        </select>
+        <span id="resultCount" class="muted" style="font-size:0.85rem;">0 shown</span>
+      </section>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Timestamp</th>
+              <th>Driver UID</th>
+              <th>Document</th>
+              <th>Decision &amp; Mode</th>
+              <th>Confidence</th>
+              <th>Extracted Fields</th>
+              <th>Reason / Summary</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="auditTableBody"></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <div id="inspectModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+        <div>
+          <h3 style="margin:0;">Driver Document Inspection</h3>
+          <div id="modalDriverId" class="muted mono" style="margin-top:4px;"></div>
+        </div>
+        <button id="closeModalBtn" class="btn">Close</button>
+      </div>
+      <div id="modalError" class="error-banner hidden" style="margin-top:12px;"></div>
+      <div id="modalActions" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;">
+        <button id="approveAllBtn" class="btn btn-green">Approve Driver (MANUAL_ADMIN)</button>
+        <button id="rejectAllBtn" class="btn btn-red">Reject Driver (MANUAL_ADMIN)</button>
+      </div>
+      <div id="modalDocs" class="doc-grid"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signInWithEmailAndPassword,
+      signOut,
+      onAuthStateChanged,
+    } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+    import {
+      getFirestore,
+      collection,
+      doc,
+      getDoc,
+      query,
+      orderBy,
+      limit,
+      onSnapshot,
+    } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+    import {
+      getFunctions,
+      httpsCallable,
+    } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
+
+    const el = (id) => document.getElementById(id);
+
+    const state = {
+      logs: [],
+      unsubscribe: null,
+      activeDriverId: null,
+    };
+
+    const firebaseConfig = await fetch('/__/firebase/init.json').then((r) => {
+      if (!r.ok) throw new Error('Failed to load /__/firebase/init.json');
+      return r.json();
+    });
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    const functions = getFunctions(app, 'us-central1');
+
+    function showBanner(msg) {
+      const b = el('statusBanner');
+      b.textContent = msg;
+      b.classList.remove('hidden');
+      setTimeout(() => b.classList.add('hidden'), 5000);
+    }
+
+    function showError(targetId, msg) {
+      const box = el(targetId);
+      if (!msg) {
+        box.classList.add('hidden');
+        box.textContent = '';
+        return;
+      }
+      box.textContent = msg;
+      box.classList.remove('hidden');
+    }
+
+    async function checkIsAdmin(user) {
+      const tokenResult = await user.getIdTokenResult(true);
+      if (tokenResult.claims && tokenResult.claims.role === 'admin') {
+        return true;
+      }
+      const userSnap = await getDoc(doc(db, 'users', user.uid));
+      return userSnap.exists() && userSnap.data().role === 'admin';
+    }
+
+    function formatTs(ts) {
+      if (!ts) return '—';
+      const d = typeof ts.toDate === 'function' ? ts.toDate() : new Date(ts);
+      if (Number.isNaN(d.getTime())) return '—';
+      return d.toLocaleString();
+    }
+
+    function pillClass(decision) {
+      if (decision === 'VERIFIED') return 'pill pill-verified';
+      if (decision === 'MANUAL_VERIFIED') return 'pill pill-manual';
+      return 'pill pill-rejected';
+    }
+
+    function renderLogs() {
+      const search = el('searchInput').value.trim().toLowerCase();
+      const decFilter = el('decisionFilter').value;
+      const docFilter = el('docTypeFilter').value;
+
+      const filtered = state.logs.filter((item) => {
+        if (decFilter !== 'ALL' && item.decision !== decFilter) return false;
+        if (docFilter !== 'ALL' && item.docType !== docFilter) return false;
+        if (search) {
+          const ef = item.extractedFields || {};
+          const hay = [
+            item.driverId,
+            item.docType,
+            item.decision,
+            item.verificationMode,
+            ef.fullName,
+            ef.cnicNumber,
+            ef.idNumber,
+            ef.licenseNumber,
+            ef.vehiclePlate,
+            item.summary,
+            item.rejectionReason,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      });
+
+      el('kpiTotal').textContent = String(state.logs.length);
+      el('kpiVerified').textContent = String(
+        state.logs.filter((l) => l.decision === 'VERIFIED').length
+      );
+      el('kpiRejected').textContent = String(
+        state.logs.filter((l) => l.decision === 'REJECTED' || l.decision === 'MANUAL_REJECTED').length
+      );
+      el('kpiManual').textContent = String(
+        state.logs.filter((l) => String(l.decision || '').startsWith('MANUAL_')).length
+      );
+      el('resultCount').textContent = `${filtered.length} shown`;
+
+      const tbody = el('auditTableBody');
+      tbody.innerHTML = '';
+
+      if (filtered.length === 0) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 8;
+        td.className = 'muted';
+        td.textContent = 'No matching verification audit logs found.';
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+
+      for (const item of filtered) {
+        const tr = document.createElement('tr');
+
+        const tdTime = document.createElement('td');
+        tdTime.textContent = formatTs(item.createdAt);
+        tr.appendChild(tdTime);
+
+        const tdDriver = document.createElement('td');
+        tdDriver.className = 'mono';
+        tdDriver.textContent = item.driverId || '—';
+        tr.appendChild(tdDriver);
+
+        const tdDoc = document.createElement('td');
+        tdDoc.textContent = item.docType || '—';
+        tr.appendChild(tdDoc);
+
+        const tdDec = document.createElement('td');
+        const pill = document.createElement('span');
+        pill.className = pillClass(item.decision);
+        pill.textContent = item.decision || '—';
+        tdDec.appendChild(pill);
+        const modeDiv = document.createElement('div');
+        modeDiv.className = 'muted mono';
+        modeDiv.style.marginTop = '4px';
+        modeDiv.textContent = item.verificationMode || '';
+        tdDec.appendChild(modeDiv);
+        tr.appendChild(tdDec);
+
+        const tdConf = document.createElement('td');
+        tdConf.textContent =
+          typeof item.confidence === 'number'
+            ? `${Math.round(item.confidence * 100)}%`
+            : '—';
+        tr.appendChild(tdConf);
+
+        const tdFields = document.createElement('td');
+        const ef = item.extractedFields || {};
+        const parts = [];
+        if (ef.fullName) parts.push(`Name: ${ef.fullName}`);
+        if (ef.idNumber || ef.cnicNumber) parts.push(`ID: ${ef.idNumber || ef.cnicNumber}`);
+        if (ef.licenseNumber) parts.push(`Lic: ${ef.licenseNumber}`);
+        if (ef.vehiclePlate) parts.push(`Plate: ${ef.vehiclePlate}`);
+        tdFields.textContent = parts.length ? parts.join(' • ') : '—';
+        tr.appendChild(tdFields);
+
+        const tdReason = document.createElement('td');
+        tdReason.textContent = item.rejectionReason || item.summary || '—';
+        tr.appendChild(tdReason);
+
+        const tdAct = document.createElement('td');
+        const btn = document.createElement('button');
+        btn.className = 'btn';
+        btn.textContent = 'Inspect';
+        btn.addEventListener('click', () => openInspectModal(item.driverId));
+        tdAct.appendChild(btn);
+        tr.appendChild(tdAct);
+
+        tbody.appendChild(tr);
+      }
+    }
+
+    function startStream() {
+      if (state.unsubscribe) state.unsubscribe();
+      const q = query(
+        collection(db, 'verification_audit_logs'),
+        orderBy('createdAt', 'desc'),
+        limit(200)
+      );
+      state.unsubscribe = onSnapshot(
+        q,
+        (snap) => {
+          state.logs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          showError('dashboardError', '');
+          renderLogs();
+        },
+        (err) => {
+          showError('dashboardError', `Stream error: ${err.message}`);
+        }
+      );
+    }
+
+    async function openInspectModal(driverId) {
+      state.activeDriverId = driverId;
+      el('modalDriverId').textContent = `Driver UID: ${driverId}`;
+      el('modalDocs').innerHTML = '<div class="muted">Loading documents...</div>';
+      showError('modalError', '');
+      el('inspectModal').classList.remove('hidden');
+
+      try {
+        const fn = httpsCallable(functions, 'getDriverDocuments');
+        const res = await fn({ driverId });
+        const docs = (res.data && res.data.documents) || [];
+        const container = el('modalDocs');
+        container.innerHTML = '';
+
+        if (docs.length === 0) {
+          container.innerHTML = '<div class="muted">No documents found in driver subcollection.</div>';
+          return;
+        }
+
+        for (const d of docs) {
+          const card = document.createElement('div');
+          card.className = 'doc-card';
+
+          const title = document.createElement('div');
+          title.style.fontWeight = '700';
+          title.textContent = `${d.id || d.documentType || 'DOCUMENT'} — ${d.status || 'UNKNOWN'}`;
+          card.appendChild(title);
+
+          if (d.downloadUrl) {
+            const img = document.createElement('img');
+            img.src = d.downloadUrl;
+            img.alt = d.id || 'Driver Document';
+            card.appendChild(img);
+          }
+
+          const meta = document.createElement('div');
+          meta.className = 'muted';
+          meta.style.fontSize = '0.8rem';
+          meta.textContent = d.rejectionReason || d.summary || 'No summary';
+          card.appendChild(meta);
+
+          const row = document.createElement('div');
+          row.style.display = 'flex';
+          row.style.gap = '8px';
+          row.style.marginTop = '10px';
+
+          const vBtn = document.createElement('button');
+          vBtn.className = 'btn btn-green';
+          vBtn.textContent = 'Verify Doc';
+          vBtn.addEventListener('click', () => handleManualDoc(driverId, d.id, true));
+
+          const rBtn = document.createElement('button');
+          rBtn.className = 'btn btn-red';
+          rBtn.textContent = 'Reject Doc';
+          rBtn.addEventListener('click', () => handleManualDoc(driverId, d.id, false));
+
+          row.appendChild(vBtn);
+          row.appendChild(rBtn);
+          card.appendChild(row);
+          container.appendChild(card);
+        }
+      } catch (err) {
+        showError('modalError', err.message || 'Failed to load driver documents.');
+      }
+    }
+
+    async function handleManualDoc(driverId, docType, approved) {
+      try {
+        const fn = httpsCallable(functions, 'manualVerifyDriverDocument');
+        await fn({
+          driverId,
+          docType,
+          approved,
+          rejectionReason: approved ? undefined : 'Rejected via Web Audit Portal.',
+        });
+        showBanner(`${docType} ${approved ? 'verified' : 'rejected'} for ${driverId}.`);
+        await openInspectModal(driverId);
+      } catch (err) {
+        showError('modalError', err.message || 'Override failed.');
+      }
+    }
+
+    async function handleVerifyDriver(approved) {
+      const driverId = state.activeDriverId;
+      if (!driverId) return;
+      try {
+        const fn = httpsCallable(functions, 'verifyDriver');
+        await fn({
+          driverId,
+          approved,
+          notes: approved
+            ? 'Approved via Web Verification Audit Portal.'
+            : 'Rejected via Web Verification Audit Portal.',
+        });
+        showBanner(`Driver ${driverId} ${approved ? 'approved' : 'rejected'}.`);
+        el('inspectModal').classList.add('hidden');
+      } catch (err) {
+        showError('modalError', err.message || 'Driver override failed.');
+      }
+    }
+
+    el('googleSignInBtn').addEventListener('click', async () => {
+      showError('authError', '');
+      try {
+        await signInWithPopup(auth, new GoogleAuthProvider());
+      } catch (err) {
+        showError('authError', err.message || 'Google sign-in failed.');
+      }
+    });
+
+    el('emailSignInForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showError('authError', '');
+      try {
+        await signInWithEmailAndPassword(
+          auth,
+          el('emailInput').value.trim(),
+          el('passwordInput').value
+        );
+      } catch (err) {
+        showError('authError', err.message || 'Email sign-in failed.');
+      }
+    });
+
+    const doSignOut = () => signOut(auth);
+    el('signOutBtn').addEventListener('click', doSignOut);
+    el('deniedSignOutBtn').addEventListener('click', doSignOut);
+
+    el('searchInput').addEventListener('input', renderLogs);
+    el('decisionFilter').addEventListener('change', renderLogs);
+    el('docTypeFilter').addEventListener('change', renderLogs);
+
+    el('closeModalBtn').addEventListener('click', () => el('inspectModal').classList.add('hidden'));
+    el('approveAllBtn').addEventListener('click', () => handleVerifyDriver(true));
+    el('rejectAllBtn').addEventListener('click', () => handleVerifyDriver(false));
+
+    el('syncBtn').addEventListener('click', async () => {
+      const btn = el('syncBtn');
+      btn.disabled = true;
+      btn.textContent = 'Syncing...';
+      try {
+        const fn = httpsCallable(functions, 'backfillVerificationAuditLogs');
+        const res = await fn({});
+        const d = res.data || {};
+        showBanner(`Synced ${d.syncedCount ?? 0} historical documents across ${d.driversScanned ?? 0} drivers.`);
+      } catch (err) {
+        showError('dashboardError', err.message || 'Backfill failed.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Sync Historical Logs';
+      }
+    });
+
+    el('exportCsvBtn').addEventListener('click', () => {
+      const headers = ['Timestamp', 'DriverUID', 'DocType', 'Decision', 'Mode', 'Confidence', 'Reason'];
+      const rows = state.logs.map((l) => [
+        formatTs(l.createdAt),
+        l.driverId || '',
+        l.docType || '',
+        l.decision || '',
+        l.verificationMode || '',
+        typeof l.confidence === 'number' ? l.confidence.toFixed(2) : '',
+        (l.rejectionReason || l.summary || '').replace(/"/g, '""'),
+      ]);
+      const csv = [headers.join(','), ...rows.map((r) => r.map((v) => `"${v}"`).join(','))].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `swiftride-verification-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    onAuthStateChanged(auth, async (user) => {
+      if (state.unsubscribe) {
+        state.unsubscribe();
+        state.unsubscribe = null;
+      }
+      if (!user) {
+        el('authGate').classList.remove('hidden');
+        el('deniedGate').classList.add('hidden');
+        el('dashboard').classList.add('hidden');
+        el('userControls').classList.add('hidden');
+        return;
+      }
+
+      el('adminIdentity').textContent = user.email || user.uid;
+      el('userControls').classList.remove('hidden');
+
+      try {
+        const isAdmin = await checkIsAdmin(user);
+        if (!isAdmin) {
+          el('authGate').classList.add('hidden');
+          el('deniedGate').classList.remove('hidden');
+          el('dashboard').classList.add('hidden');
+          return;
+        }
+        el('authGate').classList.add('hidden');
+        el('deniedGate').classList.add('hidden');
+        el('dashboard').classList.remove('hidden');
+        startStream();
+      } catch (err) {
+        el('authGate').classList.add('hidden');
+        el('deniedGate').classList.remove('hidden');
+        el('dashboard').classList.add('hidden');
+      }
+    });
+  </script>
+</body>
+</html>

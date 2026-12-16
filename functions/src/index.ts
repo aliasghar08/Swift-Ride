@@ -58,6 +58,7 @@ export {
   getAdminRides,
   getDriverDocuments,
   runAutonomousVerificationSweep,
+  backfillVerificationAuditLogs,
   adminReviewDriverVerification,
   adminUpdateConfigAndCampaigns,
 } from './modules/admin';

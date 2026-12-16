@@ -27,6 +27,7 @@
   },
   "hosting": {
     "public": "public",
+    "cleanUrls": true,
     "ignore": [
       "firebase.json",
       "**/.*",
@@ -44,6 +45,10 @@
       }
     ],
     "rewrites": [
+      {
+        "source": "/verification-audit",
+        "destination": "/verification-audit.html"
+      },
       {
         "source": "/track",
         "destination": "/track/index.html"

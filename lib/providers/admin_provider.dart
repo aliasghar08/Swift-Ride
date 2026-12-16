@@ -23,8 +23,7 @@ class AdminProvider extends ChangeNotifier {
   final FirestoreRideService _rideService;
   final FirestoreDriverService _driverService;
 
-  List<DriverProfile> _pendingDrivers = [];
-  StreamSubscription<List<DriverProfile>>? _pendingSub;
+  final List<DriverProfile> _pendingDrivers = [];
 
   List<FeedbackReportModel> _feedbackReports = [];
   StreamSubscription<List<FeedbackReportModel>>? _feedbackSub;
@@ -50,17 +49,10 @@ class AdminProvider extends ChangeNotifier {
   /// True once real platform KPIs have been loaded from the backend.
   bool get hasServerStats => _serverKpis != null;
 
-  /// Subscribes to the live AI Autonomous Verification Log stream.
+  /// Verification audit logs now live exclusively on the standalone web portal
+  /// (`/verification-audit`); mobile Admin Dashboard no longer streams them.
   void watchPendingDrivers() {
-    _pendingSub ??= _driverService.streamVerificationAuditDrivers().listen(
-      (drivers) {
-        _pendingDrivers = drivers;
-        notifyListeners();
-      },
-      onError: (Object e) {
-        debugPrint('[AdminProvider] verification audit stream failed: $e');
-      },
-    );
+    // Intentionally a no-op: verification audit logs are served on the web portal.
   }
 
   /// Subscribes to user feedback reports and driver verification appeals.
@@ -190,7 +182,6 @@ class AdminProvider extends ChangeNotifier {
           'notes': ?notes,
         },
       );
-      _pendingDrivers = _pendingDrivers.where((d) => d.userId != driverId).toList();
       notifyListeners();
       return true;
     } on AppFunctionException catch (e) {
@@ -265,7 +256,6 @@ class AdminProvider extends ChangeNotifier {
 
   @override
   void dispose() {
-    _pendingSub?.cancel();
     _feedbackSub?.cancel();
     super.dispose();
   }

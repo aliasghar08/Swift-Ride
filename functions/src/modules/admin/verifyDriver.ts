@@ -15,6 +15,7 @@ import {
   toFirestoreDocId,
   validatePakistaniCnicStructure,
 } from '../ai/documentSchemas';
+import { recordVerificationAuditLog } from '../ai/verificationAuditLogger';
 import { z } from 'zod';
 
 const VerifyDriverSchema = z.object({
@@ -60,6 +61,17 @@ export const verifyDriver = onCall(
       },
       { merge: true }
     );
+
+    await recordVerificationAuditLog({
+      driverId: data.driverId,
+      docType: 'ALL',
+      decision: data.approved ? 'MANUAL_VERIFIED' : 'MANUAL_REJECTED',
+      verificationMode: 'MANUAL_ADMIN',
+      rejectionReason: reason,
+      summary: data.notes || (data.approved ? 'Driver manually verified by admin.' : reason),
+      actorUid: adminUser.uid,
+      source: 'verifyDriver',
+    });
 
     return {
       success: true,
@@ -146,6 +158,19 @@ export const manualVerifyDriverDocument = onCall(
         { merge: true }
       );
       await batch.commit();
+
+      await recordVerificationAuditLog({
+        driverId: data.driverId,
+        docType: 'ALL',
+        decision: data.approved ? 'MANUAL_VERIFIED' : 'MANUAL_REJECTED',
+        verificationMode: 'MANUAL_ADMIN',
+        rejectionReason: reason,
+        summary: data.approved
+          ? 'All driver documents manually verified by admin.'
+          : reason,
+        actorUid: adminUser.uid,
+        source: 'manualVerifyDriverDocument',
+      });
 
       return {
         success: true,
@@ -291,6 +316,24 @@ export const manualVerifyDriverDocument = onCall(
       { merge: true }
     );
 
+    await recordVerificationAuditLog({
+      driverId: data.driverId,
+      docType: docId,
+      decision: data.approved ? 'MANUAL_VERIFIED' : 'MANUAL_REJECTED',
+      verificationMode: 'MANUAL_ADMIN',
+      confidence: (prevDocData?.confidence as number | undefined) ?? null,
+      extractedFields:
+        (prevDocData?.extractedFields as Record<string, unknown> | undefined) ?? null,
+      rejectionReason: reason,
+      summary: data.approved
+        ? `${docId.replace(/_/g, ' ')} manually verified by admin.`
+        : reason,
+      actorUid: adminUser.uid,
+      source: 'manualVerifyDriverDocument',
+      storagePath: (prevDocData?.storagePath as string | undefined) ?? null,
+      downloadUrl: (prevDocData?.downloadUrl as string | undefined) ?? null,
+    });
+
     return {
       success: true,
       driverId: data.driverId,
@@ -394,6 +437,7 @@ export const runAutonomousVerificationSweep = onCall(
     }
 
     let rejectedCount = 0;
+    const rejectedAudits: Array<{ driverId: string; reason: string }> = [];
     const batch = db.batch();
 
     for (const doc of driversSnap.docs) {
@@ -432,6 +476,7 @@ export const runAutonomousVerificationSweep = onCall(
 
       if (reason) {
         rejectedCount++;
+        rejectedAudits.push({ driverId: doc.id, reason });
         batch.update(doc.ref, {
           verificationStatus: 'REJECTED',
           verificationMode: 'AUTONOMOUS_AI',
@@ -444,12 +489,98 @@ export const runAutonomousVerificationSweep = onCall(
 
     if (rejectedCount > 0) {
       await batch.commit();
+      await Promise.all(
+        rejectedAudits.map((item) =>
+          recordVerificationAuditLog({
+            driverId: item.driverId,
+            docType: 'ALL',
+            decision: 'REJECTED',
+            verificationMode: 'AUTONOMOUS_AI',
+            rejectionReason: item.reason,
+            summary: item.reason,
+            actorUid: 'system_sweep',
+            source: 'runAutonomousVerificationSweep',
+          })
+        )
+      );
     }
 
     return {
       success: true,
       scanned: driversSnap.size,
       autoRejected: rejectedCount,
+    };
+  }
+);
+
+/**
+ * Admin-only callable to backfill recent historical driver documents into
+ * `verification_audit_logs` idempotently.
+ */
+export const backfillVerificationAuditLogs = onCall(
+  { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
+  async (request) => {
+    const adminUser = await assertRole(request, ['admin']);
+
+    const driversSnap = await db
+      .collection(APP_CONSTANTS.COLLECTIONS.DRIVERS)
+      .limit(100)
+      .get();
+
+    let syncedCount = 0;
+    let skippedCount = 0;
+    const auditCol = db.collection('verification_audit_logs');
+
+    for (const driverDoc of driversSnap.docs) {
+      const driverData = driverDoc.data();
+      const docsSnap = await driverDoc.ref.collection('documents').get();
+
+      for (const docSnap of docsSnap.docs) {
+        const d = docSnap.data();
+        const rawStatus = String(d.status || '').toUpperCase();
+        if (rawStatus !== 'VERIFIED' && rawStatus !== 'REJECTED') {
+          skippedCount++;
+          continue;
+        }
+
+        const mode = String(d.verificationMode || driverData.verificationMode || 'AUTONOMOUS_AI');
+        const isManual = mode === 'MANUAL_ADMIN';
+        const decision = isManual
+          ? rawStatus === 'VERIFIED'
+            ? 'MANUAL_VERIFIED'
+            : 'MANUAL_REJECTED'
+          : rawStatus === 'VERIFIED'
+            ? 'VERIFIED'
+            : 'REJECTED';
+
+        const deterministicId = `backfill_${driverDoc.id}_${docSnap.id}`;
+        await auditCol.doc(deterministicId).set(
+          {
+            driverId: driverDoc.id,
+            docType: docSnap.id,
+            decision,
+            verificationMode: mode,
+            confidence: typeof d.confidence === 'number' ? d.confidence : null,
+            extractedFields: d.extractedFields ?? null,
+            rejectionReason: d.rejectionReason ?? null,
+            summary: d.summary ?? null,
+            actorUid: d.verifiedByAdminUid || adminUser.uid,
+            source: 'backfillVerificationAuditLogs',
+            storagePath: d.storagePath ?? null,
+            downloadUrl: d.downloadUrl ?? null,
+            createdAt: d.updatedAt || d.verifiedAt || FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+        syncedCount++;
+      }
+    }
+
+    return {
+      success: true,
+      driversScanned: driversSnap.size,
+      syncedCount,
+      skippedCount,
     };
   }
 );

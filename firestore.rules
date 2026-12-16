@@ -789,5 +789,11 @@ service cloud.firestore {
         areImmutableFieldsUnchanged(['userId', 'category', 'subject', 'message', 'createdAt']);
       allow delete: if false;
     }
+
+    // Centralized AI & Manual Verification Audit Logs (Web Portal Only)
+    match /verification_audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
   }
 }

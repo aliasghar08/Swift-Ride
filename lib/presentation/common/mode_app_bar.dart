@@ -168,7 +168,7 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
                 Flexible(
                   fit: FlexFit.tight,
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(minWidth: 82),
+                    constraints: BoxConstraints(minWidth: isCompact ? 48 : 82),
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: FittedBox(
@@ -199,7 +199,7 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
                 SizedBox(width: barGap),
                 // Role Switcher Segmented Control
                 Flexible(
-                  flex: 0,
+                  flex: 2,
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Container(

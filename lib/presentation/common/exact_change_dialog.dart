@@ -182,9 +182,11 @@ class _ExactChangeDialogState extends State<ExactChangeDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       backgroundColor: c.surface,
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      child: SingleChildScrollView(
-        padding: EdgeInsets.all(layout.scale(20)),
-        child: Column(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 600),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.all(layout.scale(20)),
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -469,6 +471,7 @@ class _ExactChangeDialogState extends State<ExactChangeDialog> {
             ),
             ],
           ],
+        ),
         ),
       ),
     );

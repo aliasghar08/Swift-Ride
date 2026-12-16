@@ -210,8 +210,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600),
+          child: ListView(
+            padding: const EdgeInsets.all(16),
         children: [
           // 1. Avatar Header with live upload progress ring
           Center(
@@ -333,16 +336,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         child: Text(
                           'Phone: ${user.phone.isNotEmpty ? user.phone : "Not set"}',
                           style: const TextStyle(fontWeight: FontWeight.w600),
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                       if (user.phone.isNotEmpty)
                         const Chip(label: Text('Verified'))
                       else
-                        TextButton(
-                          key: const Key('profile_link_phone_btn'),
-                          onPressed: () =>
-                              Navigator.of(context).pushNamed('/login'),
-                          child: const Text('Link Phone Number'),
+                        Flexible(
+                          child: TextButton(
+                            key: const Key('profile_link_phone_btn'),
+                            onPressed: () =>
+                                Navigator.of(context).pushNamed('/login'),
+                            child: const Text(
+                              'Link Phone',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                         ),
                     ],
                   ),
@@ -531,6 +540,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
         ],
+      ),
+        ),
       ),
     );
   }

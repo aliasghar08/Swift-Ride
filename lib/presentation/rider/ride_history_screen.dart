@@ -265,14 +265,17 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
           ),
         ),
       ),
-      child: Row(
-        children: [
-          _buildFilterChip('All Rides', 'ALL'),
-          const SizedBox(width: 8),
-          _buildFilterChip('Completed', 'COMPLETED'),
-          const SizedBox(width: 8),
-          _buildFilterChip('Cancelled', 'CANCELLED'),
-        ],
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            _buildFilterChip('All Rides', 'ALL'),
+            const SizedBox(width: 8),
+            _buildFilterChip('Completed', 'COMPLETED'),
+            const SizedBox(width: 8),
+            _buildFilterChip('Cancelled', 'CANCELLED'),
+          ],
+        ),
       ),
     );
   }
@@ -658,7 +661,7 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
 
   Widget _buildEmptyState(ResponsiveLayoutHelper layout, bool isDriver) {
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: EdgeInsets.all(layout.scale(24)),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,

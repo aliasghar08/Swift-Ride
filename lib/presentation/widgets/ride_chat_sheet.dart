@@ -306,9 +306,18 @@ class _RideChatSheetState extends State<RideChatSheet> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.75 + (bottomInset > 0 ? bottomInset : 0),
-      padding: EdgeInsets.only(bottom: bottomInset),
+    final screenSize = MediaQuery.of(context).size;
+    final desiredHeight = screenSize.height * 0.75 + (bottomInset > 0 ? bottomInset : 0);
+    final clampedHeight = desiredHeight.clamp(240.0, screenSize.height * 0.92);
+    final effectiveBottomInset =
+        bottomInset.clamp(0.0, (clampedHeight - 220.0).clamp(0.0, bottomInset));
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 600),
+        child: Container(
+          height: clampedHeight,
+          padding: EdgeInsets.only(bottom: effectiveBottomInset),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF101726) : Colors.white,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -316,8 +325,12 @@ class _RideChatSheetState extends State<RideChatSheet> {
           BoxShadow(color: Colors.black26, blurRadius: 20, spreadRadius: 4),
         ],
       ),
-      child: Column(
-        children: [
+      child: LayoutBuilder(
+        builder: (context, sheetConstraints) {
+          final isTightHeight = sheetConstraints.maxHeight < 220;
+          final bodyColumn = Column(
+            mainAxisSize: isTightHeight ? MainAxisSize.min : MainAxisSize.max,
+            children: [
           // Drag handle
           Container(
             margin: const EdgeInsets.only(top: 10, bottom: 6),
@@ -393,8 +406,11 @@ class _RideChatSheetState extends State<RideChatSheet> {
           const Divider(height: 1),
 
           // Messages stream
-          Expanded(
-            child: StreamBuilder<List<ChatMessageModel>>(
+          if (isTightHeight)
+            const SizedBox(height: 60)
+          else
+            Expanded(
+              child: StreamBuilder<List<ChatMessageModel>>(
               stream: _chatService.streamMessages(widget.rideId),
               builder: (context, snapshot) {
                 final messages = snapshot.data ?? [];
@@ -661,6 +677,13 @@ class _RideChatSheetState extends State<RideChatSheet> {
             ),
           ),
         ],
+      );
+          return isTightHeight
+              ? SingleChildScrollView(child: bodyColumn)
+              : bodyColumn;
+        },
+      ),
+        ),
       ),
     );
   }

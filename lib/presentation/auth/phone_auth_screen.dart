@@ -960,8 +960,11 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
             horizontal: layout.scale(24),
             vertical: layout.scale(4),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 600),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // Header & Branding
               Center(
@@ -1084,6 +1087,8 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
 
               const SizedBox(height: 8),
             ],
+          ),
+            ),
           ),
         ),
       ),
@@ -1637,19 +1642,22 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
                       color: Colors.white,
                     ),
                   )
-                : Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        'Continue with Phone',
-                        style: TextStyle(
-                          fontSize: layout.fontSize(15),
-                          fontWeight: FontWeight.w700,
+                : FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          'Continue with Phone',
+                          style: TextStyle(
+                            fontSize: layout.fontSize(15),
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      const Icon(Icons.arrow_forward, size: 18),
-                    ],
+                        const SizedBox(width: 8),
+                        const Icon(Icons.arrow_forward, size: 18),
+                      ],
+                    ),
                   ),
           ),
           const SizedBox(height: 8),
@@ -1738,23 +1746,26 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
                       color: isDark ? Colors.white : AppTheme.primaryBlue,
                     ),
                   )
-                : Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      _buildGoogleIcon(),
-                      const SizedBox(width: 12),
-                      Text(
-                        'Continue with Google',
-                        style: TextStyle(
-                          fontSize: layout.fontSize(14.5),
-                          fontWeight: FontWeight.w600,
-                          color: isDark
-                              ? const Color(0xFFE3E3E3)
-                              : const Color(0xFF1F1F1F),
-                          letterSpacing: 0.1,
+                : FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        _buildGoogleIcon(),
+                        const SizedBox(width: 12),
+                        Text(
+                          'Continue with Google',
+                          style: TextStyle(
+                            fontSize: layout.fontSize(14.5),
+                            fontWeight: FontWeight.w600,
+                            color: isDark
+                                ? const Color(0xFFE3E3E3)
+                                : const Color(0xFF1F1F1F),
+                            letterSpacing: 0.1,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
           ),
           // Continue with Apple Button — Apple platforms only (iOS / macOS).

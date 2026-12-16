@@ -537,23 +537,25 @@ class DriverViewModel extends ChangeNotifier {
         aiValuation: aiFare,
         costFloor: costFloor,
       )) {
-        _autoAcceptedRideIds.add(req.id);
         // Under downward competitive rules, auto-accept at req.offeredFare to win instantly
         final fareToOffer = req.offeredFare;
 
-        submitCounterOffer(
+        final error = await submitCounterOffer(
           rideProv: rideProv,
           driver: driver,
           driverName: driverName,
           rideId: req.id,
           fare: fareToOffer,
         );
-        _audioService.playAlertTone('success');
-        _notificationService.showNotification(
-          id: 305,
-          title: 'Ride Auto-Accepted',
-          body: 'Auto-accepted ride to ${req.dropoff.address} at PKR ${fareToOffer.toInt()}.',
-        );
+        if (error == null) {
+          _autoAcceptedRideIds.add(req.id);
+          _audioService.playAlertTone('success');
+          _notificationService.showNotification(
+            id: 305,
+            title: 'Ride Auto-Accepted',
+            body: 'Auto-accepted ride to ${req.dropoff.address} at PKR ${fareToOffer.toInt()}.',
+          );
+        }
       }
     }
   }

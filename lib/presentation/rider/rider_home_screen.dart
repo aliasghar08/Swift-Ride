@@ -3347,7 +3347,8 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
         : ride.dropoff.address;
 
     return CollapsibleRouteSheet(
-      resetKey: 'rider_active_${ride.id}_${ride.status.name}',
+      resetKey: 'rider_active_${ride.id}_${ride.status.name}_${offers.isNotEmpty}',
+      initialExpanded: offers.isNotEmpty,
       maxWidth: layout.maxCardWidth,
       horizontalPadding: layout.horizontalPadding,
       compactTitle:

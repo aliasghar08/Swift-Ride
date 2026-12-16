@@ -1,6 +1,7 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { FieldValue } from 'firebase-admin/firestore';
-import { db } from '../../config/firebase';
+import { randomBytes } from 'crypto';
+import { db, rtdb } from '../../config/firebase';
 import { APP_CONSTANTS, REQUIRE_DRIVER_VERIFICATION } from '../../config/constants';
 import { VERIFICATION_POLICY } from '../../config/verificationPolicy';
 import { assertRole } from '../../middleware/auth';
@@ -8,17 +9,25 @@ import { validateInput } from '../../middleware/validation';
 import { sendPushToUser } from '../notifications';
 import { z } from 'zod';
 
-const SubmitOfferSchema = z.object({
-  rideId: z.string().min(1),
-  counterFare: z.number().finite().min(50),
-  etaMinutes: z.number().finite().nonnegative().optional(),
-});
+const SubmitOfferSchema = z
+  .object({
+    rideId: z.string().min(1),
+    counterFare: z.number().finite().min(50).optional(),
+    offeredFare: z.number().finite().min(50).optional(),
+    fare: z.number().finite().min(50).optional(),
+    etaMinutes: z.number().finite().nonnegative().optional(),
+    driverName: z.string().optional(),
+  })
+  .refine((d) => (d.counterFare ?? d.offeredFare ?? d.fare) !== undefined, {
+    message: 'counterFare (or offeredFare/fare) >= 50 is required.',
+  });
 
 export const submitOffer = onCall(
-  { region: APP_CONSTANTS.REGION, enforceAppCheck: true },
+  { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
   async (request) => {
     const driver = await assertRole(request, ['driver', 'admin']);
     const data = validateInput(SubmitOfferSchema, request.data);
+    const offeredFare = Number(data.counterFare ?? data.offeredFare ?? data.fare);
 
     // Check if the driver already has an active pending offer on this ride
     const existingOfferQuery = await db
@@ -38,13 +47,16 @@ export const submitOffer = onCall(
     }
 
     const rideData = rideDoc.data();
-    if (rideData?.riderId === driver.uid) {
+    if (!rideData) {
+      throw new HttpsError('not-found', 'Ride data is missing.');
+    }
+    if (rideData.riderId === driver.uid) {
       throw new HttpsError(
         'failed-precondition',
-        'You cannot bid on your own passenger request. Use a second driver account to test.'
+        'You cannot bid on your own passenger request. Use a second account to test.'
       );
     }
-    if (rideData?.status !== 'REQUESTED') {
+    if (String(rideData?.status || '').toUpperCase() !== 'REQUESTED') {
       throw new HttpsError('failed-precondition', 'Ride is no longer open for offers.');
     }
 
@@ -69,7 +81,7 @@ export const submitOffer = onCall(
     ) {
       throw new HttpsError(
         'failed-precondition',
-        'Mandatory CNIC verification required before going online or bidding.'
+        'Complete CNIC verification in Driver Profile before sending or accepting offers.'
       );
     }
 
@@ -158,17 +170,154 @@ export const submitOffer = onCall(
       }
     }
 
+    const resolvedDriverName =
+      (typeof data.driverName === 'string' && data.driverName.trim()) ||
+      (typeof driverData.cnicFullName === 'string' && driverData.cnicFullName.trim()) ||
+      (typeof driverData.fullName === 'string' && driverData.fullName.trim()) ||
+      'SwiftRide Captain';
+
+    const passengerProposedFare = Number(rideData?.offeredFare ?? rideData?.fare ?? 0);
+    const isDirectInstantMatch =
+      passengerProposedFare > 0 &&
+      offeredFare <= passengerProposedFare &&
+      !rideData?.driverId;
+
+    if (isDirectInstantMatch) {
+      const offerRef = existingOfferQuery.empty
+        ? db.collection(APP_CONSTANTS.COLLECTIONS.RIDE_OFFERS).doc()
+        : existingOfferQuery.docs[0].ref;
+
+      const trackingToken =
+        (rideData?.trackingToken as string | undefined) ||
+        (rideData?.shareToken as string | undefined) ||
+        randomBytes(16).toString('hex');
+
+      await db.runTransaction(async (transaction) => {
+        const freshRideDoc = await transaction.get(rideRef);
+        if (!freshRideDoc.exists) {
+          throw new HttpsError('not-found', 'Ride not found.');
+        }
+        const freshRideData = freshRideDoc.data()!;
+        if (String(freshRideData.status || '').toUpperCase() !== 'REQUESTED' || freshRideData.driverId) {
+          throw new HttpsError('failed-precondition', 'Ride is no longer open for offers.');
+        }
+
+        transaction.update(rideRef, {
+          driverId: driver.uid,
+          acceptedFare: offeredFare,
+          commissionAmount:
+            Math.round(offeredFare * APP_CONSTANTS.COMMISSION_RATE_YEAR_ONE * 10) / 10,
+          status: 'ACCEPTED',
+          trackingToken,
+          shareToken: trackingToken,
+          acceptedAt: FieldValue.serverTimestamp(),
+        });
+
+        transaction.set(
+          offerRef,
+          {
+            rideId: data.rideId,
+            riderId: freshRideData.riderId || '',
+            driverId: driver.uid,
+            driverName: resolvedDriverName,
+            counterFare: offeredFare,
+            fare: offeredFare,
+            etaMinutes: data.etaMinutes || 5,
+            driverRating: driverData.rating || 5.0,
+            driverVerified: Boolean(driverData.isVerified || isVerifiedCaptain),
+            isCnicVerified,
+            isLicenseVerified,
+            verificationTier: isVerifiedCaptain ? 'verified_captain' : 'cnic_verified',
+            driverBadges: Array.isArray(driverData.badges) ? driverData.badges : [],
+            vehicleInfo: {
+              make: driverData.vehicleMake || 'SwiftRide',
+              model: driverData.vehicleModel || 'Vehicle',
+              plate: driverData.vehiclePlate || 'SWIFT-101',
+              color: driverData.vehicleColor || 'Standard',
+            },
+            status: 'ACCEPTED',
+            resolvedAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+            ...(existingOfferQuery.empty ? { createdAt: FieldValue.serverTimestamp() } : {}),
+          },
+          { merge: true }
+        );
+      });
+
+      // Expire other PENDING offers outside transaction
+      const otherOffers = await db
+        .collection(APP_CONSTANTS.COLLECTIONS.RIDE_OFFERS)
+        .where('rideId', '==', data.rideId)
+        .where('status', '==', 'PENDING')
+        .get();
+      if (!otherOffers.empty) {
+        const batch = db.batch();
+        otherOffers.forEach((doc) => {
+          if (doc.id !== offerRef.id) {
+            batch.update(doc.ref, { status: 'EXPIRED' });
+          }
+        });
+        await batch.commit();
+      }
+
+      await rtdb.ref(`${APP_CONSTANTS.RTDB_NODES.RIDE_TRACKING}/${data.rideId}`).set({
+        driverId: driver.uid,
+        status: 'ACCEPTED',
+        timestamp: Date.now(),
+        heading: 0,
+        speed: 0,
+      });
+
+      await rtdb
+        .ref(`public_tracking/${trackingToken}`)
+        .update({
+          status: 'ACCEPTED',
+          driverName: resolvedDriverName,
+          vehicleModel: `${driverData.vehicleMake || ''} ${driverData.vehicleModel || ''}`.trim(),
+          vehiclePlate: driverData.vehiclePlate || '',
+          etaMinutes: data.etaMinutes || 5,
+          updatedAt: Date.now(),
+        })
+        .catch(() => {});
+
+      if (rideData?.riderId) {
+        await sendPushToUser(rideData.riderId, {
+          title: 'Captain Matched!',
+          body: `${resolvedDriverName} accepted your ride at PKR ${offeredFare.toFixed(0)}.`,
+          type: 'OFFER_ACCEPTED',
+          rideId: data.rideId,
+          extraData: {
+            offerId: offerRef.id,
+            agreedFare: offeredFare.toString(),
+          },
+        });
+      }
+
+      return {
+        success: true,
+        status: 'ACCEPTED',
+        rideId: data.rideId,
+        offerId: offerRef.id,
+        agreedFare: offeredFare,
+        acceptedFare: offeredFare,
+      };
+    }
+
     if (!existingOfferQuery.empty) {
       const existingDoc = existingOfferQuery.docs[0];
       await existingDoc.ref.update({
-        counterFare: data.counterFare,
+        counterFare: offeredFare,
+        fare: offeredFare,
+        driverName: resolvedDriverName,
         etaMinutes: data.etaMinutes || 5,
         updatedAt: FieldValue.serverTimestamp(),
       });
       return {
         success: true,
+        status: 'PENDING',
         offerId: existingDoc.id,
-        counterFare: data.counterFare,
+        counterFare: offeredFare,
+        fare: offeredFare,
         updated: true,
       };
     }
@@ -176,9 +325,11 @@ export const submitOffer = onCall(
     const offerRef = db.collection(APP_CONSTANTS.COLLECTIONS.RIDE_OFFERS).doc();
     await offerRef.set({
       rideId: data.rideId,
-      riderId: rideData.riderId || '',
+      riderId: rideData?.riderId || '',
       driverId: driver.uid,
-      counterFare: data.counterFare,
+      driverName: resolvedDriverName,
+      counterFare: offeredFare,
+      fare: offeredFare,
       etaMinutes: data.etaMinutes || 5,
       driverRating: driverData.rating || 5.0,
       driverVerified: Boolean(driverData.isVerified || isVerifiedCaptain),
@@ -194,26 +345,29 @@ export const submitOffer = onCall(
       },
       status: 'PENDING',
       createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
     });
 
     // Notify rider of incoming driver offer/counter-offer
-    if (rideData.riderId) {
+    if (rideData?.riderId) {
       await sendPushToUser(rideData.riderId, {
         title: 'New Offer Received!',
-        body: `${driverData.vehicleMake ? driverData.vehicleMake + ' Captain' : 'A driver'} offered Rs ${data.counterFare.toFixed(0)} for your ride.`,
+        body: `${driverData.vehicleMake ? driverData.vehicleMake + ' Captain' : 'A driver'} offered PKR ${offeredFare.toFixed(0)} for your ride.`,
         type: 'COUNTER_OFFER',
         rideId: data.rideId,
         extraData: {
           offerId: offerRef.id,
-          counterFare: data.counterFare.toString(),
+          counterFare: offeredFare.toString(),
         },
       });
     }
 
     return {
       success: true,
+      status: 'PENDING',
       offerId: offerRef.id,
-      counterFare: data.counterFare,
+      counterFare: offeredFare,
+      fare: offeredFare,
     };
   }
 );

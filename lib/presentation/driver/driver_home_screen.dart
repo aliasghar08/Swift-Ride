@@ -583,6 +583,25 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     required String rideId,
     required double fare,
   }) async {
+    final driverProv = CustomChangeNotifierProvider.of<DriverProvider>(context);
+    if (!driverProv.isCnicVerified && driver.cnicStatus != 'verified') {
+      await CnicRequiredDialog.show(
+        context,
+        cnicStatus: driver.cnicStatus,
+        cnicFrontVerified: driverProv.isCnicFrontVerified,
+        cnicBackVerified: driverProv.isCnicBackVerified,
+        rejectionReason: driver.cnicRejectionReason,
+        onVerifyNow: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => const DriverVerificationScreen(),
+            ),
+          );
+        },
+      );
+      return;
+    }
+
     final error = await _viewModel.submitCounterOffer(
       rideProv: rideProv,
       driver: driver,
@@ -591,6 +610,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
       fare: fare,
     );
     if (!mounted) return;
+    final isCnicErr = error != null &&
+        (error.toUpperCase().contains('CNIC') ||
+            error.toUpperCase().contains('VERIFICATION'));
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
@@ -598,6 +620,19 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
           error ?? 'Offer of ${CurrencyFormatter.format(fare)} sent to passenger.',
         ),
         backgroundColor: error != null ? AppTheme.sunsetCoral : AppTheme.emeraldGreen,
+        action: isCnicErr
+            ? SnackBarAction(
+                label: 'Verify CNIC',
+                textColor: Colors.white,
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const DriverVerificationScreen(),
+                    ),
+                  );
+                },
+              )
+            : null,
       ),
     );
   }
@@ -2239,6 +2274,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                       resetKey: firstReq != null
                           ? 'offer_${firstReq.id}_${requests.length}'
                           : 'waiting_online',
+                      initialExpanded: firstReq != null,
                       maxWidth: layout.maxCardWidth,
                       horizontalPadding: layout.horizontalPadding,
                       compactTitle: firstReq != null

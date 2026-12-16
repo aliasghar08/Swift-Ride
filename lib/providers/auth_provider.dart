@@ -66,8 +66,16 @@ class AuthProvider extends ChangeNotifier {
   int? get resendToken => _resendToken;
   int get signOutGeneration => _signOutGeneration;
   bool get needsPhoneVerification => _needsPhoneVerification;
+  bool _requiresReauth = false;
+  bool get requiresReauth => _requiresReauth;
   String? get verificationMaskedPhone => _verificationMaskedPhone;
   String? get verificationTargetUid => _verificationTargetUid;
+
+  void markRequiresReauth([bool value = true]) {
+    if (_requiresReauth == value) return;
+    _requiresReauth = value;
+    notifyListeners();
+  }
 
   void clearPhoneVerificationNotice() {
     _needsPhoneVerification = false;
@@ -77,9 +85,10 @@ class AuthProvider extends ChangeNotifier {
   }
 
   bool get isAuthenticated =>
-      _authService.isAuthenticated ||
-      _currentUser.phone.isNotEmpty ||
-      (_currentUser.id.isNotEmpty && !_currentUser.id.startsWith('guest'));
+      !_requiresReauth &&
+      (_authService.isAuthenticated ||
+          _currentUser.phone.isNotEmpty ||
+          (_currentUser.id.isNotEmpty && !_currentUser.id.startsWith('guest')));
 
   AuthService get authService => _authService;
   FirestoreUserService get firestoreUserService => _firestoreUserService;
@@ -652,6 +661,15 @@ class AuthProvider extends ChangeNotifier {
         debugPrint('[AuthProvider] Failed to sync role to Firestore: $e');
       });
     }
+
+    // Force-refresh ID token so custom claims ('driver' / 'both') propagate immediately
+    try {
+      if (Firebase.apps.isNotEmpty) {
+        unawaited(
+          FirebaseAuth.instance.currentUser?.getIdToken(true).catchError((_) => null),
+        );
+      }
+    } catch (_) {}
   }
 
   void updateUser(AppUser user) {

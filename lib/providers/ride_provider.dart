@@ -55,6 +55,7 @@ class RideProvider extends ChangeNotifier {
 
   bool _isSubmitting = false;
   bool _isAcceptingOffer = false;
+  final Set<String> _inFlightOfferIds = <String>{};
   String? _lastError;
   String? _autoNegotiateBanner;
   void Function(String message)? onAutoNegotiateAccepted;
@@ -685,7 +686,9 @@ class RideProvider extends ChangeNotifier {
 
     for (final offer in offers) {
       final status = offer.status.toUpperCase();
-      if ((status == 'PENDING' || status.isEmpty) && offer.counterFare <= ceiling) {
+      if ((status == 'PENDING' || status.isEmpty) &&
+          offer.counterFare <= ceiling &&
+          !_inFlightOfferIds.contains(offer.id)) {
         final message =
             "Auto-Matched at PKR ${offer.counterFare.toInt()} (Within your PKR ${ceiling.toInt()} offer)!";
         _autoNegotiateBanner = message;
@@ -703,6 +706,12 @@ class RideProvider extends ChangeNotifier {
     _isAcceptingOffer = true;
     notifyListeners();
     await _acceptOffer(rideId, offer);
+  }
+
+  @visibleForTesting
+  void setCurrentRideForTesting(RideModel? ride) {
+    _currentRide = ride;
+    notifyListeners();
   }
 
   @visibleForTesting
@@ -748,12 +757,33 @@ class RideProvider extends ChangeNotifier {
       counterFare: counterFare,
     );
 
-    // Track the ride so the driver sees the rider's decision, and so a trip won
+    // Track the ride so the driver sees the passenger's decision, and so a trip won
     // by someone else is dropped rather than shown as theirs.
     _subscribeToRide(rideId, asDriverId: driver.userId);
 
+    // Ensure fresh Firebase Auth custom claims ('driver' / 'both') before submitOffer
     try {
-      await _firestore.submitOffer(offer);
+      if (Firebase.apps.isNotEmpty) {
+        await FirebaseAuth.instance.currentUser?.getIdToken(true);
+      }
+    } catch (_) {}
+
+    try {
+      final res = await _firestore.submitOffer(offer);
+      final serverStatus = res?['status']?.toString().toUpperCase();
+      if (serverStatus == 'ACCEPTED') {
+        final agreed = (res?['agreedFare'] as num?)?.toDouble() ??
+            (res?['acceptedFare'] as num?)?.toDouble() ??
+            counterFare;
+        if (_currentRide != null && _currentRide!.id == rideId) {
+          _currentRide = _currentRide!.copyWith(
+            driverId: driver.userId,
+            acceptedFare: agreed,
+            status: RideStatus.accepted,
+          );
+          notifyListeners();
+        }
+      }
       return null;
     } on AppFunctionException catch (e) {
       debugPrint('[RideProvider.submitDriverCounterOffer] failed: ${e.code} ${e.message}');
@@ -799,8 +829,25 @@ class RideProvider extends ChangeNotifier {
   }
 
   Future<void> _acceptOffer(String rideId, RideOffer offer) async {
+    if (_inFlightOfferIds.contains(offer.id)) {
+      _isAcceptingOffer = false;
+      notifyListeners();
+      return;
+    }
+    _inFlightOfferIds.add(offer.id);
     try {
-      await _firestore.acceptOffer(rideId, offer);
+      final cur = _currentRide;
+      if (cur != null && cur.isShared && cur.parentPoolRideId != null) {
+        final ok = await acceptPoolOffer(
+          rideId: rideId,
+          parentRideId: cur.parentPoolRideId!,
+        );
+        if (!ok) {
+          throw Exception('Could not accept shared pool ride.');
+        }
+      } else {
+        await _firestore.acceptOffer(rideId, offer);
+      }
       if (_currentRide != null && (_currentRide!.id == rideId || rideId.isEmpty)) {
         _currentRide = _currentRide!.copyWith(
           driverId: offer.driverId,
@@ -810,8 +857,15 @@ class RideProvider extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('[RideProvider.acceptOffer] failed: $e');
-      _setError('We could not accept that offer. Please try again.');
+      final errStr = e.toString().toUpperCase();
+      final alreadyMatched =
+          _currentRide?.status == RideStatus.accepted ||
+          errStr.contains('ALREADY ACCEPTED');
+      if (!alreadyMatched) {
+        _setError('We could not accept that offer. Please try again.');
+      }
     } finally {
+      _inFlightOfferIds.remove(offer.id);
       _isAcceptingOffer = false;
       notifyListeners();
     }

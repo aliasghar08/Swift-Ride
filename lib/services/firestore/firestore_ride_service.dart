@@ -535,28 +535,36 @@ class FirestoreRideService {
     });
   }
 
-  /// Submits a driver counter-offer into `ride_offers/{offerId}`.
-  Future<void> submitOffer(RideOffer offer) async {
+  /// Submits a driver counter-offer or instant accept via the authoritative
+  /// `submitOffer` Cloud Function (falling back to in-memory for unit tests).
+  Future<Map<String, dynamic>?> submitOffer(RideOffer offer) async {
     final list = _memoryOffers.putIfAbsent(offer.rideId, () => []);
     list.add(offer);
 
     final fs = _firestore;
-    if (fs == null) return;
+    if (fs == null) {
+      return {
+        'success': true,
+        'status': 'PENDING',
+        'offerId': offer.id,
+        'counterFare': offer.counterFare,
+      };
+    }
 
     try {
-      await fs.collection(AppConstants.rideOffersCollection).doc(offer.id).set({
-        'rideId': offer.rideId,
-        'driverId': offer.driverId,
-        'driverName': offer.driverName,
-        'counterFare': offer.counterFare,
-        'etaMinutes': offer.etaMinutes,
-        'vehicleSummary': offer.vehicleSummary,
-        'driverRating': offer.driverRating,
-        'status': 'PENDING',
-        'createdAt': FieldValue.serverTimestamp(),
-      });
+      final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'submitOffer',
+        {
+          'rideId': offer.rideId,
+          'counterFare': offer.counterFare,
+          'offeredFare': offer.counterFare,
+          'etaMinutes': offer.etaMinutes,
+          'driverName': offer.driverName,
+        },
+      );
+      return res;
     } catch (e) {
-      debugPrint('[FirestoreRideService] Error submitting offer: $e');
+      debugPrint('[FirestoreRideService] Error submitting offer via Cloud Function: $e');
       rethrow;
     }
   }
@@ -580,16 +588,26 @@ class FirestoreRideService {
       final offers = <RideOffer>[];
       for (final doc in querySnap.docs) {
         try {
-          offers.add(RideOffer.fromMap(doc.data(), docId: doc.id));
+          final parsed = RideOffer.fromMap(doc.data(), docId: doc.id);
+          final st = parsed.status.toUpperCase();
+          if (st == 'PENDING' || st.isEmpty) {
+            offers.add(parsed);
+          }
         } catch (e) {
           debugPrint('[FirestoreRideService] Skipping malformed offer ${doc.id}: $e');
         }
       }
+      offers.sort((a, b) {
+        final fareCmp = a.counterFare.compareTo(b.counterFare);
+        if (fareCmp != 0) return fareCmp;
+        return b.driverRating.compareTo(a.driverRating);
+      });
       return offers;
     });
   }
 
-  /// Accepts a driver offer and transitions ride status to `ACCEPTED`.
+  /// Accepts a driver offer via the authoritative `acceptOffer` Cloud Function
+  /// and transitions ride status to `ACCEPTED`.
   Future<void> acceptOffer(String rideId, RideOffer offer) async {
     final cur = _memoryRides[rideId];
     if (cur != null) {
@@ -604,25 +622,16 @@ class FirestoreRideService {
     if (fs == null) return;
 
     try {
-      final batch = fs.batch();
-      final rideRef = fs.collection(AppConstants.ridesCollection).doc(rideId);
-      final offerRef = fs.collection(AppConstants.rideOffersCollection).doc(offer.id);
-
-      batch.update(rideRef, {
-        'status': 'ACCEPTED',
-        'driverId': offer.driverId,
-        'acceptedFare': offer.counterFare,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-
-      batch.update(offerRef, {
-        'status': 'ACCEPTED',
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-
-      await batch.commit();
+      await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'acceptOffer',
+        {
+          'rideId': rideId,
+          if (offer.id.isNotEmpty) 'offerId': offer.id,
+        },
+      );
     } catch (e) {
-      debugPrint('[FirestoreRideService] Error accepting offer: $e');
+      debugPrint('[FirestoreRideService] Error accepting offer via Cloud Function: $e');
+      rethrow;
     }
   }
 

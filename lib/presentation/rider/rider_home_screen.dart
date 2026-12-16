@@ -1440,7 +1440,8 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                       ? locProv.heading
                       : (driverTelemetry?.heading ?? 0.0);
 
-                  return LiveNavigationHud(
+                  return RepaintBoundary(
+                    child: LiveNavigationHud(
                     isDriver: false,
                     activeRoute: activeRoute,
                     currentVehicleLocation: LatLng(anchorLat, anchorLng),
@@ -1499,6 +1500,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                     onToggleTraffic: (trafficActive) {
                       setState(() => _showTraffic = trafficActive);
                     },
+                  ),
                   );
                 }(),
               ],
@@ -2874,8 +2876,9 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
         ? '${_viewModel.selectedRoute!.distanceKm.toStringAsFixed(1)} km • ${_viewModel.selectedRoute!.durationMin.toStringAsFixed(0)} min'
         : (_viewModel.dropoffLocation?.address ?? '');
 
-    return CollapsibleRouteSheet(
-      resetKey: 'fare_${_viewModel.dropoffLocation?.address ?? ''}',
+    return RepaintBoundary(
+      child: CollapsibleRouteSheet(
+        resetKey: 'fare_${_viewModel.dropoffLocation?.address ?? ''}',
       initialExpanded: true,
       maxWidth: layout.maxCardWidth,
       horizontalPadding: layout.horizontalPadding,
@@ -3385,6 +3388,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                         ),
                       ],
                     ),
+                  ),
                   );
                 }
 
@@ -3418,8 +3422,9 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
       _lastOfferCount = 0;
     }
 
-    return CollapsibleRouteSheet(
-      resetKey: 'rider_active_${ride.id}_${ride.status.name}',
+    return RepaintBoundary(
+      child: CollapsibleRouteSheet(
+        resetKey: 'rider_active_${ride.id}_${ride.status.name}',
       initialExpanded: ride.status == RideStatus.requested || offers.isNotEmpty,
       expandNonce: _offerExpandNonce,
       dragUpCue: 'Drag up for ride details',
@@ -4290,6 +4295,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
             ],
           ],
         ),
+      ),
       );
   }
 

@@ -1345,7 +1345,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                           : currentRide.dropoff.address)
                       : currentRide.pickup.address;
 
-                  return LiveNavigationHud(
+                  return RepaintBoundary(
+                    child: LiveNavigationHud(
                     isDriver: true,
                     activeRoute: route,
                     currentVehicleLocation:
@@ -1409,6 +1410,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                     onToggleTraffic: (trafficActive) {
                       setState(() => _showTraffic = trafficActive);
                     },
+                  ),
                   );
                 }(),
               ] else

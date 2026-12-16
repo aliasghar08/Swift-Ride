@@ -153,6 +153,15 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
       let lng = (args["longitude"] as? NSNumber)?.doubleValue ?? initialLng
       let target = CLLocationCoordinate2D(latitude: lat, longitude: lng)
 
+      if let paddingBottom = (args["paddingBottom"] as? NSNumber)?.doubleValue {
+        mapView.padding = UIEdgeInsets(
+          top: mapView.padding.top,
+          left: 0,
+          bottom: CGFloat(max(0.0, paddingBottom)),
+          right: 0
+        )
+      }
+
       let currentZoom = mapView.camera.zoom
       let zoom = Float((args["zoom"] as? NSNumber)?.doubleValue ?? Double(currentZoom))
       let bearing = (args["bearing"] as? NSNumber)?.doubleValue ?? Double(mapView.camera.bearing)
@@ -165,6 +174,34 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
         viewingAngle: tilt
       )
       mapView.animate(to: newCamera)
+      result(true)
+
+    case "setPadding":
+      let args = call.arguments as? [String: Any]
+      let top = (args?["top"] as? NSNumber)?.doubleValue ?? 0.0
+      let bottom = (args?["bottom"] as? NSNumber)?.doubleValue ?? 0.0
+      mapView.padding = UIEdgeInsets(
+        top: CGFloat(max(0.0, top)),
+        left: 0,
+        bottom: CGFloat(max(0.0, bottom)),
+        right: 0
+      )
+      result(true)
+
+    case "setMapConfig":
+      let args = call.arguments as? [String: Any]
+      if let buildings = args?["buildingsEnabled"] as? Bool {
+        mapView.isBuildingsEnabled = buildings
+      }
+      if let indoor = args?["indoorEnabled"] as? Bool {
+        mapView.isIndoorEnabled = indoor
+      }
+      if let tiltGestures = args?["tiltGesturesEnabled"] as? Bool {
+        mapView.settings.tiltGestures = tiltGestures
+      }
+      if let rotateGestures = args?["rotateGesturesEnabled"] as? Bool {
+        mapView.settings.rotateGestures = rotateGestures
+      }
       result(true)
 
     case "setMarkers":

@@ -191,16 +191,60 @@ class NativeMapView(
                 val zoom = (call.argument<Number>("zoom"))?.toFloat()
                 val bearing = (call.argument<Number>("bearing"))?.toFloat()
                 val tilt = (call.argument<Number>("tilt"))?.toFloat()
+                val paddingBottom = (call.argument<Number>("paddingBottom"))?.toInt()
+                val durationMs = (call.argument<Number>("durationMs"))?.toInt()
                 val target = LatLng(lat, lng)
 
                 if (map != null) {
+                    if (paddingBottom != null) {
+                        val density = containerView.resources.displayMetrics.density
+                        map.setPadding(0, 0, 0, (paddingBottom * density).toInt().coerceAtLeast(0))
+                    }
                     val cameraBuilder = com.google.android.gms.maps.model.CameraPosition.builder()
                         .target(target)
                     if (zoom != null) cameraBuilder.zoom(zoom) else cameraBuilder.zoom(map.cameraPosition.zoom)
                     if (bearing != null) cameraBuilder.bearing(bearing)
                     if (tilt != null) cameraBuilder.tilt(tilt)
 
-                    map.animateCamera(CameraUpdateFactory.newCameraPosition(cameraBuilder.build()))
+                    val update = CameraUpdateFactory.newCameraPosition(cameraBuilder.build())
+                    if (durationMs != null && durationMs > 0) {
+                        map.animateCamera(update, durationMs, null)
+                    } else {
+                        map.animateCamera(update)
+                    }
+                    result.success(true)
+                } else {
+                    result.success(false)
+                }
+            }
+
+            "setPadding" -> {
+                val top = (call.argument<Number>("top"))?.toFloat() ?: 0f
+                val bottom = (call.argument<Number>("bottom"))?.toFloat() ?: 0f
+                if (map != null) {
+                    val density = containerView.resources.displayMetrics.density
+                    map.setPadding(
+                        0,
+                        (top * density).toInt().coerceAtLeast(0),
+                        0,
+                        (bottom * density).toInt().coerceAtLeast(0)
+                    )
+                    result.success(true)
+                } else {
+                    result.success(false)
+                }
+            }
+
+            "setMapConfig" -> {
+                val buildings = call.argument<Boolean>("buildingsEnabled")
+                val indoor = call.argument<Boolean>("indoorEnabled")
+                val tiltGestures = call.argument<Boolean>("tiltGesturesEnabled")
+                val rotateGestures = call.argument<Boolean>("rotateGesturesEnabled")
+                if (map != null) {
+                    if (buildings != null) map.isBuildingsEnabled = buildings
+                    if (indoor != null) map.isIndoorEnabled = indoor
+                    if (tiltGestures != null) map.uiSettings.isTiltGesturesEnabled = tiltGestures
+                    if (rotateGestures != null) map.uiSettings.isRotateGesturesEnabled = rotateGestures
                     result.success(true)
                 } else {
                     result.success(false)

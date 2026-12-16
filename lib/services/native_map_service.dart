@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/services/runtime_device_profiler.dart';
+import '../core/utils/async_queues.dart';
+import '../core/utils/geohash_util.dart';
 import '../core/utils/lru_memoizer.dart';
 import 'android_map_poi_service.dart';
 import 'coordinate_parser.dart';
@@ -617,19 +619,150 @@ class NativeMapController {
     }
   }
 
-  /// 3D navigation perspective follow camera.
+  final ConflatedTaskSlot<
+      ({
+        LatLng target,
+        double bearing,
+        double zoom,
+        double tilt,
+        double? bottomPadding,
+      }),
+      bool> _followCameraSlot = ConflatedTaskSlot();
+
+  LatLng? _lastFollowTarget;
+  double? _lastFollowBearing;
+  double? _lastFollowZoom;
+  double? _lastFollowTilt;
+  double? _lastFollowBottomPadding;
+
+  /// Returns adaptive 3D camera, building, gesture, and polyline vertex budgets
+  /// for the active [DevicePerformanceTier].
+  static ({
+    double tilt,
+    bool buildingsEnabled,
+    bool indoorEnabled,
+    bool tiltGesturesEnabled,
+    bool rotateGesturesEnabled,
+    int maxPolylinePoints,
+  }) navigationCameraConfig(DevicePerformanceTier tier) {
+    return switch (tier) {
+      DevicePerformanceTier.ultra => (
+          tilt: 48.0,
+          buildingsEnabled: true,
+          indoorEnabled: true,
+          tiltGesturesEnabled: true,
+          rotateGesturesEnabled: true,
+          maxPolylinePoints: 400,
+        ),
+      DevicePerformanceTier.balanced => (
+          tilt: 35.0,
+          buildingsEnabled: false,
+          indoorEnabled: true,
+          tiltGesturesEnabled: true,
+          rotateGesturesEnabled: true,
+          maxPolylinePoints: 200,
+        ),
+      DevicePerformanceTier.survival => (
+          tilt: 0.0,
+          buildingsEnabled: false,
+          indoorEnabled: false,
+          tiltGesturesEnabled: false,
+          rotateGesturesEnabled: false,
+          maxPolylinePoints: 100,
+        ),
+    };
+  }
+
+  static double _shortestBearingDeltaDeg(double a, double b) {
+    return (((b - a + 540.0) % 360.0) - 180.0).abs();
+  }
+
+  /// Applies runtime 3D building, indoor, and gesture settings for the active
+  /// [RuntimeDeviceProfiler] tier.
+  Future<bool> applyNavigationTierConfig([DevicePerformanceTier? tierOverride]) async {
+    final cfg = navigationCameraConfig(tierOverride ?? RuntimeDeviceProfiler.instance.tier);
+    try {
+      final res = await _channel.invokeMethod<bool>('setMapConfig', {
+        'buildingsEnabled': cfg.buildingsEnabled,
+        'indoorEnabled': cfg.indoorEnabled,
+        'tiltGesturesEnabled': cfg.tiltGesturesEnabled,
+        'rotateGesturesEnabled': cfg.rotateGesturesEnabled,
+      });
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 3D navigation perspective follow camera with movement/bearing deadband
+  /// (`< 3.0 m` AND `< 4.0°`) and single-slot conflation so rapid GPS ticks never
+  /// flood or cancel in-flight MethodChannel animations.
   Future<bool> followNavigation({
     required LatLng target,
     required double bearing,
     double zoom = 17.5,
-    double tilt = 48.0,
-  }) {
-    return animateCamera(CameraPosition(
-      target: target,
-      zoom: zoom,
-      bearing: bearing,
-      tilt: tilt,
-    ));
+    double? tilt,
+    double? bottomPadding,
+    int durationMs = 280,
+  }) async {
+    final effectiveTilt =
+        tilt ?? navigationCameraConfig(RuntimeDeviceProfiler.instance.tier).tilt;
+
+    final prevTarget = _lastFollowTarget;
+    final prevBearing = _lastFollowBearing;
+    if (prevTarget != null && prevBearing != null) {
+      final movedMeters = GeohashUtil.distanceKm(
+            prevTarget.latitude,
+            prevTarget.longitude,
+            target.latitude,
+            target.longitude,
+          ) *
+          1000.0;
+      final bearingDelta = _shortestBearingDeltaDeg(prevBearing, bearing);
+      final sameZoom = _lastFollowZoom == zoom;
+      final sameTilt = _lastFollowTilt == effectiveTilt;
+      final samePad = _lastFollowBottomPadding == bottomPadding;
+      if (movedMeters < 3.0 && bearingDelta < 4.0 && sameZoom && sameTilt && samePad) {
+        return false;
+      }
+    }
+
+    try {
+      return await _followCameraSlot.submit(
+        (
+          target: target,
+          bearing: bearing,
+          zoom: zoom,
+          tilt: effectiveTilt,
+          bottomPadding: bottomPadding,
+        ),
+        (pose) async {
+          _lastFollowTarget = pose.target;
+          _lastFollowBearing = pose.bearing;
+          _lastFollowZoom = pose.zoom;
+          _lastFollowTilt = pose.tilt;
+          _lastFollowBottomPadding = pose.bottomPadding;
+
+          final args = <String, dynamic>{
+            'latitude': pose.target.latitude,
+            'longitude': pose.target.longitude,
+            'zoom': pose.zoom,
+            'tilt': pose.tilt,
+            'bearing': pose.bearing,
+            'durationMs': durationMs,
+            if (pose.bottomPadding != null)
+              'paddingBottom': pose.bottomPadding!.round(),
+          };
+          final res = await _channel.invokeMethod<bool>('animateCamera', args);
+          return res ?? false;
+        },
+      );
+    } on ConflatedSupersededException {
+      return false;
+    } catch (e) {
+      debugPrint('[NativeMapController] followNavigation failed: $e');
+      return false;
+    }
   }
 
   Future<void> moveCamera(dynamic update) => animateCamera(update);
@@ -792,6 +925,33 @@ class PolylineSimplifier {
       return Future.value(decimate(points, maxPoints));
     }
     return compute(_decimatePolylineIsolate, (points: points, maxPoints: maxPoints));
+  }
+
+  /// Culls far off-screen polyline vertices outside a bounding box around
+  /// [center] for long intercity routes (> 50 km) before running decimation.
+  static List<LatLng> cullToViewport(
+    List<LatLng> points, {
+    required LatLng center,
+    double radiusDeg = 0.25,
+  }) {
+    if (points.length < 40) return points;
+    final minLat = center.latitude - radiusDeg;
+    final maxLat = center.latitude + radiusDeg;
+    final minLng = center.longitude - radiusDeg;
+    final maxLng = center.longitude + radiusDeg;
+
+    final out = <LatLng>[points.first];
+    for (int i = 1; i < points.length - 1; i++) {
+      final p = points[i];
+      if (p.latitude >= minLat &&
+          p.latitude <= maxLat &&
+          p.longitude >= minLng &&
+          p.longitude <= maxLng) {
+        out.add(p);
+      }
+    }
+    out.add(points.last);
+    return out.length >= 2 ? out : points;
   }
 
   /// Simplifies a polyline to at most [maxPoints] vertices using Douglas-Peucker

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/navigation_math.dart';
 import '../../services/map_service.dart';
 import '../../services/native_map_service.dart';
 import '../../services/native/native_audio_service.dart';
@@ -72,6 +73,9 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
 
   bool _isVoiceMuted = false;
   int _currentStepIndex = 0;
+  final MonotonicStepCursor _stepCursor = MonotonicStepCursor();
+  List<LatLng>? _indexedPolyline;
+  SpatialPolylineIndex? _spatialIndex;
   final Map<int, Set<int>> _spokenMilestones = {};
   int _consecutiveOffRouteUpdates = 0;
   bool _isOffRoute = false;
@@ -81,6 +85,9 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.activeRoute?.id != widget.activeRoute?.id) {
       _currentStepIndex = 0;
+      _stepCursor.reset();
+      _indexedPolyline = null;
+      _spatialIndex = null;
       _spokenMilestones.clear();
       _consecutiveOffRouteUpdates = 0;
       _isOffRoute = false;
@@ -101,22 +108,20 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
     final route = widget.activeRoute;
     if (route == null) return;
 
-    // 1. Auto-advance step when within 30m of current step endpoint
+    // 1. Auto-advance step monotonically (O(1) bounded window [idx..idx+2])
     if (route.steps.isNotEmpty) {
-      if (_currentStepIndex >= route.steps.length) {
-        _currentStepIndex = route.steps.length - 1;
-      }
-      while (_currentStepIndex < route.steps.length - 1) {
-        final step = route.steps[_currentStepIndex];
-        final endTarget = step.endLocation ??
-            (step.stepPoints.isNotEmpty ? step.stepPoints.last : null);
-        if (endTarget != null &&
-            _distanceMeters(widget.currentVehicleLocation, endTarget) <= 30.0) {
-          _currentStepIndex++;
-        } else {
-          break;
-        }
-      }
+      final stepEnds = route.steps
+          .map((s) =>
+              s.endLocation ??
+              (s.stepPoints.isNotEmpty
+                  ? s.stepPoints.last
+                  : widget.currentVehicleLocation))
+          .toList(growable: false);
+      _currentStepIndex = _stepCursor.advance(
+        widget.currentVehicleLocation,
+        stepEnds,
+        arrivalThresholdMeters: 30.0,
+      );
     }
 
     // 2. Off-route check (> 55m from polyline for 2 consecutive updates)
@@ -129,6 +134,12 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
         _consecutiveOffRouteUpdates++;
         if (_consecutiveOffRouteUpdates >= 2 && !_isOffRoute) {
           _isOffRoute = true;
+          if (!_isVoiceMuted) {
+            _audioService.enqueueVoicePrompt(
+              text: 'Off route. Recalculating.',
+              priority: VoicePromptPriority.high,
+            );
+          }
           widget.onOffRoute?.call();
           if (!fromInit && mounted) setState(() {});
         }
@@ -824,18 +835,25 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
     if (milestone != null) {
       spoken.add(milestone);
       final spokenDist = MapService.formatSpokenDistance(dist);
-      final prefix = milestone <= 30 ? 'In $spokenDist' : 'In $spokenDist';
-      _audioService.speak('$prefix, ${info.step!.primaryAction}');
+      _audioService.enqueueVoicePrompt(
+        text: 'In $spokenDist, ${info.step!.primaryAction}',
+        priority: dist <= 40
+            ? VoicePromptPriority.high
+            : VoicePromptPriority.normal,
+      );
     }
   }
 
   double _minDistanceToPolylineMeters(LatLng p, List<LatLng> polyline) {
-    double minDist = double.infinity;
-    for (final pt in polyline) {
-      final d = _distanceMeters(p, pt);
-      if (d < minDist) minDist = d;
+    if (polyline.length > 80 && !identical(_indexedPolyline, polyline)) {
+      _indexedPolyline = polyline;
+      _spatialIndex = SpatialPolylineIndex(polyline);
     }
-    return minDist;
+    return distanceToPolylineMeters(
+      p,
+      polyline,
+      spatialIndex: polyline.length > 80 ? _spatialIndex : null,
+    );
   }
 
   _TrafficStatus _getTrafficStatus(RouteOption? route) {

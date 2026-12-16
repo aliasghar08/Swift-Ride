@@ -11,6 +11,7 @@ import '../core/constants/app_constants.dart';
 import '../core/utils/async_queues.dart';
 import '../core/utils/distance_calculator.dart';
 import '../core/utils/geohash_util.dart';
+import '../core/utils/lru_memoizer.dart';
 import 'coordinate_parser.dart';
 import 'polyline_service.dart';
 
@@ -71,6 +72,9 @@ class TrafficInterval {
         .toList();
   }
 
+  static final LruMemoizer<Object, List<({List<LatLng> points, TrafficInterval? interval})>>
+      _segmentCache = LruMemoizer(maxEntries: 24);
+
   static List<({List<LatLng> points, TrafficInterval? interval})> segment(
     List<LatLng> points,
     List<TrafficInterval> intervals,
@@ -80,24 +84,39 @@ class TrafficInterval {
       return [(points: points, interval: null)];
     }
 
-    final ordered = [...intervals]
-      ..sort((a, b) => a.startIndex.compareTo(b.startIndex));
-    final segments = <({List<LatLng> points, TrafficInterval? interval})>[];
-    final lastIndex = points.length - 1;
+    final trafficSignature = Object.hashAll(
+      intervals.map((iv) => Object.hash(iv.startIndex, iv.endIndex, iv.speed)),
+    );
+    final memoKey = (
+      points.length,
+      points.first.latitude,
+      points.first.longitude,
+      points.last.latitude,
+      points.last.longitude,
+      intervals.length,
+      trafficSignature,
+    );
 
-    for (var i = 0; i < ordered.length; i++) {
-      final interval = ordered[i];
-      final start = interval.startIndex.clamp(0, lastIndex);
-      final end = (interval.endIndex ?? lastIndex).clamp(0, lastIndex);
-      if (end <= start) continue;
+    return _segmentCache.getOrCompute(memoKey, () {
+      final ordered = [...intervals]
+        ..sort((a, b) => a.startIndex.compareTo(b.startIndex));
+      final segments = <({List<LatLng> points, TrafficInterval? interval})>[];
+      final lastIndex = points.length - 1;
 
-      segments.add((
-        points: points.sublist(start, end + 1),
-        interval: interval,
-      ));
-    }
+      for (var i = 0; i < ordered.length; i++) {
+        final interval = ordered[i];
+        final start = interval.startIndex.clamp(0, lastIndex);
+        final end = (interval.endIndex ?? lastIndex).clamp(0, lastIndex);
+        if (end <= start) continue;
 
-    return segments.isEmpty ? [(points: points, interval: null)] : segments;
+        segments.add((
+          points: points.sublist(start, end + 1),
+          interval: interval,
+        ));
+      }
+
+      return segments.isEmpty ? [(points: points, interval: null)] : segments;
+    });
   }
 }
 

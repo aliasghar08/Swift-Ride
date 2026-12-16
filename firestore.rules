@@ -271,7 +271,11 @@ service cloud.firestore {
         (!('savedPlaces' in data) ||
           (data.savedPlaces is list && data.savedPlaces.size() <= 10)) &&
         (!('favoriteDriverIds' in data) ||
-          (data.favoriteDriverIds is list && data.favoriteDriverIds.size() <= 20));
+          (data.favoriteDriverIds is list && data.favoriteDriverIds.size() <= 20)) &&
+        (!('raastId' in data) || data.raastId == null || (data.raastId is string && data.raastId.size() <= 64)) &&
+        (!('jazzCashNumber' in data) || data.jazzCashNumber == null || (data.jazzCashNumber is string && data.jazzCashNumber.size() <= 30)) &&
+        (!('easyPaisaNumber' in data) || data.easyPaisaNumber == null || (data.easyPaisaNumber is string && data.easyPaisaNumber.size() <= 30)) &&
+        (!('walletHandles' in data) || data.walletHandles == null || data.walletHandles is map);
     }
 
     // Driver Validators

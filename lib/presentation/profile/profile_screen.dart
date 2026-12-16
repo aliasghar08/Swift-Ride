@@ -7,6 +7,7 @@ import '../../core/theme/design_tokens.dart';
 import '../../domain/models/user_role.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/driver_provider.dart';
+import '../../providers/location_provider.dart';
 import '../../services/driver_khata_service.dart';
 import '../../services/native/native_media_service.dart';
 import '../driver/driver_verification_screen.dart';
@@ -23,6 +24,9 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   final _nameCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
+  final _raastCtrl = TextEditingController();
+  final _jazzCashCtrl = TextEditingController();
+  final _easyPaisaCtrl = TextEditingController();
   bool _savingProfile = false;
   bool _deletingAccount = false;
 
@@ -34,6 +38,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final auth = CustomChangeNotifierProvider.of<AuthProvider>(context);
       _nameCtrl.text = auth.currentUser.fullName;
       _emailCtrl.text = auth.currentUser.email ?? '';
+      _raastCtrl.text = auth.currentUser.raastId ?? '';
+      _jazzCashCtrl.text = auth.currentUser.jazzCashNumber ?? '';
+      _easyPaisaCtrl.text = auth.currentUser.easyPaisaNumber ?? '';
     });
   }
 
@@ -41,6 +48,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void dispose() {
     _nameCtrl.dispose();
     _emailCtrl.dispose();
+    _raastCtrl.dispose();
+    _jazzCashCtrl.dispose();
+    _easyPaisaCtrl.dispose();
     super.dispose();
   }
 
@@ -126,6 +136,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       await auth.updateUserProfile(
         fullName: _nameCtrl.text,
         email: _emailCtrl.text,
+        raastId: _raastCtrl.text,
+        jazzCashNumber: _jazzCashCtrl.text,
+        easyPaisaNumber: _easyPaisaCtrl.text,
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -444,6 +457,48 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => DriverKhataSheet.show(context),
                   ),
+                  if ((CustomChangeNotifierProvider.maybeOf<LocationProvider>(
+                              context)
+                          ?.activeRegion
+                          .supportsPakistaniWallets ??
+                      true)) ...[
+                    const Divider(height: 1),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Column(
+                        children: [
+                          TextField(
+                            controller: _raastCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Raast ID / IBAN (Optional)',
+                              hintText: 'PKXX XXXX XXXX XXXX',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _jazzCashCtrl,
+                            keyboardType: TextInputType.phone,
+                            decoration: const InputDecoration(
+                              labelText: 'JazzCash Number (Optional)',
+                              hintText: '03XX XXXXXXX',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _easyPaisaCtrl,
+                            keyboardType: TextInputType.phone,
+                            decoration: const InputDecoration(
+                              labelText: 'EasyPaisa Number (Optional)',
+                              hintText: '03XX XXXXXXX',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ],
             ),

@@ -33,7 +33,7 @@ export function partitionPriorityFavoriteDrivers(
 export const onRideCreated = onDocumentCreated(
   {
     document: `${APP_CONSTANTS.COLLECTIONS.RIDES}/{rideId}`,
-    region: APP_CONSTANTS.REGION,
+    region: 'asia-south1',
     memory: '512MiB',
     timeoutSeconds: 300,
   },

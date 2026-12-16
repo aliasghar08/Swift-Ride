@@ -751,6 +751,9 @@ class AuthProvider extends ChangeNotifier {
     String? photoUrl,
     bool clearPhotoUrl = false,
     UserRole? role,
+    String? raastId,
+    String? jazzCashNumber,
+    String? easyPaisaNumber,
   }) async {
     final nextName = (fullName != null && fullName.trim().isNotEmpty)
         ? fullName.trim()
@@ -763,8 +766,17 @@ class AuthProvider extends ChangeNotifier {
         : _currentUser.email;
     final nextRole = role ?? _currentUser.role;
     final nextPhoto = clearPhotoUrl ? null : (photoUrl ?? _currentUser.photoUrl);
+    final nextRaast = raastId != null
+        ? (raastId.trim().isEmpty ? null : raastId.trim())
+        : _currentUser.raastId;
+    final nextJazzCash = jazzCashNumber != null
+        ? (jazzCashNumber.trim().isEmpty ? null : jazzCashNumber.trim())
+        : _currentUser.jazzCashNumber;
+    final nextEasyPaisa = easyPaisaNumber != null
+        ? (easyPaisaNumber.trim().isEmpty ? null : easyPaisaNumber.trim())
+        : _currentUser.easyPaisaNumber;
 
-    _currentUser = AppUser(
+    _currentUser = _currentUser.copyWith(
       id: _currentUser.id.isNotEmpty
           ? _currentUser.id
           : 'user_${nextPhone.replaceAll(RegExp(r'\D'), '')}',
@@ -772,14 +784,11 @@ class AuthProvider extends ChangeNotifier {
       phone: nextPhone,
       email: nextEmail,
       role: nextRole,
-      rating: _currentUser.rating,
-      totalRides: _currentUser.totalRides,
       photoUrl: nextPhoto,
-      gender: _currentUser.gender,
-      isGenderVerified: _currentUser.isGenderVerified,
-      fcmTokens: _currentUser.fcmTokens,
-      trustedContacts: _currentUser.trustedContacts,
-      createdAt: _currentUser.createdAt,
+      clearPhotoUrl: clearPhotoUrl,
+      raastId: nextRaast,
+      jazzCashNumber: nextJazzCash,
+      easyPaisaNumber: nextEasyPaisa,
     );
     if (role != null) {
       _activeRole = role;

@@ -6,7 +6,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 export const onPaymentCreated = onDocumentCreated(
   {
     document: `${APP_CONSTANTS.COLLECTIONS.PAYMENTS}/{paymentId}`,
-    region: APP_CONSTANTS.REGION,
+    region: 'asia-south1',
   },
   async (event) => {
     const data = event.data?.data();
@@ -25,7 +25,7 @@ export const onPaymentCreated = onDocumentCreated(
 export const onDriverDocUploaded = onDocumentCreated(
   {
     document: `${APP_CONSTANTS.COLLECTIONS.DRIVERS}/{driverId}/documents/{docId}`,
-    region: APP_CONSTANTS.REGION,
+    region: 'asia-south1',
   },
   async (event) => {
     const driverId = event.params.driverId;

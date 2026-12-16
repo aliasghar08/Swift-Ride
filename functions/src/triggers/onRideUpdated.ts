@@ -8,7 +8,7 @@ import { processDriverTripCompletionRewards } from '../modules/drivers/referrals
 export const onRideUpdated = onDocumentUpdated(
   {
     document: `${APP_CONSTANTS.COLLECTIONS.RIDES}/{rideId}`,
-    region: APP_CONSTANTS.REGION,
+    region: 'asia-south1',
   },
   async (event) => {
     const before = event.data?.before.data();

@@ -6,7 +6,7 @@ import { APP_CONSTANTS } from '../config/constants';
 export const onChatMessageCreated = onDocumentCreated(
   {
     document: `${APP_CONSTANTS.COLLECTIONS.RIDES}/{rideId}/messages/{messageId}`,
-    region: APP_CONSTANTS.REGION,
+    region: 'asia-south1',
   },
   async (event) => {
     const snap = event.data;

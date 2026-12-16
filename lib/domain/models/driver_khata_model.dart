@@ -21,6 +21,8 @@ class DriverDailyKhata {
     this.platformFeeRate = 0.02,
   });
 
+  double get totalDigitalCollected => digitalEarningsPkr;
+
   double get totalGrossEarnings => totalGrossCashCollected + digitalEarningsPkr;
 
   /// Platform commission deduction (0% if fee waiver active, else 2%).
@@ -81,6 +83,7 @@ class DriverDailyKhata {
       'completedTrips': completedTrips,
       'totalGrossCashCollected': totalGrossCashCollected,
       'digitalEarningsPkr': digitalEarningsPkr,
+      'totalDigitalCollected': digitalEarningsPkr,
       'totalFuelExpense': totalFuelExpense,
       'totalMaintenanceReserve': totalMaintenanceReserve,
       'netCashProfit': netCashProfit,
@@ -97,7 +100,9 @@ class DriverDailyKhata {
       totalGrossCashCollected:
           (map['totalGrossCashCollected'] as num?)?.toDouble() ?? 0.0,
       digitalEarningsPkr:
-          (map['digitalEarningsPkr'] as num?)?.toDouble() ?? 0.0,
+          ((map['digitalEarningsPkr'] ?? map['totalDigitalCollected']) as num?)
+                  ?.toDouble() ??
+              0.0,
       totalFuelExpense: (map['totalFuelExpense'] as num?)?.toDouble() ?? 0.0,
       totalMaintenanceReserve:
           (map['totalMaintenanceReserve'] as num?)?.toDouble() ?? 0.0,

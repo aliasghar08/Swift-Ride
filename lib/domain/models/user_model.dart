@@ -33,6 +33,11 @@ class AppUser {
   /// Preserves driver capability when a dual-role user switches back to passenger mode.
   final bool hasBeenOnlineAsDriver;
 
+  /// Optional Pakistani digital payout handles (Raast ID, JazzCash, EasyPaisa).
+  final String? raastId;
+  final String? jazzCashNumber;
+  final String? easyPaisaNumber;
+
   const AppUser({
     required this.id,
     this.phone = '',
@@ -50,6 +55,9 @@ class AppUser {
     this.gender,
     this.isGenderVerified = false,
     this.hasBeenOnlineAsDriver = false,
+    this.raastId,
+    this.jazzCashNumber,
+    this.easyPaisaNumber,
   });
 
   /// An empty signed-out user.
@@ -119,11 +127,15 @@ class AppUser {
     List<String>? trustedContacts,
     DateTime? createdAt,
     String? photoUrl,
+    bool clearPhotoUrl = false,
     String? authProvider,
     List<String>? linkedProviders,
     String? gender,
     bool? isGenderVerified,
     bool? hasBeenOnlineAsDriver,
+    String? raastId,
+    String? jazzCashNumber,
+    String? easyPaisaNumber,
   }) {
     return AppUser(
       id: id ?? this.id,
@@ -136,12 +148,15 @@ class AppUser {
       fcmTokens: fcmTokens ?? this.fcmTokens,
       trustedContacts: trustedContacts ?? this.trustedContacts,
       createdAt: createdAt ?? this.createdAt,
-      photoUrl: photoUrl ?? this.photoUrl,
+      photoUrl: clearPhotoUrl ? null : (photoUrl ?? this.photoUrl),
       authProvider: authProvider ?? this.authProvider,
       linkedProviders: linkedProviders ?? this.linkedProviders,
       gender: gender ?? this.gender,
       isGenderVerified: isGenderVerified ?? this.isGenderVerified,
       hasBeenOnlineAsDriver: hasBeenOnlineAsDriver ?? this.hasBeenOnlineAsDriver,
+      raastId: raastId ?? this.raastId,
+      jazzCashNumber: jazzCashNumber ?? this.jazzCashNumber,
+      easyPaisaNumber: easyPaisaNumber ?? this.easyPaisaNumber,
     );
   }
 
@@ -163,6 +178,11 @@ class AppUser {
       if (gender != null) 'gender': gender,
       'isGenderVerified': isGenderVerified,
       'hasBeenOnlineAsDriver': hasBeenOnlineAsDriver,
+      if (raastId != null && raastId!.isNotEmpty) 'raastId': raastId,
+      if (jazzCashNumber != null && jazzCashNumber!.isNotEmpty)
+        'jazzCashNumber': jazzCashNumber,
+      if (easyPaisaNumber != null && easyPaisaNumber!.isNotEmpty)
+        'easyPaisaNumber': easyPaisaNumber,
     };
   }
 
@@ -192,6 +212,9 @@ class AppUser {
       gender: map['gender'] as String?,
       isGenderVerified: map['isGenderVerified'] == true,
       hasBeenOnlineAsDriver: map['hasBeenOnlineAsDriver'] == true,
+      raastId: map['raastId']?.toString(),
+      jazzCashNumber: map['jazzCashNumber']?.toString(),
+      easyPaisaNumber: map['easyPaisaNumber']?.toString(),
     );
   }
 }

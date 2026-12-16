@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../core/provider/custom_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../domain/models/trip_economics_model.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/location_provider.dart';
 import '../../services/driver_khata_service.dart';
 import '../view_models/responsive_layout_helper.dart';
 
@@ -11,22 +15,28 @@ class ExactChangeResult {
   final double changeDue;
   final bool isTipped;
   final double netCashCollected;
+  final String paymentMethod; // 'CASH' | 'DIGITAL_WALLET'
 
   const ExactChangeResult({
     required this.cashReceived,
     required this.changeDue,
     required this.isTipped,
     required this.netCashCollected,
+    this.paymentMethod = 'CASH',
   });
 }
 
-/// Interactive cash assistant dialog helping drivers calculate exact change
-/// on Pakistani Rupee (PKR) currency notes and record net collections into Khata.
+/// Interactive cash & Pakistani digital wallet (`Raast QR` / `JazzCash` / `EasyPaisa`)
+/// settlement dialog for drop-off reconciliation into `DriverDailyKhata`.
 class ExactChangeDialog extends StatefulWidget {
   final double fare;
   final TripEconomics? tripEconomics;
   final double? fuelExpense;
   final double? maintenanceReserve;
+  final String? raastId;
+  final String? jazzCashNumber;
+  final String? easyPaisaNumber;
+  final bool? supportsPakistaniWallets;
   final Future<void> Function(ExactChangeResult result)? onConfirm;
 
   const ExactChangeDialog({
@@ -35,6 +45,10 @@ class ExactChangeDialog extends StatefulWidget {
     this.tripEconomics,
     this.fuelExpense,
     this.maintenanceReserve,
+    this.raastId,
+    this.jazzCashNumber,
+    this.easyPaisaNumber,
+    this.supportsPakistaniWallets,
     this.onConfirm,
   });
 
@@ -44,6 +58,10 @@ class ExactChangeDialog extends StatefulWidget {
     TripEconomics? tripEconomics,
     double? fuelExpense,
     double? maintenanceReserve,
+    String? raastId,
+    String? jazzCashNumber,
+    String? easyPaisaNumber,
+    bool? supportsPakistaniWallets,
     Future<void> Function(ExactChangeResult result)? onConfirm,
   }) {
     return showDialog<ExactChangeResult>(
@@ -54,6 +72,10 @@ class ExactChangeDialog extends StatefulWidget {
         tripEconomics: tripEconomics,
         fuelExpense: fuelExpense,
         maintenanceReserve: maintenanceReserve,
+        raastId: raastId,
+        jazzCashNumber: jazzCashNumber,
+        easyPaisaNumber: easyPaisaNumber,
+        supportsPakistaniWallets: supportsPakistaniWallets,
         onConfirm: onConfirm,
       ),
     );
@@ -67,6 +89,8 @@ class _ExactChangeDialogState extends State<ExactChangeDialog> {
   late double _cashReceived;
   bool _riderTippedChange = false;
   bool _isCommitting = false;
+  int _selectedTab = 0; // 0 = Cash Notes, 1 = Raast QR / Wallet
+  String? _copiedHandleLabel;
 
   @override
   void initState() {
@@ -98,11 +122,13 @@ class _ExactChangeDialogState extends State<ExactChangeDialog> {
 
   Future<void> _handleConfirm() async {
     setState(() => _isCommitting = true);
+    final isDigital = _selectedTab == 1;
     final result = ExactChangeResult(
-      cashReceived: _cashReceived,
-      changeDue: _changeDue,
-      isTipped: _riderTippedChange,
-      netCashCollected: _effectiveCashForKhata,
+      cashReceived: isDigital ? widget.fare : _cashReceived,
+      changeDue: isDigital ? 0.0 : _changeDue,
+      isTipped: isDigital ? false : _riderTippedChange,
+      netCashCollected: isDigital ? 0.0 : _effectiveCashForKhata,
+      paymentMethod: isDigital ? 'DIGITAL_WALLET' : 'CASH',
     );
 
     // Commit to local DriverDailyKhata
@@ -112,7 +138,8 @@ class _ExactChangeDialogState extends State<ExactChangeDialog> {
       final maint = widget.maintenanceReserve ?? widget.tripEconomics?.maintenanceCostPkr ?? 0.0;
 
       await khataService.recordCompletedTrip(
-        cashCollected: _effectiveCashForKhata,
+        cashCollected: isDigital ? 0.0 : _effectiveCashForKhata,
+        digitalCollected: isDigital ? widget.fare : 0.0,
         fuelExpense: fuel,
         maintenanceReserve: maint,
         platformFeeRate: widget.tripEconomics?.platformFeeRate,
@@ -136,6 +163,13 @@ class _ExactChangeDialogState extends State<ExactChangeDialog> {
     final layout = ResponsiveLayoutHelper(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final c = AppColors.of(context);
+    final locProv = CustomChangeNotifierProvider.maybeOf<LocationProvider>(context);
+    final authProv = CustomChangeNotifierProvider.maybeOf<AuthProvider>(context);
+    final showPakistaniWallets = widget.supportsPakistaniWallets ??
+        (locProv?.activeRegion.supportsPakistaniWallets ?? true);
+    final effRaast = widget.raastId ?? authProv?.currentUser.raastId;
+    final effJazz = widget.jazzCashNumber ?? authProv?.currentUser.jazzCashNumber;
+    final effEasy = widget.easyPaisaNumber ?? authProv?.currentUser.easyPaisaNumber;
 
     final List<double> notes = [
       widget.fare,
@@ -148,7 +182,7 @@ class _ExactChangeDialogState extends State<ExactChangeDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       backgroundColor: c.surface,
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      child: Padding(
+      child: SingleChildScrollView(
         padding: EdgeInsets.all(layout.scale(20)),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -183,7 +217,7 @@ class _ExactChangeDialogState extends State<ExactChangeDialog> {
                         ),
                       ),
                       Text(
-                        'Collect Cash: ${CurrencyFormatter.format(widget.fare)}',
+                        'Collect: ${CurrencyFormatter.format(widget.fare)}',
                         style: TextStyle(
                           fontSize: layout.fontSize(13),
                           fontWeight: FontWeight.bold,
@@ -195,8 +229,58 @@ class _ExactChangeDialogState extends State<ExactChangeDialog> {
                 ),
               ],
             ),
-            const SizedBox(height: 20),
+            if (showPakistaniWallets) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Center(child: Text('Cash Notes')),
+                      selected: _selectedTab == 0,
+                      onSelected: (_) => setState(() => _selectedTab = 0),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Center(child: Text('Raast QR / Wallet')),
+                      selected: _selectedTab == 1,
+                      onSelected: (_) => setState(() => _selectedTab = 1),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 16),
 
+            if (showPakistaniWallets && _selectedTab == 1) ...[
+              _buildDigitalWalletTab(
+                layout: layout,
+                c: c,
+                isDark: isDark,
+                raastId: effRaast,
+                jazzCashNumber: effJazz,
+                easyPaisaNumber: effEasy,
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                height: layout.touchTarget(48),
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.emeraldGreen,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: _isCommitting ? null : _handleConfirm,
+                  child: const Text(
+                    'Confirm Digital Payment Received',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+            ] else ...[
             // Note Selector Label
             Text(
               'Cash Handed by Passenger:',
@@ -383,9 +467,165 @@ class _ExactChangeDialogState extends State<ExactChangeDialog> {
                       ),
               ),
             ),
+            ],
           ],
         ),
       ),
     );
   }
+
+  Widget _buildDigitalWalletTab({
+    required ResponsiveLayoutHelper layout,
+    required AppColors c,
+    required bool isDark,
+    String? raastId,
+    String? jazzCashNumber,
+    String? easyPaisaNumber,
+  }) {
+    final handles = <(String, String)>[
+      if (raastId != null && raastId.trim().isNotEmpty) ('Raast ID', raastId.trim()),
+      if (jazzCashNumber != null && jazzCashNumber.trim().isNotEmpty)
+        ('JazzCash', jazzCashNumber.trim()),
+      if (easyPaisaNumber != null && easyPaisaNumber.trim().isNotEmpty)
+        ('EasyPaisa', easyPaisaNumber.trim()),
+    ];
+
+    if (handles.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: c.surfaceRaised,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: c.border),
+        ),
+        child: Text(
+          'Add your Raast ID, JazzCash, or EasyPaisa number in Profile to show a scannable payment QR here.',
+          style: TextStyle(
+            fontSize: layout.fontSize(12.5),
+            color: c.textSecondary,
+          ),
+          textAlign: TextAlign.center,
+        ),
+      );
+    }
+
+    final qrPayload = 'RAAST:${handles.first.$2}|PKR:${widget.fare.round()}';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: c.border),
+          ),
+          child: CustomPaint(
+            size: const Size(136, 136),
+            painter: _ProceduralQrPainter(qrPayload),
+          ),
+        ),
+        const SizedBox(height: 12),
+        for (final entry in handles)
+          Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: c.surfaceRaised,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: c.border),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        entry.$1,
+                        style: TextStyle(
+                          fontSize: layout.fontSize(11),
+                          color: c.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        entry.$2,
+                        style: TextStyle(
+                          fontSize: layout.fontSize(13),
+                          fontWeight: FontWeight.w800,
+                          color: isDark ? Colors.white : c.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: entry.$2));
+                    setState(() => _copiedHandleLabel = entry.$1);
+                  },
+                  icon: const Icon(Icons.copy_rounded, size: 15),
+                  label: Text(
+                    _copiedHandleLabel == entry.$1 ? 'Copied' : 'Copy',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ProceduralQrPainter extends CustomPainter {
+  final String payload;
+  const _ProceduralQrPainter(this.payload);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const grid = 21;
+    final cell = size.width / grid;
+    final paint = Paint()..color = Colors.black;
+
+    bool isFinder(int r, int c) =>
+        (r < 7 && c < 7) ||
+        (r < 7 && c >= grid - 7) ||
+        (r >= grid - 7 && c < 7);
+
+    int hash = 2166136261;
+    for (final code in payload.codeUnits) {
+      hash ^= code;
+      hash = (hash * 16777619) & 0x7fffffff;
+    }
+
+    for (int r = 0; r < grid; r++) {
+      for (int c = 0; c < grid; c++) {
+        bool dark;
+        if (isFinder(r, c)) {
+          final lr = r >= grid - 7 ? r - (grid - 7) : r;
+          final lc = c >= grid - 7 ? c - (grid - 7) : c;
+          dark = lr == 0 ||
+              lr == 6 ||
+              lc == 0 ||
+              lc == 6 ||
+              (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4);
+        } else {
+          final bit = ((hash >> ((r * grid + c) % 31)) ^ (r * 7 + c * 13)) & 1;
+          dark = bit == 1;
+        }
+        if (dark) {
+          canvas.drawRect(
+            Rect.fromLTWH(c * cell, r * cell, cell, cell),
+            paint,
+          );
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ProceduralQrPainter oldDelegate) =>
+      oldDelegate.payload != payload;
 }

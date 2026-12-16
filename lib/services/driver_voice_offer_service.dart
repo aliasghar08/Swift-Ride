@@ -1,3 +1,4 @@
+import '../core/utils/async_queues.dart';
 import '../domain/models/ride_model.dart';
 import 'native/native_audio_service.dart';
 import 'native/native_storage_service.dart';
@@ -23,7 +24,8 @@ class DriverVoiceOfferService {
   bool _isTurnByTurnSpeaking = false;
   bool _isInPhoneCall = false;
   bool _isSpeakingOffer = false;
-  final Set<String> _announcedRideIds = <String>{};
+  final BoundedRingQueue<String> _announcedRideIds =
+      BoundedRingQueue<String>(capacity: 50);
 
   bool get isEnabled => _enabled;
   bool get isTurnByTurnSpeaking => _isTurnByTurnSpeaking;
@@ -66,16 +68,23 @@ class DriverVoiceOfferService {
     return (commaIdx > 0 ? trimmed.substring(0, commaIdx) : trimmed).trim();
   }
 
-  /// Formats a ride or cargo offer into concise Roman Urdu speech.
+  /// Formats a ride, shared pool, or cargo offer into concise Roman Urdu speech.
   static String formatRomanUrduOffer(
     RideModel ride, {
     required double netProfitPkr,
+    bool isSharedPool = false,
+    double detourKm = 0.0,
   }) {
     final pickupArea = _shortArea(ride.pickup.address);
     final dropoffArea = _shortArea(ride.dropoff.address);
     final fare = ride.offeredFare.round();
     final net = netProfitPkr.round();
     final distStr = ride.distanceKm.toStringAsFixed(1);
+
+    if (isSharedPool) {
+      final detourStr = detourKm.toStringAsFixed(1);
+      return 'Saath sawari: $pickupArea se $dropoffArea, izafi faasla $detourStr kilometer, izafi kamayi $fare rupay.';
+    }
 
     if (ride.isCargo && ride.cargoDetails != null) {
       final weightStr = ride.cargoDetails!.weightKg % 1 == 0
@@ -91,20 +100,33 @@ class DriverVoiceOfferService {
   Future<bool> announceOfferIfEligible(
     RideModel ride, {
     required double netProfitPkr,
+    bool isSharedPool = false,
+    double detourKm = 0.0,
   }) async {
     if (!_enabled || _isTurnByTurnSpeaking || _isInPhoneCall || _isSpeakingOffer) {
       return false;
     }
-    if (_announcedRideIds.contains(ride.id)) return false;
+    if (_announcedRideIds.toList().contains(ride.id)) return false;
 
-    _announcedRideIds.add(ride.id);
+    _announcedRideIds.enqueue(ride.id);
     _isSpeakingOffer = true;
-    final text = formatRomanUrduOffer(ride, netProfitPkr: netProfitPkr);
+    final text = formatRomanUrduOffer(
+      ride,
+      netProfitPkr: netProfitPkr,
+      isSharedPool: isSharedPool,
+      detourKm: detourKm,
+    );
     try {
       if (_speaker != null) {
         return await _speaker(text);
       }
-      return await _audio.speak(text);
+      await _audio.enqueueVoicePrompt(
+        text: text,
+        fallbackText: text,
+        locale: 'ur-PK',
+        priority: VoicePromptPriority.normal,
+      );
+      return true;
     } finally {
       _isSpeakingOffer = false;
     }

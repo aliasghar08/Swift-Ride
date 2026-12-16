@@ -15,6 +15,18 @@ import '../core/utils/lru_memoizer.dart';
 import 'coordinate_parser.dart';
 import 'polyline_service.dart';
 
+class CurbSnapSuggestion {
+  final LatLng snappedLocation;
+  final String roadOrGateName;
+  final double walkDistanceMeters;
+
+  const CurbSnapSuggestion({
+    required this.snappedLocation,
+    required this.roadOrGateName,
+    required this.walkDistanceMeters,
+  });
+}
+
 class ValidatedAddressResult {
   final String formattedAddress;
   final String granularity; // e.g. PREMISE, SUB_PREMISE
@@ -1965,6 +1977,52 @@ class MapService {
       client?.close();
     }
     return null;
+  }
+
+  static final LruMemoizer<(int, int), Future<CurbSnapSuggestion?>> _curbSnapCache =
+      LruMemoizer<(int, int), Future<CurbSnapSuggestion?>>(maxEntries: 64);
+
+  /// Suggests snapping an interior *gali*/campus pickup pin to the nearest
+  /// accessible motorable road or gate when `20 m <= walkDistance <= 120 m`.
+  Future<CurbSnapSuggestion?> suggestAccessiblePickup(
+    LatLng rawPin, {
+    Future<({double lat, double lng, String? roadName})?> Function(
+      double lat,
+      double lng,
+    )? roadResolver,
+  }) {
+    // Quantize to ~25m grid cells (4000 cells/deg)
+    final key = (
+      (rawPin.latitude * 4000.0).round(),
+      (rawPin.longitude * 4000.0).round(),
+    );
+    return _curbSnapCache.getOrCompute(key, () async {
+      final snapped = await (roadResolver ?? snapToNearestRoad)(
+        rawPin.latitude,
+        rawPin.longitude,
+      );
+      if (snapped == null) return null;
+
+      final walkMeters = GeohashUtil.distanceKm(
+            rawPin.latitude,
+            rawPin.longitude,
+            snapped.lat,
+            snapped.lng,
+          ) *
+          1000.0;
+      if (walkMeters < 20.0 || walkMeters > 120.0) {
+        return null;
+      }
+
+      return CurbSnapSuggestion(
+        snappedLocation: LatLng(snapped.lat, snapped.lng),
+        roadOrGateName:
+            (snapped.roadName != null && snapped.roadName!.trim().isNotEmpty)
+                ? snapped.roadName!.trim()
+                : 'Main Road',
+        walkDistanceMeters: walkMeters,
+      );
+    });
   }
 
   Future<String?> _fetchRoadNameFromPlaceId(String placeId) async {

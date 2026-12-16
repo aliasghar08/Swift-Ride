@@ -2880,9 +2880,13 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
         ? '${_viewModel.selectedRoute!.distanceKm.toStringAsFixed(1)} km • ${_viewModel.selectedRoute!.durationMin.toStringAsFixed(0)} min'
         : (_viewModel.dropoffLocation?.address ?? '');
 
-    return RepaintBoundary(
-      child: CollapsibleRouteSheet(
-        resetKey: 'fare_${_viewModel.dropoffLocation?.address ?? ''}',
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _buildCurbSnapBanner(layout),
+        RepaintBoundary(
+          child: CollapsibleRouteSheet(
+            resetKey: 'fare_${_viewModel.dropoffLocation?.address ?? ''}',
       initialExpanded: true,
       maxWidth: layout.maxCardWidth,
       horizontalPadding: layout.horizontalPadding,
@@ -3393,8 +3397,75 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                       ],
                     ),
                   ),
-                  );
-                }
+                ),
+              ],
+            );
+  }
+
+  Widget _buildCurbSnapBanner(ResponsiveLayoutHelper layout) {
+    final pickup = _viewModel.pickupLocation;
+    if (pickup == null) return const SizedBox.shrink();
+    return FutureBuilder<CurbSnapSuggestion?>(
+      future: MapService.instance.suggestAccessiblePickup(
+        LatLng(pickup.latitude, pickup.longitude),
+      ),
+      builder: (context, snapshot) {
+        final snap = snapshot.data;
+        if (snap == null) return const SizedBox.shrink();
+        return Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: layout.horizontalPadding,
+            vertical: 6,
+          ),
+          child: Material(
+            color: AppTheme.primaryBlue.withValues(alpha: 0.92),
+            borderRadius: BorderRadius.circular(14),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.directions_walk_rounded,
+                    color: Colors.white,
+                    size: 16,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Move pickup ${snap.walkDistanceMeters.round()}m to ${snap.roadOrGateName} for faster pickup',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      _viewModel.setPickup(
+                        LocationPoint.withGeotag(
+                          latitude: snap.snappedLocation.latitude,
+                          longitude: snap.snappedLocation.longitude,
+                          address: snap.roadOrGateName,
+                        ),
+                      );
+                    },
+                    child: const Text(
+                      'Apply',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   Widget _buildActiveRideSheet({
     required ResponsiveLayoutHelper layout,

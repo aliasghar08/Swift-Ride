@@ -49,12 +49,6 @@ class AdminProvider extends ChangeNotifier {
   /// True once real platform KPIs have been loaded from the backend.
   bool get hasServerStats => _serverKpis != null;
 
-  /// Verification audit logs now live exclusively on the standalone web portal
-  /// (`/verification-audit`); mobile Admin Dashboard no longer streams them.
-  void watchPendingDrivers() {
-    // Intentionally a no-op: verification audit logs are served on the web portal.
-  }
-
   /// Subscribes to user feedback reports and driver verification appeals.
   void watchFeedbackReports() {
     _feedbackSub ??= FeedbackService.instance.streamAllReports().listen(

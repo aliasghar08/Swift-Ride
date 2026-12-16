@@ -9,7 +9,6 @@ import '../../domain/models/ride_status.dart';
 import '../../providers/admin_provider.dart';
 import '../../providers/driver_provider.dart';
 import '../../providers/ride_provider.dart';
-import '../../services/native/native_launcher_service.dart';
 import '../common/glass_container.dart';
 import '../common/skeleton.dart';
 import '../common/staggered_animation.dart';
@@ -245,66 +244,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       ],
                     );
                   },
-                ),
-                SizedBox(height: layout.scale(20)),
-
-                // Web Verification Audit Portal Action Card
-                Card(
-                  elevation: 1,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  child: Padding(
-                    padding: EdgeInsets.all(layout.scale(16)),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(Icons.verified_user_outlined, color: AppTheme.primaryBlue),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Web Verification Audit Portal',
-                                style: TextStyle(
-                                  fontSize: layout.fontSize(15),
-                                  fontWeight: FontWeight.w700,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'AI and manual driver verification logs have moved to the dedicated admin web portal.',
-                          style: TextStyle(
-                            fontSize: layout.fontSize(12.5),
-                            color: c.textMuted,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton.icon(
-                            onPressed: () {
-                              NativeLauncherService().launchUrl(
-                                'https://swift-ride-5ab75.web.app/verification-audit',
-                              );
-                            },
-                            icon: const Icon(Icons.open_in_new, size: 18),
-                            label: const Text('Open Verification Audit Portal'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppTheme.primaryBlue,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                 ),
                 SizedBox(height: layout.scale(20)),
 

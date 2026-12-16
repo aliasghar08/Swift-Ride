@@ -78,6 +78,7 @@ export {
   generateWeeklyReports,
   cleanupStaleRides,
   persistLocations,
+  calibratePricingModel,
 } from './scheduled';
 
 // 9b. Analytics & Demand Heatmaps

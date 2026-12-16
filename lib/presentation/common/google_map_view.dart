@@ -29,6 +29,7 @@ class GoogleMapView extends StatelessWidget {
 
   /// Screen-reader description of what the map shows.
   final String? semanticsLabel;
+  final EdgeInsets mapPadding;
 
   const GoogleMapView({
     super.key,
@@ -50,6 +51,7 @@ class GoogleMapView extends StatelessWidget {
     this.onMapReady,
     this.onControllerCreated,
     this.semanticsLabel,
+    this.mapPadding = EdgeInsets.zero,
   });
 
   @override
@@ -73,6 +75,7 @@ class GoogleMapView extends StatelessWidget {
       onMapReady: onMapReady,
       onControllerCreated: onControllerCreated,
       semanticsLabel: semanticsLabel,
+      mapPadding: mapPadding,
     );
   }
 }

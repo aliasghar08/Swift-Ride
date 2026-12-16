@@ -79,6 +79,8 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
   bool _isFallbackPromptOpen = false;
   double _topHeaderHeight = 0.0;
   double _bottomSheetHeight = 0.0;
+  int _lastOfferCount = 0;
+  int _offerExpandNonce = 0;
   double _poiCardHeight = 0.0;
   double _pinningBarHeight = 0.0;
   final double _bottomAdHeight = 0.0;
@@ -1161,6 +1163,9 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   initialCenter: LatLng(locProv.latitude, locProv.longitude),
                   initialZoom: 15,
                   showCenterPin: false,
+                  mapPadding: EdgeInsets.only(
+                    bottom: _bottomSheetHeight > 0 ? _bottomSheetHeight + 16 : 0,
+                  ),
                   semanticsLabel: (_isPinningOnMap || _viewModel.isPinMode)
                       ? 'Map with a pin at the centre. Drag to choose a location.'
                       : (currentRide != null
@@ -3346,9 +3351,27 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
         ? 'PIN: ${ride.pin} • ${offers.length} offer(s)'
         : ride.dropoff.address;
 
+    if (ride.status == RideStatus.requested) {
+      if (offers.length > _lastOfferCount) {
+        _lastOfferCount = offers.length;
+        HapticFeedback.selectionClick();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            setState(() => _offerExpandNonce++);
+          }
+        });
+      } else if (offers.length < _lastOfferCount) {
+        _lastOfferCount = offers.length;
+      }
+    } else {
+      _lastOfferCount = 0;
+    }
+
     return CollapsibleRouteSheet(
-      resetKey: 'rider_active_${ride.id}_${ride.status.name}_${offers.isNotEmpty}',
-      initialExpanded: offers.isNotEmpty,
+      resetKey: 'rider_active_${ride.id}_${ride.status.name}',
+      initialExpanded: ride.status == RideStatus.requested || offers.isNotEmpty,
+      expandNonce: _offerExpandNonce,
+      dragUpCue: 'Drag up for ride details',
       maxWidth: layout.maxCardWidth,
       horizontalPadding: layout.horizontalPadding,
       compactTitle:
@@ -4158,11 +4181,11 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                       ),
                       TextButton(
                         onPressed: () async {
-                          await rideProv.boostActiveRideFare(30);
+                          await rideProv.boostActiveRideFare(20);
                           if (!context.mounted) return;
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
-                              content: Text('Offered fare boosted by +PKR 30!'),
+                              content: Text('Offered fare boosted by +PKR 20!'),
                               duration: Duration(seconds: 2),
                             ),
                           );
@@ -4170,7 +4193,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                         style: TextButton.styleFrom(
                           backgroundColor: AppTheme.accentCyan.withValues(alpha: 0.16),
                           foregroundColor: AppTheme.accentCyan,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
                           minimumSize: Size.zero,
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           shape: RoundedRectangleBorder(
@@ -4178,7 +4201,34 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                           ),
                         ),
                         child: const Text(
-                          '+PKR 30 Boost',
+                          '+Rs 20',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      TextButton(
+                        onPressed: () async {
+                          await rideProv.boostActiveRideFare(50);
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Offered fare boosted by +PKR 50!'),
+                              duration: Duration(seconds: 2),
+                            ),
+                          );
+                        },
+                        style: TextButton.styleFrom(
+                          backgroundColor: AppTheme.emeraldGreen.withValues(alpha: 0.16),
+                          foregroundColor: AppTheme.emeraldGreen,
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        child: const Text(
+                          '+Rs 50',
                           style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
                         ),
                       ),

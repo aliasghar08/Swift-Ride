@@ -165,5 +165,63 @@ void main() {
       await gesture.up();
       await tester.pumpAndSettle();
     });
+
+    testWidgets('expandNonce smoothly re-expands sheet after user drags it down',
+        (tester) async {
+      int expandNonce = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              return Scaffold(
+                body: Stack(
+                  children: [
+                    Center(
+                      child: ElevatedButton(
+                        onPressed: () => setState(() => expandNonce++),
+                        child: const Text('New Offer Arrived'),
+                      ),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: CollapsibleRouteSheet(
+                        resetKey: 'rider_active_ride_1_requested',
+                        initialExpanded: true,
+                        expandNonce: expandNonce,
+                        dragUpCue: 'Drag up for ride details',
+                        compactTitle: 'Searching • PKR 250',
+                        expandedChild: const Text('Incoming Driver Offer Card'),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Exposed by default
+      expect(find.text('Incoming Driver Offer Card'), findsOneWidget);
+
+      // User drags down to minimize
+      await tester.drag(
+        find.text('Drag down to collapse'),
+        const Offset(0, 160),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Incoming Driver Offer Card'), findsNothing);
+      expect(find.text('Drag up for ride details'), findsOneWidget);
+
+      // New offer arrives -> expandNonce increments -> sheet re-expands automatically
+      await tester.tap(find.text('New Offer Arrived'));
+      await tester.pumpAndSettle();
+      expect(find.text('Incoming Driver Offer Card'), findsOneWidget);
+      expect(find.text('Drag down to collapse'), findsOneWidget);
+    });
   });
 }

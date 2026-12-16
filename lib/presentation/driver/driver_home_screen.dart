@@ -108,6 +108,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
   double _bottomCardHeight = 0.0;
   bool _isBottomSheetMinimized = false;
   String? _lastOfferRideId;
+  final Set<String> _seenRequestIds = <String>{};
+  String? _selectedRequestId;
+  final Map<String, double> _sentOffersByRideId = <String, double>{};
+  int _driverExpandNonce = 0;
   final double _bottomAdHeight = 0.0;
   List<LatLng> _coPilotRoutePoints = const [];
 
@@ -610,6 +614,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
       fare: fare,
     );
     if (!mounted) return;
+    if (error == null) {
+      setState(() => _sentOffersByRideId[rideId] = fare);
+    }
     final isCnicErr = error != null &&
         (error.toUpperCase().contains('CNIC') ||
             error.toUpperCase().contains('VERIFICATION'));
@@ -1060,6 +1067,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                 child: GoogleMapView(
                   initialCenter: LatLng(locProv.latitude, locProv.longitude),
                   initialZoom: 15,
+                  mapPadding: EdgeInsets.only(
+                    bottom: _bottomCardHeight > 0 ? _bottomCardHeight + 16 : 0,
+                  ),
                   semanticsLabel: currentRide == null
                       ? 'Map of your area. You are online and awaiting requests.'
                       : 'Navigation map. Trip status: ${currentRide.status.displayName}.',
@@ -2268,13 +2278,32 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                         )
                         .where((r) => r.riderId != authProv.currentUser.id)
                         .toList();
-                    final firstReq =
-                        requests.isNotEmpty ? requests.first : null;
+                    final unseenIds = requests
+                        .map((r) => r.id)
+                        .where((id) => !_seenRequestIds.contains(id))
+                        .toList();
+                    if (unseenIds.isNotEmpty) {
+                      _seenRequestIds.addAll(unseenIds);
+                      HapticFeedback.mediumImpact();
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) {
+                          setState(() => _driverExpandNonce++);
+                        }
+                      });
+                    }
+                    final firstReq = requests.isNotEmpty
+                        ? requests.firstWhere(
+                            (r) => r.id == _selectedRequestId,
+                            orElse: () => requests.first,
+                          )
+                        : null;
                     return CollapsibleRouteSheet(
                       resetKey: firstReq != null
-                          ? 'offer_${firstReq.id}_${requests.length}'
+                          ? 'offer_${firstReq.id}'
                           : 'waiting_online',
                       initialExpanded: firstReq != null,
+                      expandNonce: _driverExpandNonce,
+                      dragUpCue: 'Drag up for ride details',
                       maxWidth: layout.maxCardWidth,
                       horizontalPadding: layout.horizontalPadding,
                       compactTitle: firstReq != null
@@ -2901,10 +2930,55 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                 ],
               ),
             )
-          else
-            for (final request in requests)
+          else ...[
+            if (requests.length > 1)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: SizedBox(
+                  height: 32,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: requests.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 6),
+                    itemBuilder: (context, idx) {
+                      final req = requests[idx];
+                      final isSelected = (_selectedRequestId ?? requests.first.id) == req.id;
+                      return ChoiceChip(
+                        selected: isSelected,
+                        onSelected: (_) {
+                          HapticFeedback.selectionClick();
+                          setState(() => _selectedRequestId = req.id);
+                        },
+                        label: Text(
+                          '#${idx + 1} • ${CurrencyFormatter.format(req.offeredFare)} • ${req.distanceKm.toStringAsFixed(1)} km',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: isSelected
+                                ? AppTheme.primaryNavy
+                                : (isDark ? Colors.white : c.textPrimary),
+                          ),
+                        ),
+                        selectedColor: AppTheme.accentCyan,
+                        backgroundColor: c.surfaceRaised,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        visualDensity: VisualDensity.compact,
+                      );
+                    },
+                  ),
+                ),
+              ),
+            for (final request in (requests.length > 1
+                ? [
+                    requests.firstWhere(
+                      (r) => r.id == _selectedRequestId,
+                      orElse: () => requests.first,
+                    )
+                  ]
+                : requests))
               Builder(
                 builder: (context) {
+                  final sentOfferFare = _sentOffersByRideId[request.id];
                   final cachedAiFare = _viewModel.getCachedAiValuation(request.id);
                   if (cachedAiFare == null) {
                     _viewModel.getOrCalculateAiValuation(request);
@@ -2934,6 +3008,40 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (sentOfferFare != null) ...[
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: AppTheme.emeraldGreen.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: AppTheme.emeraldGreen.withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.check_circle_outline_rounded,
+                                  size: 14,
+                                  color: AppTheme.emeraldGreen,
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    'Counter-Offer Sent: ${CurrencyFormatter.format(sentOfferFare)} • Waiting for Passenger',
+                                    style: TextStyle(
+                                      fontSize: layout.fontSize(11),
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.emeraldGreen,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                         if (request.isScheduled) ...[
                           Container(
                             margin: const EdgeInsets.only(bottom: 8),
@@ -3377,6 +3485,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                   );
                 },
               ),
+          ],
         ],
       ],
     );

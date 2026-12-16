@@ -52,6 +52,9 @@ class CollapsibleRouteSheet extends StatefulWidget {
   /// Horizontal padding inside the sheet.
   final double horizontalPadding;
 
+  /// Incrementing this value smoothly expands the sheet even if previously minimized.
+  final int expandNonce;
+
   /// Reports the rendered height of the sheet whenever it changes.
   final ValueChanged<double>? onHeightChanged;
 
@@ -67,6 +70,7 @@ class CollapsibleRouteSheet extends StatefulWidget {
     this.resetKey,
     this.initialExpanded = false,
     this.initiallyExpanded = false,
+    this.expandNonce = 0,
     this.maxWidth,
     this.maxExpandedHeight,
     this.horizontalPadding = 16.0,
@@ -112,6 +116,9 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
     if (widget.resetKey != oldWidget.resetKey) {
       _isDragging = false;
       _controller.value = _defaultExpanded ? 1.0 : 0.0;
+    } else if (widget.expandNonce != oldWidget.expandNonce) {
+      _isDragging = false;
+      _controller.forward();
     }
   }
 

@@ -17,6 +17,7 @@ const UpdateRideStatusSchema = z.object({
     'ARRIVED_AT_STOP',
     'COMPLETE_STOP',
     'UPDATE_STOPS',
+    'CONFIRM_DIGITAL_PAYMENT',
   ]),
   pin: z.string().length(4).optional(),
   stopIndex: z.number().int().min(0).max(2).optional(),
@@ -24,6 +25,8 @@ const UpdateRideStatusSchema = z.object({
   stops: z.array(z.record(z.string(), z.unknown())).max(3).optional(),
   operationId: z.string().min(1).max(128).optional(),
   clientTimestampMs: z.number().int().nonnegative().optional(),
+  digitalRole: z.enum(['passenger', 'driver']).optional(),
+  paymentMethod: z.enum(['cash', 'raast_qr', 'jazzcash', 'easypaisa']).optional(),
 });
 
 const LIFECYCLE_RANK: Record<string, number> = {
@@ -82,11 +85,29 @@ export const updateRideStatus = onCall(
     const rideData = rideDoc.data()!;
 
     const isParticipantUpdate =
-      data.status === 'UPDATE_STOPS' && rideData.riderId === caller.uid;
+      (data.status === 'UPDATE_STOPS' ||
+        (data.status === 'CONFIRM_DIGITAL_PAYMENT' && data.digitalRole === 'passenger')) &&
+      rideData.riderId === caller.uid;
 
     // Driver verification check
     if (!isParticipantUpdate && rideData.driverId !== caller.uid && caller.role !== 'admin') {
       throw new HttpsError('permission-denied', 'Only the assigned driver can update this ride status.');
+    }
+
+    if (data.status === 'CONFIRM_DIGITAL_PAYMENT') {
+      const role = data.digitalRole ?? (rideData.driverId === caller.uid ? 'driver' : 'passenger');
+      const digitalUpdates: Record<string, unknown> = {
+        updatedAt: FieldValue.serverTimestamp(),
+        ...(data.paymentMethod ? { paymentMethod: data.paymentMethod } : {}),
+      };
+      if (role === 'passenger') {
+        digitalUpdates.digitalPaymentConfirmedByPassenger = true;
+      } else {
+        digitalUpdates.digitalPaymentConfirmedByDriver = true;
+        digitalUpdates.paymentStatus = 'paid';
+      }
+      await rideRef.update(digitalUpdates);
+      return { success: true, rideId: data.rideId, status: 'DIGITAL_PAYMENT_CONFIRMED' };
     }
 
     const currentStatus = rideData.status;

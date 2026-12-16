@@ -56,6 +56,7 @@ class DriverKhataService extends ChangeNotifier {
   /// Records a completed trip into the daily ledger and commits to persistent storage.
   Future<DriverDailyKhata> recordCompletedTrip({
     required double cashCollected,
+    double digitalCollected = 0.0,
     required double fuelExpense,
     required double maintenanceReserve,
     double? platformFeeRate,
@@ -63,6 +64,7 @@ class DriverKhataService extends ChangeNotifier {
     await getTodayKhata();
     _todayKhata = _todayKhata.addTrip(
       cashCollected: cashCollected,
+      digitalCollected: digitalCollected,
       fuelExpense: fuelExpense,
       maintenanceReserve: maintenanceReserve,
       feeRate: platformFeeRate,

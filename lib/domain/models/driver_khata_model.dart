@@ -6,6 +6,7 @@ class DriverDailyKhata {
   final DateTime date;
   final int completedTrips;
   final double totalGrossCashCollected;
+  final double digitalEarningsPkr;
   final double totalFuelExpense;
   final double totalMaintenanceReserve;
   final double platformFeeRate;
@@ -14,26 +15,30 @@ class DriverDailyKhata {
     required this.date,
     this.completedTrips = 0,
     this.totalGrossCashCollected = 0.0,
+    this.digitalEarningsPkr = 0.0,
     this.totalFuelExpense = 0.0,
     this.totalMaintenanceReserve = 0.0,
     this.platformFeeRate = 0.02,
   });
 
+  double get totalGrossEarnings => totalGrossCashCollected + digitalEarningsPkr;
+
   /// Platform commission deduction (0% if fee waiver active, else 2%).
   double get platformCommission =>
-      ((totalGrossCashCollected * platformFeeRate) * 10).round() / 10.0;
+      ((totalGrossEarnings * platformFeeRate) * 10).round() / 10.0;
 
   /// True if 0% fee waiver is active on this ledger.
   bool get isWaiverActive => platformFeeRate <= 0.0;
 
-  /// Net take-home cash profit retained by the driver after live fuel & wear reserves and fee.
+  /// Net take-home profit retained by the driver after live fuel & wear reserves and fee.
   double get netCashProfit =>
-      totalGrossCashCollected - (totalFuelExpense + totalMaintenanceReserve + platformCommission);
+      totalGrossEarnings - (totalFuelExpense + totalMaintenanceReserve + platformCommission);
 
   DriverDailyKhata copyWith({
     DateTime? date,
     int? completedTrips,
     double? totalGrossCashCollected,
+    double? digitalEarningsPkr,
     double? totalFuelExpense,
     double? totalMaintenanceReserve,
     double? platformFeeRate,
@@ -43,6 +48,7 @@ class DriverDailyKhata {
       completedTrips: completedTrips ?? this.completedTrips,
       totalGrossCashCollected:
           totalGrossCashCollected ?? this.totalGrossCashCollected,
+      digitalEarningsPkr: digitalEarningsPkr ?? this.digitalEarningsPkr,
       totalFuelExpense: totalFuelExpense ?? this.totalFuelExpense,
       totalMaintenanceReserve:
           totalMaintenanceReserve ?? this.totalMaintenanceReserve,
@@ -50,9 +56,10 @@ class DriverDailyKhata {
     );
   }
 
-  /// Adds a completed trip's cash, fuel expense, and maintenance reserve to this day's ledger.
+  /// Adds a completed trip's cash/digital receipts, fuel expense, and maintenance reserve to this day's ledger.
   DriverDailyKhata addTrip({
     required double cashCollected,
+    double digitalCollected = 0.0,
     required double fuelExpense,
     required double maintenanceReserve,
     double? feeRate,
@@ -61,6 +68,7 @@ class DriverDailyKhata {
       date: date,
       completedTrips: completedTrips + 1,
       totalGrossCashCollected: totalGrossCashCollected + cashCollected,
+      digitalEarningsPkr: digitalEarningsPkr + digitalCollected,
       totalFuelExpense: totalFuelExpense + fuelExpense,
       totalMaintenanceReserve: totalMaintenanceReserve + maintenanceReserve,
       platformFeeRate: feeRate ?? platformFeeRate,
@@ -72,6 +80,7 @@ class DriverDailyKhata {
       'date': date.toIso8601String(),
       'completedTrips': completedTrips,
       'totalGrossCashCollected': totalGrossCashCollected,
+      'digitalEarningsPkr': digitalEarningsPkr,
       'totalFuelExpense': totalFuelExpense,
       'totalMaintenanceReserve': totalMaintenanceReserve,
       'netCashProfit': netCashProfit,
@@ -87,6 +96,8 @@ class DriverDailyKhata {
       completedTrips: (map['completedTrips'] as num?)?.toInt() ?? 0,
       totalGrossCashCollected:
           (map['totalGrossCashCollected'] as num?)?.toDouble() ?? 0.0,
+      digitalEarningsPkr:
+          (map['digitalEarningsPkr'] as num?)?.toDouble() ?? 0.0,
       totalFuelExpense: (map['totalFuelExpense'] as num?)?.toDouble() ?? 0.0,
       totalMaintenanceReserve:
           (map['totalMaintenanceReserve'] as num?)?.toDouble() ?? 0.0,

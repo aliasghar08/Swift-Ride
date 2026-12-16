@@ -312,6 +312,8 @@ class RideModel {
   /// Identifier of the rail the rider chose (see [PaymentRail.id]). Null until
   /// the rider picks one; the server defaults to cash.
   final String? paymentMethod;
+  final bool digitalPaymentConfirmedByPassenger;
+  final bool digitalPaymentConfirmedByDriver;
   final List<String> safetyFlags;
   final String? shareToken;
   final String? trackingToken;
@@ -392,6 +394,8 @@ class RideModel {
     this.paymentIntentId,
     this.paymentStatus = 'pending',
     this.paymentMethod,
+    this.digitalPaymentConfirmedByPassenger = false,
+    this.digitalPaymentConfirmedByDriver = false,
     this.safetyFlags = const [],
     this.shareToken,
     this.trackingToken,
@@ -451,6 +455,8 @@ class RideModel {
     String? paymentIntentId,
     String? paymentStatus,
     String? paymentMethod,
+    bool? digitalPaymentConfirmedByPassenger,
+    bool? digitalPaymentConfirmedByDriver,
     List<String>? safetyFlags,
     String? shareToken,
     String? trackingToken,
@@ -504,6 +510,11 @@ class RideModel {
       paymentIntentId: paymentIntentId ?? this.paymentIntentId,
       paymentStatus: paymentStatus ?? this.paymentStatus,
       paymentMethod: paymentMethod ?? this.paymentMethod,
+      digitalPaymentConfirmedByPassenger:
+          digitalPaymentConfirmedByPassenger ??
+              this.digitalPaymentConfirmedByPassenger,
+      digitalPaymentConfirmedByDriver:
+          digitalPaymentConfirmedByDriver ?? this.digitalPaymentConfirmedByDriver,
       safetyFlags: safetyFlags ?? this.safetyFlags,
       shareToken: shareToken ?? this.shareToken,
       trackingToken: trackingToken ?? this.trackingToken,
@@ -559,6 +570,8 @@ class RideModel {
         'paymentIntentId': paymentIntentId,
         'paymentStatus': paymentStatus,
         'paymentMethod': paymentMethod,
+        'digitalPaymentConfirmedByPassenger': digitalPaymentConfirmedByPassenger,
+        'digitalPaymentConfirmedByDriver': digitalPaymentConfirmedByDriver,
         'safetyFlags': safetyFlags,
         'shareToken': shareToken,
         if (trackingToken != null) 'trackingToken': trackingToken,
@@ -669,6 +682,10 @@ class RideModel {
       paymentIntentId: map['paymentIntentId']?.toString(),
       paymentStatus: map['paymentStatus']?.toString() ?? 'pending',
       paymentMethod: map['paymentMethod']?.toString(),
+      digitalPaymentConfirmedByPassenger:
+          map['digitalPaymentConfirmedByPassenger'] == true,
+      digitalPaymentConfirmedByDriver:
+          map['digitalPaymentConfirmedByDriver'] == true,
       safetyFlags: (map['safetyFlags'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
       shareToken: map['shareToken']?.toString(),
       trackingToken: map['trackingToken']?.toString(),

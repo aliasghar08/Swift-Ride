@@ -53,6 +53,10 @@ class DriverProfile {
   final bool acceptsCargo;
   final bool hasDeliveryRack;
   final double? maxCargoWeightKg;
+  final String? raastId;
+  final String? jazzCashNumber;
+  final String? easyPaisaNumber;
+  final String? walletAccountTitle;
 
   /// Effective maximum cargo weight (kg) this driver can carry by Pakistani tier:
   /// - BIKE: 10.0 kg standard, 15.0 kg when `hasDeliveryRack == true`
@@ -129,6 +133,10 @@ class DriverProfile {
     this.acceptsCargo = true,
     this.hasDeliveryRack = false,
     this.maxCargoWeightKg,
+    this.raastId,
+    this.jazzCashNumber,
+    this.easyPaisaNumber,
+    this.walletAccountTitle,
   });
 
   /// True if driver has an active 0% fee waiver granted via promo or referrals.
@@ -232,6 +240,10 @@ class DriverProfile {
     bool? acceptsCargo,
     bool? hasDeliveryRack,
     double? maxCargoWeightKg,
+    String? raastId,
+    String? jazzCashNumber,
+    String? easyPaisaNumber,
+    String? walletAccountTitle,
   }) {
     return DriverProfile(
       userId: userId ?? this.userId,
@@ -280,6 +292,10 @@ class DriverProfile {
       acceptsCargo: acceptsCargo ?? this.acceptsCargo,
       hasDeliveryRack: hasDeliveryRack ?? this.hasDeliveryRack,
       maxCargoWeightKg: maxCargoWeightKg ?? this.maxCargoWeightKg,
+      raastId: raastId ?? this.raastId,
+      jazzCashNumber: jazzCashNumber ?? this.jazzCashNumber,
+      easyPaisaNumber: easyPaisaNumber ?? this.easyPaisaNumber,
+      walletAccountTitle: walletAccountTitle ?? this.walletAccountTitle,
     );
   }
 
@@ -335,6 +351,10 @@ class DriverProfile {
       'hasDeliveryRack': hasDeliveryRack,
       'vehicleCategory': vehicleCategory,
       'maxCargoWeightKg': effectiveMaxCargoWeightKg,
+      if (raastId != null) 'raastId': raastId,
+      if (jazzCashNumber != null) 'jazzCashNumber': jazzCashNumber,
+      if (easyPaisaNumber != null) 'easyPaisaNumber': easyPaisaNumber,
+      if (walletAccountTitle != null) 'walletAccountTitle': walletAccountTitle,
     };
   }
 
@@ -422,6 +442,10 @@ class DriverProfile {
       acceptsCargo: map['acceptsCargo'] as bool? ?? true,
       hasDeliveryRack: map['hasDeliveryRack'] == true,
       maxCargoWeightKg: (map['maxCargoWeightKg'] as num?)?.toDouble(),
+      raastId: map['raastId'] as String?,
+      jazzCashNumber: map['jazzCashNumber'] as String?,
+      easyPaisaNumber: map['easyPaisaNumber'] as String?,
+      walletAccountTitle: map['walletAccountTitle'] as String?,
       firstOnlineAt: () {
         final raw = map['firstOnlineAt'];
         if (raw == null) return null;

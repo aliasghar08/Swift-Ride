@@ -324,6 +324,22 @@ function maskPhoneNumber(phone: string): string {
   return `${prefix}*****${suffix}`;
 }
 
+export function resolveUserLookupKey(params: {
+  phone?: string | null;
+  email?: string | null;
+  isEmailVerified: boolean;
+}): { by: 'phone' | 'email'; value: string } | null {
+  const cleanPhone = (params.phone || '').trim();
+  if (cleanPhone) {
+    return { by: 'phone', value: cleanPhone };
+  }
+  const cleanEmail = (params.email || '').trim().toLowerCase();
+  if (params.isEmailVerified && cleanEmail) {
+    return { by: 'email', value: cleanEmail };
+  }
+  return null;
+}
+
 export const resolveSocialSession = onCall(
   { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
   async (request) => {
@@ -370,6 +386,40 @@ export const resolveSocialSession = onCall(
           }
         } catch (_) {
           // Phone not registered in Auth
+        }
+      }
+    }
+
+    // 2b. Verified Email Lookup when phone was not matched or omitted (e.g. Apple / new device)
+    let resolvedPhone = targetPhone || null;
+    if ((!targetUid || targetUid === callerUid) && isEmailVerified && callerEmail) {
+      const usersByEmailSnap = await db
+        .collection(APP_CONSTANTS.COLLECTIONS.USERS)
+        .where('email', '==', callerEmail)
+        .limit(1)
+        .get();
+
+      if (!usersByEmailSnap.empty) {
+        const foundDoc = usersByEmailSnap.docs[0];
+        if (foundDoc.id !== callerUid) {
+          targetUid = foundDoc.id;
+          targetUserData = foundDoc.data();
+          resolvedPhone = normalizeE164(targetUserData?.phone as string | undefined) || resolvedPhone;
+        }
+      } else {
+        try {
+          const authUserByEmail = await auth.getUserByEmail(callerEmail);
+          if (authUserByEmail && authUserByEmail.uid !== callerUid) {
+            targetUid = authUserByEmail.uid;
+            const targetDoc = await db.collection(APP_CONSTANTS.COLLECTIONS.USERS).doc(targetUid).get();
+            targetUserData = targetDoc.data() || null;
+            resolvedPhone =
+              normalizeE164(targetUserData?.phone as string | undefined) ||
+              normalizeE164(authUserByEmail.phoneNumber) ||
+              resolvedPhone;
+          }
+        } catch (_) {
+          // Email not registered in Auth
         }
       }
     }
@@ -469,9 +519,10 @@ export const resolveSocialSession = onCall(
     if (!isOwnershipVerified) {
       return {
         action: 'NEEDS_PHONE_VERIFICATION',
-        maskedPhone: maskPhoneNumber(targetPhone!),
+        maskedPhone: maskPhoneNumber(resolvedPhone || targetPhone || ''),
         hasExistingAccount: true,
         targetUid,
+        pendingProvider: data.provider,
       };
     }
 
@@ -502,6 +553,10 @@ export const resolveSocialSession = onCall(
     }
     if (callerName && (!targetUserData?.fullName || targetUserData.fullName === 'User')) {
       targetMergeUpdates.fullName = callerName;
+    }
+
+    if (targetPhone && !targetUserData?.phone) {
+      targetMergeUpdates.phone = targetPhone;
     }
 
     await targetUserRef.set(targetMergeUpdates, { merge: true });
@@ -548,8 +603,71 @@ export const resolveSocialSession = onCall(
       action: 'RESTORE_SESSION',
       customToken,
       targetUid,
-      phoneNumber: targetPhone,
+      phoneNumber: resolvedPhone,
       email: callerEmail || targetUserData?.email || null,
+      mergedProviders: Array.from(
+        new Set([
+          ...((targetUserData?.linkedProviders as string[] | undefined) || []),
+          data.provider,
+        ])
+      ),
+    };
+  }
+);
+
+const CompleteSocialPhoneLinkSchema = z.object({
+  shellUid: z.string().optional(),
+  provider: z.enum(['google', 'apple']),
+  email: z.string().email().optional(),
+  displayName: z.string().max(100).optional(),
+  photoUrl: z.string().max(1000).optional(),
+});
+
+export const completeSocialPhoneLink = onCall(
+  { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
+  async (request) => {
+    const caller = await assertAuthenticated(request);
+    const data = validateInput(CompleteSocialPhoneLinkSchema, request.data);
+    const targetUid = caller.uid;
+
+    if (data.shellUid && data.shellUid !== targetUid) {
+      const [riderRidesSnap, driverRidesSnap, shellDriverDoc] = await Promise.all([
+        db.collection(APP_CONSTANTS.COLLECTIONS.RIDES).where('riderId', '==', data.shellUid).limit(1).get(),
+        db.collection(APP_CONSTANTS.COLLECTIONS.RIDES).where('driverId', '==', data.shellUid).limit(1).get(),
+        db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).doc(data.shellUid).get(),
+      ]);
+
+      const isEmptyShell =
+        riderRidesSnap.empty &&
+        driverRidesSnap.empty &&
+        (!shellDriverDoc.exists || shellDriverDoc.data()?.isVerified !== true);
+
+      if (isEmptyShell) {
+        await db.collection(APP_CONSTANTS.COLLECTIONS.USERS).doc(data.shellUid).delete().catch(() => {});
+        await auth.deleteUser(data.shellUid).catch(() => {});
+      }
+    }
+
+    const userRef = db.collection(APP_CONSTANTS.COLLECTIONS.USERS).doc(targetUid);
+    const existingSnap = await userRef.get();
+    const existing = existingSnap.data() || {};
+
+    const updates: Record<string, unknown> = {
+      updatedAt: FieldValue.serverTimestamp(),
+      linkedProviders: FieldValue.arrayUnion('phone', data.provider),
+      ...(data.email && !existing.email ? { email: data.email } : {}),
+      ...(data.photoUrl && !existing.photoUrl ? { photoUrl: data.photoUrl } : {}),
+      ...(data.displayName && (!existing.fullName || existing.fullName === 'User')
+        ? { fullName: data.displayName }
+        : {}),
+    };
+
+    await userRef.set(updates, { merge: true });
+    const updatedSnap = await userRef.get();
+    return {
+      success: true,
+      uid: targetUid,
+      user: updatedSnap.data() || null,
     };
   }
 );

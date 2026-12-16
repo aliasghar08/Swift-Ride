@@ -306,8 +306,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   const SizedBox(height: 12),
                   Row(
                     children: [
-                      const Icon(Icons.verified_rounded,
-                          color: AppTheme.emeraldGreen, size: 18),
+                      Icon(
+                        user.phone.isNotEmpty
+                            ? Icons.verified_rounded
+                            : Icons.phone_android_rounded,
+                        color: user.phone.isNotEmpty
+                            ? AppTheme.emeraldGreen
+                            : AppTheme.amberWarning,
+                        size: 18,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -315,9 +322,42 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ),
-                      const Chip(label: Text('OTP Verified')),
+                      if (user.phone.isNotEmpty)
+                        const Chip(label: Text('Verified'))
+                      else
+                        TextButton(
+                          key: const Key('profile_link_phone_btn'),
+                          onPressed: () =>
+                              Navigator.of(context).pushNamed('/login'),
+                          child: const Text('Link Phone Number'),
+                        ),
                     ],
                   ),
+                  if (user.linkedProviders.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: user.linkedProviders
+                          .map(
+                            (p) => Chip(
+                              avatar: Icon(
+                                p == 'google'
+                                    ? Icons.g_mobiledata_rounded
+                                    : (p == 'apple'
+                                        ? Icons.apple_rounded
+                                        : Icons.phone_rounded),
+                                size: 16,
+                              ),
+                              label: Text(
+                                p[0].toUpperCase() + p.substring(1),
+                              ),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   ElevatedButton(
                     key: const Key('profile_save_btn'),

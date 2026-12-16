@@ -9,6 +9,7 @@ export {
   deleteUserAccount,
   registerTrustedDevice,
   resolveSocialSession,
+  completeSocialPhoneLink,
   signInDemoUser,
 } from './modules/auth';
 

@@ -39,7 +39,11 @@ final class IosAuthService {
         GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: IosAuthService.iosClientID)
 
         DispatchQueue.main.async {
-            GIDSignIn.sharedInstance.signIn(withPresenting: presenter) { signInResult, error in
+            GIDSignIn.sharedInstance.signIn(
+                withPresenting: presenter,
+                hint: nil,
+                additionalScopes: ["https://www.googleapis.com/auth/user.phonenumbers.read"]
+            ) { signInResult, error in
                 if let nsError = error as NSError? {
                     if nsError.code == GIDSignInError.canceled.rawValue {
                         result(FlutterError(code: "SIGN_IN_CANCELLED", message: "Google Sign-In cancelled.", details: nil))

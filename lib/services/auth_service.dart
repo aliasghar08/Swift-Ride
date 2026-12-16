@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -698,6 +700,92 @@ class AuthService {
     }
   }
 
+  /// Parses a Google People API `people/me?personFields=phoneNumbers` JSON
+  /// response and returns the normalized E.164 primary phone number if present.
+  static String? parsePeopleApiPhone(String jsonBody) {
+    try {
+      final decoded = jsonDecode(jsonBody);
+      if (decoded is! Map) return null;
+      final list = decoded['phoneNumbers'];
+      if (list is! List || list.isEmpty) return null;
+
+      Map? chosen;
+      for (final item in list) {
+        if (item is Map && item['metadata'] is Map) {
+          if ((item['metadata'] as Map)['primary'] == true) {
+            chosen = item;
+            break;
+          }
+        }
+      }
+      chosen ??= list.first is Map ? list.first as Map : null;
+      if (chosen == null) return null;
+
+      final raw = chosen['canonicalForm']?.toString() ??
+          chosen['value']?.toString();
+      if (raw == null || raw.trim().isEmpty) return null;
+      return AppUser.normalizePhone(raw.trim()) ?? raw.trim();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Fetches the user's phone number from Google People API when an OAuth
+  /// `accessToken` with `user.phonenumbers.read` scope is available.
+  /// Never throws or blocks Google Sign-In if unavailable or declined.
+  Future<String?> fetchGoogleAccountPhone(
+    String? accessToken, {
+    Duration timeout = const Duration(seconds: 4),
+  }) async {
+    if (accessToken == null || accessToken.trim().isEmpty) return null;
+    if (NativeStorageService.isTestEnvironment) return null;
+    HttpClient? client;
+    try {
+      client = HttpClient()..connectionTimeout = timeout;
+      final uri = Uri.parse(
+        'https://people.googleapis.com/v1/people/me?personFields=phoneNumbers',
+      );
+      final req = await client.getUrl(uri).timeout(timeout);
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $accessToken');
+      final resp = await req.close().timeout(timeout);
+      if (resp.statusCode != 200) return null;
+      final body = await resp.transform(utf8.decoder).join().timeout(timeout);
+      return parsePeopleApiPhone(body);
+    } catch (_) {
+      return null;
+    } finally {
+      client?.close();
+    }
+  }
+
+  /// Completes cross-device OTP social linking after `NEEDS_PHONE_VERIFICATION`.
+  Future<bool> completeSocialPhoneLink({
+    String? shellUid,
+    required String provider,
+    String? email,
+    String? displayName,
+    String? photoUrl,
+  }) async {
+    if (Firebase.apps.isEmpty) return false;
+    try {
+      final res = await CloudFunctionsClient.instance.call<Map<String, dynamic>>(
+        'completeSocialPhoneLink',
+        {
+          if (shellUid != null && shellUid.isNotEmpty) 'shellUid': shellUid,
+          'provider': provider,
+          if (email != null && email.isNotEmpty) 'email': email,
+          if (displayName != null && displayName.isNotEmpty)
+            'displayName': displayName,
+          if (photoUrl != null && photoUrl.isNotEmpty) 'photoUrl': photoUrl,
+        },
+      );
+      return res['success'] == true;
+    } catch (e) {
+      debugPrint('[AuthService] completeSocialPhoneLink notice: $e');
+      return false;
+    }
+  }
+
   /// Authenticates using Google Sign-In and links/persists the profile in Firestore.
   /// Returns null if the user cancelled the dialog or flow.
   Future<AppUser?> signInWithGoogle({
@@ -784,10 +872,15 @@ class AuthService {
       final firebaseUser = userCredential.user;
       if (firebaseUser == null) return null;
 
+      String? effectiveCandidatePhone = candidatePhone;
+      if (effectiveCandidatePhone == null || effectiveCandidatePhone.trim().isEmpty) {
+        effectiveCandidatePhone = await fetchGoogleAccountPhone(accessToken);
+      }
+
       // Smart Identity & Previous Session Resolution
       final sessionResult = await resolveSocialSession(
         provider: 'google',
-        candidatePhone: candidatePhone,
+        candidatePhone: effectiveCandidatePhone,
         originalCredential: credential,
       );
       _lastSocialSessionResult = sessionResult;

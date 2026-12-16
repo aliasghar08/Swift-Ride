@@ -33,6 +33,9 @@ class AuthProvider extends ChangeNotifier {
   bool _needsPhoneVerification = false;
   String? _verificationMaskedPhone;
   String? _verificationTargetUid;
+  int _sessionGeneration = 0;
+
+  int get sessionGeneration => _sessionGeneration;
 
   AuthProvider({
     AppUser? initialUser,
@@ -408,8 +411,16 @@ class AuthProvider extends ChangeNotifier {
 
       _currentUser = user;
       _activeRole = user.role;
+      _sessionGeneration++;
       _storage.setString('active_user_role', _activeRole.name);
       _persistCurrentUser();
+      if (lastSession?.action == SocialSessionAction.restoredSession) {
+        try {
+          await PushNotificationService.instance.initialize(
+            onNotificationTap: (_) {},
+          );
+        } catch (_) {}
+      }
       onSuccess?.call();
       return true;
     } catch (e) {
@@ -461,8 +472,16 @@ class AuthProvider extends ChangeNotifier {
 
       _currentUser = user;
       _activeRole = user.role;
+      _sessionGeneration++;
       _storage.setString('active_user_role', _activeRole.name);
       _persistCurrentUser();
+      if (lastSession?.action == SocialSessionAction.restoredSession) {
+        try {
+          await PushNotificationService.instance.initialize(
+            onNotificationTap: (_) {},
+          );
+        } catch (_) {}
+      }
       onSuccess?.call();
       return true;
     } catch (e) {

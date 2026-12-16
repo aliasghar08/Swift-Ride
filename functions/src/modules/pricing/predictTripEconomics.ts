@@ -23,6 +23,7 @@ interface PricingModelWeights {
   target_min: number[];
   target_max: number[];
   layers: DenseLayer[];
+  calibrationMultiplier?: number;
 }
 
 const PredictTripEconomicsSchema = z.object({
@@ -217,9 +218,11 @@ export const predictTripEconomics = onCall(
     );
     const fuelCostPkr = Number((predictedFuelLiters * fuelPrice).toFixed(2));
 
-    // Apply demand multiplier, 1.18x cost floor, and round to nearest 5 PKR
+    // Apply calibrationMultiplier ([0.90, 1.12]), demand multiplier, 1.18x cost floor, and round to nearest 5 PKR
+    const rawCalib = typeof model.calibrationMultiplier === 'number' ? model.calibrationMultiplier : 1.0;
+    const calibrationMultiplier = Math.min(1.12, Math.max(0.90, rawCalib));
     const costFloor = (fuelCostPkr + predictedMaintenancePkr) * 1.18;
-    const demandAdjustedFare = Math.max(40.0, rawFarePkr) * demandMultiplier;
+    const demandAdjustedFare = Math.max(40.0, rawFarePkr) * demandMultiplier * calibrationMultiplier;
     const flooredFare = Math.max(demandAdjustedFare, costFloor);
     const predictedFarePkr = Math.round(flooredFare / 5) * 5;
     const driverNetProfit = Number(

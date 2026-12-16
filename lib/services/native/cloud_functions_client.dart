@@ -74,6 +74,15 @@ class CloudFunctionsClient {
 
   static const String projectId = 'swift-ride-5ab75';
   static const String defaultRegion = 'us-central1';
+  static const String asiaSouth1Region = 'asia-south1';
+  static const Set<String> asiaSouth1Callables = {
+    'requestRide',
+    'submitOffer',
+    'acceptOffer',
+    'acceptPoolOffer',
+    'updateRideStatus',
+    'toggleOnline',
+  };
 
   final CloudFunctionsTransport? _transport;
   final Future<String?> Function()? _idTokenProvider;
@@ -85,12 +94,39 @@ class CloudFunctionsClient {
       _sharedClient ??= (HttpClient()..idleTimeout = const Duration(seconds: 15));
 
   /// Invokes a Firebase Callable Cloud Function and returns its `result` payload.
+  /// When targeting `asia-south1`, automatically falls back to `us-central1`
+  /// on `not-found` / `unimplemented` (HTTP 404).
   Future<T> call<T>(
     String functionName, [
     Map<String, dynamic>? payload,
     Duration timeout = const Duration(seconds: 20),
     String region = defaultRegion,
   ]) async {
+    try {
+      return await _invokeRegion<T>(
+        functionName,
+        payload,
+        timeout,
+        region,
+      );
+    } on AppFunctionException catch (e) {
+      final canFallback = region != defaultRegion &&
+          (e.code == 'not-found' ||
+              e.code == 'unimplemented' ||
+              e.httpStatus == 404);
+      if (canFallback) {
+        return _invokeRegion<T>(functionName, payload, timeout, defaultRegion);
+      }
+      rethrow;
+    }
+  }
+
+  Future<T> _invokeRegion<T>(
+    String functionName,
+    Map<String, dynamic>? payload,
+    Duration timeout,
+    String region,
+  ) async {
     final uri = Uri.parse(
       'https://$region-$projectId.cloudfunctions.net/$functionName',
     );

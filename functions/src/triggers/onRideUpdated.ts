@@ -105,6 +105,12 @@ export const onRideUpdated = onDocumentUpdated(
             }
           }
 
+          const nowDate = new Date();
+          const hour = nowDate.getHours() + nowDate.getMinutes() / 60.0;
+          const sinHour = Number(Math.sin((2 * Math.PI * hour) / 24).toFixed(4));
+          const cosHour = Number(Math.cos((2 * Math.PI * hour) / 24).toFixed(4));
+          const approachKm = typeof after.approachDistanceKm === 'number' ? after.approachDistanceKm : 0.0;
+
           const outcomeRef = db.collection(APP_CONSTANTS.COLLECTIONS.ML_TRAINING_OUTCOMES).doc(rideId);
           await outcomeRef.set({
             distanceKm,
@@ -115,6 +121,9 @@ export const onRideUpdated = onDocumentUpdated(
             acEnabled: vehicleTier >= 2 ? 1 : 0,
             bookedSeats: after.bookedSeats ?? 1,
             fuelPricePkr: 285.0, // Baseline PKR petrol reference
+            sinHour,
+            cosHour,
+            approachKm,
             initialOfferPkr,
             finalAgreedFarePkr,
             acceptedWithinSec,

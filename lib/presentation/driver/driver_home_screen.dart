@@ -12,6 +12,8 @@ import '../common/adaptive_ask_ai_button.dart';
 import '../common/ai_consent_dialog.dart';
 import '../common/collapsible_route_sheet.dart';
 import '../common/confirm_action.dart';
+import '../../core/services/runtime_device_profiler.dart';
+import '../../core/utils/binary_heap.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/navigation_math.dart';
 import '../../core/utils/geohash_util.dart';
@@ -5285,9 +5287,20 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     );
   }
 
-  Set<Circle> _buildDemandCircles() {
+  Set<Circle> _buildDemandCircles([double? driverLat, double? driverLng]) {
     if (!_viewModel.showHotspots) return const {};
-    return _viewModel.demandHotspots.map((h) {
+    var spots = _viewModel.demandHotspots;
+    if (RuntimeDeviceProfiler.instance.tier == DevicePerformanceTier.survival &&
+        spots.length > 8) {
+      final refLat = driverLat ?? _locProv?.latitude ?? 31.5204;
+      final refLng = driverLng ?? _locProv?.longitude ?? 74.3587;
+      spots = BinaryHeap.topK(
+        spots,
+        8,
+        (a, b) => a.distanceToKm(refLat, refLng).compareTo(b.distanceToKm(refLat, refLng)),
+      );
+    }
+    return spots.map((h) {
       final isHigh = h.isHighDemand;
       final color = isHigh ? AppTheme.sunsetCoral : AppTheme.amberWarning;
       return Circle(

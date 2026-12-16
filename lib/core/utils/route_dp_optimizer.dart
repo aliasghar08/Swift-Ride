@@ -236,6 +236,47 @@ class RouteDpOptimizer {
       return const PoolDpResult(orderedWaypoints: [], totalDistanceKm: 0.0);
     }
 
+    // For > 5 pickup/dropoff pairs (m > 10), use O(m^2) Greedy Nearest-Feasible-Next
+    // to avoid exponential 2^m memory/time growth while respecting precedence.
+    if (m > 10) {
+      final visited = List<bool>.filled(m, false);
+      final ordered = <PoolWaypointNode>[];
+      double totalKm = 0.0;
+      double curLat = driverLat;
+      double curLng = driverLng;
+
+      for (int step = 0; step < m; step++) {
+        int bestIdx = -1;
+        double bestDist = double.infinity;
+        for (int j = 0; j < m; j++) {
+          if (visited[j]) continue;
+          final reqPickup = pickupIndexForDropoff[j];
+          if (reqPickup != null && !visited[reqPickup]) continue;
+          final d = GeohashUtil.distanceKm(
+            curLat,
+            curLng,
+            nodes[j].point.latitude,
+            nodes[j].point.longitude,
+          );
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = j;
+          }
+        }
+        if (bestIdx == -1) break;
+        visited[bestIdx] = true;
+        ordered.add(nodes[bestIdx]);
+        totalKm += bestDist;
+        curLat = nodes[bestIdx].point.latitude;
+        curLng = nodes[bestIdx].point.longitude;
+      }
+
+      return PoolDpResult(
+        orderedWaypoints: ordered,
+        totalDistanceKm: totalKm,
+      );
+    }
+
     final fromDriver = List<double>.generate(
       m,
       (i) => GeohashUtil.distanceKm(

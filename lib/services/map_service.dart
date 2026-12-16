@@ -8,6 +8,7 @@ import 'native_map_service.dart';
 import 'package:swiftride/services/location_service.dart';
 
 import '../core/constants/app_constants.dart';
+import '../core/utils/async_queues.dart';
 import '../core/utils/distance_calculator.dart';
 import '../core/utils/geohash_util.dart';
 import 'coordinate_parser.dart';
@@ -611,6 +612,9 @@ class MapService {
   factory MapService() => _instance;
   static MapService get instance => _instance;
   MapService._internal();
+
+  final ConflatedTaskSlot<(double, double), String> _panGeocodeSlot =
+      ConflatedTaskSlot<(double, double), String>();
 
   /// Unified meter-first distance formatter:
   /// - `< 100 m`: rounded to nearest 5 m with a minimum of 10 m (`"45 m"`).
@@ -2118,17 +2122,22 @@ class MapService {
     return null;
   }
 
-  /// Map pan reverse geocoding with native cancellation of superseded tasks.
-  Future<String> panReverseGeocode(double lat, double lng) async {
-    if (Platform.isIOS || Platform.isAndroid) {
-      try {
-        final detailed = await NativeMapService.instance.panReverseGeocode(lat, lng);
-        if (detailed != null && detailed.formattedAddress.isNotEmpty) {
-          return detailed.formattedAddress;
-        }
-      } catch (_) {}
-    }
-    return reverseGeocode(lat, lng);
+  /// Map pan reverse geocoding with conflated single-slot cancellation of
+  /// superseded pan coordinates.
+  Future<String> panReverseGeocode(double lat, double lng) {
+    return _panGeocodeSlot.submit((lat, lng), (coords) async {
+      final (targetLat, targetLng) = coords;
+      if (Platform.isIOS || Platform.isAndroid) {
+        try {
+          final detailed = await NativeMapService.instance
+              .panReverseGeocode(targetLat, targetLng);
+          if (detailed != null && detailed.formattedAddress.isNotEmpty) {
+            return detailed.formattedAddress;
+          }
+        } catch (_) {}
+      }
+      return reverseGeocode(targetLat, targetLng);
+    });
   }
 
   // Pakistani cities & common abbreviations

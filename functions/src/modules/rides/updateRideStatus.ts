@@ -105,23 +105,31 @@ export const updateRideStatus = onCall(
       return { success: true, rideId: data.rideId, status: currentStatus };
     }
 
+    // Directed Acyclic Graph (DAG) of valid ride lifecycle transitions
+    const RIDE_STATUS_DAG: Record<string, Set<string>> = {
+      REQUESTED: new Set(['ACCEPTED', 'CANCELLED']),
+      ACCEPTED: new Set(['DRIVER_ARRIVED', 'IN_PROGRESS', 'CANCELLED']),
+      DRIVER_ARRIVED: new Set(['IN_PROGRESS', 'CANCELLED']),
+      IN_PROGRESS: new Set(['COMPLETED', 'CANCELLED']),
+      COMPLETED: new Set(),
+      CANCELLED: new Set(),
+    };
+
+    const allowedNext = RIDE_STATUS_DAG[String(currentStatus).toUpperCase()];
+    if (allowedNext && !allowedNext.has(data.status)) {
+      throw new HttpsError(
+        'failed-precondition',
+        `Cannot transition from ${currentStatus} to ${data.status}.`
+      );
+    }
+
     // Validate state transitions
-    if (data.status === 'DRIVER_ARRIVED') {
-      if (currentStatus !== 'ACCEPTED') {
-        throw new HttpsError('failed-precondition', `Cannot transition from ${currentStatus} to DRIVER_ARRIVED.`);
-      }
-    } else if (data.status === 'IN_PROGRESS') {
-      if (currentStatus !== 'DRIVER_ARRIVED' && currentStatus !== 'ACCEPTED') {
-        throw new HttpsError('failed-precondition', `Cannot transition from ${currentStatus} to IN_PROGRESS.`);
-      }
+    if (data.status === 'IN_PROGRESS') {
       // PIN verification is mandatory to start ride and prevent wrong-car incidents
       if (!data.pin || data.pin !== rideData.pin) {
         throw new HttpsError('permission-denied', 'Incorrect 4-digit verification PIN.');
       }
     } else if (data.status === 'COMPLETED') {
-      if (currentStatus !== 'IN_PROGRESS') {
-        throw new HttpsError('failed-precondition', `Cannot transition from ${currentStatus} to COMPLETED.`);
-      }
       const stopsCount = Array.isArray(rideData.stops) ? rideData.stops.length : 0;
       const curStopIdx = (rideData.currentStopIndex as number | undefined) ?? 0;
       if (stopsCount > 0 && curStopIdx < stopsCount) {

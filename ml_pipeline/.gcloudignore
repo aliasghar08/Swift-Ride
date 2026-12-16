@@ -1,0 +1,8 @@
+data/
+__pycache__/
+archived_client/
+dist/preview_samples/
+*.csv
+*.py
+!illumination_normalizer.py
+!serve_cnic_detector.py

@@ -7,6 +7,7 @@
 """
 
 import base64
+from datetime import datetime
 import io
 import json
 import os
@@ -313,6 +314,26 @@ def _decode_crop(card_img: Image.Image, box: Tuple[int, int, int, int], use_adap
     return _greedy_ctc_decode(logits)
 
 
+_VALID_DATE_RE = re.compile(
+    r"\b(0[1-9]|[12]\d|3[01])[./-](0[1-9]|1[0-2])[./-](19\d{2}|20\d{2})\b"
+)
+
+
+def _extract_valid_date(raw_text: str) -> Optional[str]:
+    """Extracts a valid DD.MM.YYYY / DD/MM/YYYY / DD-MM-YYYY calendar date, or None."""
+    if not raw_text:
+        return None
+    normalized = _normalize_urdu_digits(raw_text)
+    for m in _VALID_DATE_RE.finditer(normalized):
+        day, month, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        try:
+            datetime(year, month, day)
+            return f"{day:02d}.{month:02d}.{year:04d}"
+        except ValueError:
+            continue
+    return None
+
+
 def _run_zone_and_crnn_ocr(upright: Image.Image) -> Tuple[Dict[str, Any], float]:
     if _ZONE_SESS is None or _CRNN_SESS is None or not _CRNN_VOCAB:
         return {}, 0.0
@@ -363,6 +384,17 @@ def _run_zone_and_crnn_ocr(upright: Image.Image) -> Tuple[Dict[str, Any], float]
                 txt, conf = best_txt, best_conf
 
         txt = _normalize_urdu_digits(txt)
+        if zone_name == "issue_expiry" and (y2 - y1) >= 12:
+            mid_y = y1 + (y2 - y1) // 2
+            top_txt, top_conf = _decode_crop(z_img, (x1, y1, x2, mid_y))
+            bot_txt, bot_conf = _decode_crop(z_img, (x1, mid_y, x2, y2))
+            top_txt = _normalize_urdu_digits(top_txt)
+            bot_txt = _normalize_urdu_digits(bot_txt)
+            raw_fields["issue_date_raw"] = top_txt
+            raw_fields["expiry_date_raw"] = bot_txt
+            split_confs = [c for c in (top_conf, bot_conf) if c > 0]
+            if split_confs:
+                conf = float(np.mean(split_confs))
         raw_fields[zone_name] = txt
         if conf > 0:
             confs.append(conf)
@@ -375,14 +407,24 @@ def _run_zone_and_crnn_ocr(upright: Image.Image) -> Tuple[Dict[str, Any], float]
         gender = "male" if int(cnic_norm[-1]) % 2 == 1 else "female"
 
     exp_raw = raw_fields.get("issue_expiry", "")
-    is_lifetime = "lifetime" in exp_raw.lower() or "تاحیات" in exp_raw
+    issue_raw = raw_fields.get("issue_date_raw", "")
+    expiry_split_raw = raw_fields.get("expiry_date_raw", "")
+    combined_exp = f"{issue_raw} {expiry_split_raw} {exp_raw}"
+    is_lifetime = "lifetime" in combined_exp.lower() or "تاحیات" in combined_exp
+
+    dob_clean = _extract_valid_date(raw_fields.get("dob", ""))
+    issue_clean = _extract_valid_date(issue_raw)
+    expiry_clean = None if is_lifetime else (
+        _extract_valid_date(expiry_split_raw) or _extract_valid_date(exp_raw)
+    )
 
     extracted: Dict[str, Any] = {
         "cnicNumber": cnic_norm,
         "fullName": raw_fields.get("full_name") or None,
         "fatherName": raw_fields.get("father_name") or None,
-        "dateOfBirth": raw_fields.get("dob") or None,
-        "expiryDate": None if is_lifetime else (exp_raw or None),
+        "dateOfBirth": dob_clean,
+        "issueDate": issue_clean,
+        "expiryDate": expiry_clean,
         "isLifetime": is_lifetime,
         "gender": gender,
     }

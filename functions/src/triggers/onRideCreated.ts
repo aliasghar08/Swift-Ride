@@ -6,6 +6,7 @@ import { notifyDriversOfRide, notifyDriverOfPoolDetour } from '../modules/notifi
 import { resolveCityFootprint } from '../utils/cityFootprint';
 import { getVehiclePoolingProfile } from '../modules/rides/recalculateSharedFares';
 import { computePoolLowerBoundKm } from '../utils/poolDpOptimizer';
+import { BinaryHeap } from '../utils/binaryHeap';
 import * as geofire from 'geofire-common';
 
 export const onRideCreated = onDocumentCreated(
@@ -137,6 +138,12 @@ export const onRideCreated = onDocumentCreated(
             const lat = dData.currentLocation?.lat;
             const lng = dData.currentLocation?.lng;
             if (lat !== undefined && lng !== undefined) {
+              // Greedy rectangular bounding-box pre-filter before Haversine
+              const latDelta = radiusKm / 110.574;
+              const lngDelta = radiusKm / (111.32 * Math.max(0.2, Math.cos((center[0] * Math.PI) / 180)));
+              if (Math.abs(lat - center[0]) > latDelta || Math.abs(lng - center[1]) > lngDelta) {
+                continue;
+              }
               const distanceInKm = geofire.distanceBetween([lat, lng], center);
               if (distanceInKm <= radiusKm) {
                 seenIds.add(doc.id);
@@ -165,11 +172,13 @@ export const onRideCreated = onDocumentCreated(
       matchingDrivers = await queryDriversWithinRadius(effectiveTier2RadiusKm);
     }
 
-    // 3. Sort drivers by distance and take top 20
-    matchingDrivers.sort((a, b) => a.distanceKm - b.distanceKm);
-    const topDriverIds = matchingDrivers
-      .slice(0, APP_CONSTANTS.MAX_BROADCAST_DRIVERS)
-      .map((d) => d.id);
+    // 3. Select top K nearest drivers via bounded Max-Heap in O(N log K)
+    const topDrivers = BinaryHeap.topK(
+      matchingDrivers,
+      APP_CONSTANTS.MAX_BROADCAST_DRIVERS,
+      (a, b) => a.distanceKm - b.distanceKm
+    );
+    const topDriverIds = topDrivers.map((d) => d.id);
 
     // 4. Send FCM notifications to matching drivers
     const totalSeats = getVehiclePoolingProfile(rideData.vehicleType || 'car').maxPassengerSeats;

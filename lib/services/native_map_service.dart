@@ -829,25 +829,43 @@ class PolylineSimplifier {
 
   static List<LatLng> _douglasPeucker(List<LatLng> pts, double epsilon) {
     if (pts.length < 3) return pts;
-    double maxDist = 0.0;
-    int index = 0;
-    final start = pts.first;
-    final end = pts.last;
 
-    for (int i = 1; i < pts.length - 1; i++) {
-      final d = _perpendicularDist(pts[i], start, end);
-      if (d > maxDist) {
-        maxDist = d;
-        index = i;
+    final keep = List<bool>.filled(pts.length, false);
+    keep[0] = true;
+    keep[pts.length - 1] = true;
+
+    // Explicit LIFO stack of inclusive [startIdx, endIdx] spans.
+    final stack = <(int, int)>[(0, pts.length - 1)];
+
+    while (stack.isNotEmpty) {
+      final (startIdx, endIdx) = stack.removeLast();
+      if (endIdx - startIdx < 2) continue;
+
+      double maxDist = 0.0;
+      int splitIdx = startIdx;
+      final start = pts[startIdx];
+      final end = pts[endIdx];
+
+      for (int i = startIdx + 1; i < endIdx; i++) {
+        final d = _perpendicularDist(pts[i], start, end);
+        if (d > maxDist) {
+          maxDist = d;
+          splitIdx = i;
+        }
+      }
+
+      if (maxDist > epsilon) {
+        keep[splitIdx] = true;
+        stack.add((startIdx, splitIdx));
+        stack.add((splitIdx, endIdx));
       }
     }
 
-    if (maxDist > epsilon) {
-      final left = _douglasPeucker(pts.sublist(0, index + 1), epsilon);
-      final right = _douglasPeucker(pts.sublist(index), epsilon);
-      return [...left.sublist(0, left.length - 1), ...right];
+    final result = <LatLng>[];
+    for (int i = 0; i < pts.length; i++) {
+      if (keep[i]) result.add(pts[i]);
     }
-    return [start, end];
+    return result;
   }
 
   static double _perpendicularDist(LatLng p, LatLng a, LatLng b) {

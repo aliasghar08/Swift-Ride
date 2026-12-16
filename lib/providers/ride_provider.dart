@@ -5,6 +5,8 @@ import '../services/native/cloud_functions_client.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import '../core/utils/async_queues.dart';
+import '../core/utils/binary_heap.dart';
 import '../domain/models/demand_hotspot_model.dart';
 import '../domain/models/driver_profile_model.dart';
 import '../domain/models/cargo_batch_model.dart';
@@ -56,6 +58,19 @@ class RideProvider extends ChangeNotifier {
   bool _isSubmitting = false;
   bool _isAcceptingOffer = false;
   final Set<String> _inFlightOfferIds = <String>{};
+  final SerialAsyncQueue _mutationQueue = SerialAsyncQueue();
+  final BinaryHeap<RideOffer> _offerMinHeap = BinaryHeap<RideOffer>(_compareOffers);
+
+  static int _compareOffers(RideOffer a, RideOffer b) {
+    final comp = a.counterFare.compareTo(b.counterFare);
+    if (comp != 0) return comp;
+    final ratingComp = b.driverRating.compareTo(a.driverRating);
+    if (ratingComp != 0) return ratingComp;
+    return a.etaMinutes.compareTo(b.etaMinutes);
+  }
+
+  RideOffer? get bestOffer =>
+      _offerMinHeap.isNotEmpty ? _offerMinHeap.peek : _activeOffers.firstOrNull;
   String? _lastError;
   String? _autoNegotiateBanner;
   void Function(String message)? onAutoNegotiateAccepted;
@@ -682,16 +697,20 @@ class RideProvider extends ChangeNotifier {
     );
   }
 
-  /// Greedy sort: cheapest fare first, highest rating, then lowest ETA.
+  /// Greedy Min-Heap sort: cheapest fare first, highest rating, then lowest ETA.
   List<RideOffer> _sortOffersCheapestFirst(List<RideOffer> offers) {
-    final sorted = List<RideOffer>.from(offers);
-    sorted.sort((a, b) {
-      final comp = a.counterFare.compareTo(b.counterFare);
-      if (comp != 0) return comp;
-      final ratingComp = b.driverRating.compareTo(a.driverRating);
-      if (ratingComp != 0) return ratingComp;
-      return a.etaMinutes.compareTo(b.etaMinutes);
-    });
+    _offerMinHeap.clear();
+    for (final o in offers) {
+      _offerMinHeap.push(o);
+    }
+    final sorted = <RideOffer>[];
+    final temp = BinaryHeap<RideOffer>(_compareOffers);
+    for (final o in offers) {
+      temp.push(o);
+    }
+    while (temp.isNotEmpty) {
+      sorted.add(temp.pop());
+    }
     return sorted;
   }
 
@@ -805,7 +824,10 @@ class RideProvider extends ChangeNotifier {
     } catch (_) {}
 
     try {
-      final res = await _firestore.submitOffer(offer);
+      final res = await _mutationQueue.enqueue(
+        'offer_${rideId}_${driver.userId}',
+        () => _firestore.submitOffer(offer),
+      );
       final serverStatus = res?['status']?.toString().toUpperCase();
       if (serverStatus == 'ACCEPTED') {
         final agreed = (res?['agreedFare'] as num?)?.toDouble() ??
@@ -882,7 +904,10 @@ class RideProvider extends ChangeNotifier {
           throw Exception('Could not accept shared pool ride.');
         }
       } else {
-        await _firestore.acceptOffer(rideId, offer);
+        await _mutationQueue.enqueue(
+          'ride_$rideId',
+          () => _firestore.acceptOffer(rideId, offer),
+        );
       }
       if (_currentRide != null && (_currentRide!.id == rideId || rideId.isEmpty)) {
         _currentRide = _currentRide!.copyWith(

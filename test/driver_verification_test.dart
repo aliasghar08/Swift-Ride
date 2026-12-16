@@ -5,7 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:swiftride/services/ml/on_device_cnic_ocr_service.dart';
 
+import 'package:swiftride/core/network/network_connectivity_service.dart';
 import 'package:swiftride/core/provider/custom_provider.dart';
+import 'package:swiftride/presentation/common/ai_consent_dialog.dart'
+    as ai_consent;
+import 'package:swiftride/services/native/native_media_service.dart';
 import 'package:swiftride/core/utils/vehicle_validator.dart';
 import 'package:swiftride/domain/models/driver_document_model.dart';
 import 'package:swiftride/domain/models/driver_profile_model.dart';
@@ -1118,6 +1122,286 @@ void main() {
 
       expect(find.text('One-Time CNIC Verification'), findsNothing);
       expect(find.text('Upload Clear Front & Back'), findsNothing);
+    });
+  });
+
+  group('KYC Cache-Eviction Survival & Missing-File Recovery Tests', () {
+    Future<void> grantAiConsentForTest() async {
+      ai_consent.AiConsentDialog.consentNotifier.value = true;
+      final prefs = await ai_consent.SharedPreferences.getInstance();
+      await prefs.setBool(ai_consent.AiConsentDialog.consentKey, true);
+      NetworkConnectivityService.instance.setTestConnectivityOverride(true);
+    }
+
+    Widget buildScreenHost({
+      required AuthProvider auth,
+      required DriverProvider driverProv,
+      required Directory durableRoot,
+    }) {
+      return MaterialApp(
+        home: CustomMultiProvider(
+          providers: [
+            (child) => CustomChangeNotifierProvider<AuthProvider>(
+                  notifier: auth,
+                  child: child,
+                ),
+            (child) => CustomChangeNotifierProvider<DriverProvider>(
+                  notifier: driverProv,
+                  child: child,
+                ),
+          ],
+          child: DriverVerificationScreen(
+            durableRootOverride: durableRoot,
+          ),
+        ),
+      );
+    }
+
+    testWidgets('Cache-Eviction Survival: copies picked cache file to durable kyc_pending and verifies even after cache file is deleted', (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await grantAiConsentForTest();
+      final tempRoot = Directory.systemTemp.createTempSync('kyc_cache_evict_');
+      addTearDown(() {
+        if (tempRoot.existsSync()) tempRoot.deleteSync(recursive: true);
+      });
+      final cacheDir = Directory('${tempRoot.path}/cache')..createSync();
+      final durableRoot = Directory('${tempRoot.path}/files')..createSync();
+
+      final image = img.Image(width: 120, height: 80);
+      img.fill(image, color: img.ColorRgb8(20, 120, 220));
+      final cacheFile = File('${cacheDir.path}/swiftride_media_test.jpg')
+        ..writeAsBytesSync(img.encodeJpg(image));
+
+      final user = AppUser(
+        id: 'drv_cache_1',
+        phone: '+923001234567',
+        fullName: 'Tariq Mahmood',
+        role: UserRole.driver,
+        createdAt: DateTime.now(),
+      );
+      final auth = AuthProvider(initialUser: user, initialRole: UserRole.driver);
+      final driverProv = DriverProvider(
+        initialProfile: DriverProfile.empty(userId: 'drv_cache_1'),
+      );
+
+      await tester.pumpWidget(
+        buildScreenHost(
+          auth: auth,
+          driverProv: driverProv,
+          durableRoot: durableRoot,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final dynamic state = tester.state(find.byType(DriverVerificationScreen));
+      await tester.runAsync(() async {
+        await state.selectPickedFileForTesting(
+          DriverDocumentType.cnicFront,
+          cacheFile.path,
+        );
+      });
+      await tester.pump();
+
+      final durableFile = File(
+        '${durableRoot.path}/kyc_pending/swiftride_media_test.jpg',
+      );
+      expect(durableFile.existsSync(), isTrue);
+      expect(find.text('Ready to Verify'), findsOneWidget);
+
+      // Simulate OS / Infinix memory cleaner purging the volatile /cache/ file
+      cacheFile.deleteSync();
+      expect(cacheFile.existsSync(), isFalse);
+
+      // Tap Verify Now -> should succeed using durable kyc_pending copy without PathNotFoundException
+      await tester.runAsync(() async {
+        await state.verifyDocumentForTesting(
+          DriverDocumentType.cnicFront,
+          driverProv,
+          auth,
+        );
+      });
+      await tester.pump();
+
+      expect(driverProv.cnicFrontDoc, isNotNull);
+      expect(driverProv.docError, isNull);
+    });
+
+    test('FirestoreDriverService.uploadAndVerifyDriverDocument throws clean StateError on deleted file', () async {
+      NetworkConnectivityService.instance.setTestConnectivityOverride(true);
+      final service = FirestoreDriverService();
+
+      await expectLater(
+        () => service.uploadAndVerifyDriverDocument(
+          driverId: 'drv_missing_1',
+          type: DriverDocumentType.cnicFront,
+          imageBase64: '',
+          imagePath: '/nonexistent/cache/swiftride_media_deleted.jpg',
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('Selected photo is no longer available on device'),
+          ),
+        ),
+      );
+    });
+
+    testWidgets('Missing-File Graceful Recovery: resets Ready to Verify and shows friendly message without PathNotFoundException', (tester) async {
+      await grantAiConsentForTest();
+      final tempRoot = Directory.systemTemp.createTempSync('kyc_missing_');
+      addTearDown(() {
+        if (tempRoot.existsSync()) tempRoot.deleteSync(recursive: true);
+      });
+      final durableRoot = Directory('${tempRoot.path}/files')..createSync();
+      final deletedFile = File('${tempRoot.path}/cache/deleted_cnic.jpg')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync([0xFF, 0xD8, 0xFF, 0xD9]);
+
+      final user = AppUser(
+        id: 'drv_missing_ui_1',
+        phone: '+923001234567',
+        fullName: 'Tariq Mahmood',
+        role: UserRole.driver,
+        createdAt: DateTime.now(),
+      );
+      final auth = AuthProvider(initialUser: user, initialRole: UserRole.driver);
+      final driverProv = DriverProvider(
+        initialProfile: DriverProfile.empty(userId: 'drv_missing_ui_1'),
+      );
+
+      await tester.pumpWidget(
+        buildScreenHost(
+          auth: auth,
+          driverProv: driverProv,
+          durableRoot: durableRoot,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final dynamic state = tester.state(find.byType(DriverVerificationScreen));
+      state.setRawSelectedFileForTesting(
+        DriverDocumentType.cnicFront,
+        deletedFile,
+      );
+      await tester.pump();
+      expect(find.text('Ready to Verify'), findsOneWidget);
+
+      // Now delete the file right before tapping Verify Now
+      deletedFile.deleteSync();
+
+      await tester.runAsync(() async {
+        await state.verifyDocumentForTesting(
+          DriverDocumentType.cnicFront,
+          driverProv,
+          auth,
+        );
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Ready to Verify'), findsNothing);
+      expect(
+        find.text(
+          'Selected photo is no longer available on device. Please select it again.',
+        ),
+        findsAtLeastNWidgets(1),
+      );
+    });
+
+    testWidgets('Lifecycle Resume & Double-Tap Resilience: clears deleted file on resume and guards concurrent Verify Now taps', (tester) async {
+      await grantAiConsentForTest();
+      final tempRoot = Directory.systemTemp.createTempSync('kyc_lifecycle_');
+      addTearDown(() {
+        if (tempRoot.existsSync()) tempRoot.deleteSync(recursive: true);
+      });
+      final cacheDir = Directory('${tempRoot.path}/cache')..createSync();
+      final durableRoot = Directory('${tempRoot.path}/files')..createSync();
+
+      final ephemeralFile = File('${cacheDir.path}/ephemeral.jpg')
+        ..writeAsBytesSync([0xFF, 0xD8, 0xFF, 0xD9]);
+
+      final user = AppUser(
+        id: 'drv_life_1',
+        phone: '+923001234567',
+        fullName: 'Tariq Mahmood',
+        role: UserRole.driver,
+        createdAt: DateTime.now(),
+      );
+      final auth = AuthProvider(initialUser: user, initialRole: UserRole.driver);
+      final driverProv = DriverProvider(
+        initialProfile: DriverProfile.empty(userId: 'drv_life_1'),
+      );
+
+      await tester.pumpWidget(
+        buildScreenHost(
+          auth: auth,
+          driverProv: driverProv,
+          durableRoot: durableRoot,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final dynamic state = tester.state(find.byType(DriverVerificationScreen));
+      state.setRawSelectedFileForTesting(
+        DriverDocumentType.cnicFront,
+        ephemeralFile,
+      );
+      await tester.pump();
+      expect(find.text('Ready to Verify'), findsOneWidget);
+
+      // Delete the unpersisted file, then simulate AppLifecycleState.resumed
+      ephemeralFile.deleteSync();
+      await tester.runAsync(() async {
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Ready to Verify'), findsNothing);
+      expect(
+        find.text(
+          'Selected photo is no longer available on device. Please select it again.',
+        ),
+        findsAtLeastNWidgets(1),
+      );
+
+      // Now persist a valid file and fire rapid double-tap verification calls
+      final image = img.Image(width: 100, height: 60);
+      img.fill(image, color: img.ColorRgb8(50, 180, 90));
+      final validFile = File('${cacheDir.path}/valid_double_tap.jpg')
+        ..writeAsBytesSync(img.encodeJpg(image));
+
+      await tester.runAsync(() async {
+        await state.selectPickedFileForTesting(
+          DriverDocumentType.cnicFront,
+          validFile.path,
+        );
+      });
+      await tester.pump();
+
+      await tester.runAsync(() async {
+        final f1 = state.verifyDocumentForTesting(
+          DriverDocumentType.cnicFront,
+          driverProv,
+          auth,
+        );
+        final f2 = state.verifyDocumentForTesting(
+          DriverDocumentType.cnicFront,
+          driverProv,
+          auth,
+        );
+        await Future.wait<void>([f1, f2]);
+      });
+      await tester.pump();
+
+      expect(driverProv.cnicFrontDoc, isNotNull);
+      // Cleanup helper coverage
+      await NativeMediaService.instance.deleteDurableFileIfExists(null);
     });
   });
 }

@@ -56,4 +56,37 @@ enum RideStatus {
         return 'Cancelled';
     }
   }
+
+  /// Directed Acyclic Graph (DAG) of valid ride lifecycle transitions.
+  static const Map<RideStatus, Set<RideStatus>> validTransitions = {
+    RideStatus.requested: {RideStatus.accepted, RideStatus.cancelled},
+    RideStatus.accepted: {
+      RideStatus.driverArrived,
+      RideStatus.inProgress,
+      RideStatus.cancelled,
+    },
+    RideStatus.driverArrived: {RideStatus.inProgress, RideStatus.cancelled},
+    RideStatus.inProgress: {RideStatus.completed, RideStatus.cancelled},
+    RideStatus.completed: <RideStatus>{},
+    RideStatus.cancelled: <RideStatus>{},
+  };
+
+  /// Returns `true` iff transitioning from [this] to [next] is a valid DAG edge.
+  bool canTransitionTo(RideStatus next) =>
+      validTransitions[this]?.contains(next) ?? false;
+}
+
+/// Directed Acyclic Graph (DAG) of valid driver offer lifecycle transitions.
+class OfferStatusDag {
+  OfferStatusDag._();
+
+  static const Map<String, Set<String>> validTransitions = {
+    'PENDING': {'ACCEPTED', 'REJECTED', 'EXPIRED'},
+    'ACCEPTED': <String>{},
+    'REJECTED': <String>{},
+    'EXPIRED': <String>{},
+  };
+
+  static bool canTransition(String from, String to) =>
+      validTransitions[from.toUpperCase()]?.contains(to.toUpperCase()) ?? false;
 }

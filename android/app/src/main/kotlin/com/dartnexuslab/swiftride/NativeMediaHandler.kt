@@ -71,6 +71,10 @@ class NativeMediaHandler(private val activity: ComponentActivity) :
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "getDurableDir") {
+            result.success(activity.filesDir.absolutePath)
+            return
+        }
         if (call.method != "pickImage") {
             result.notImplemented()
             return

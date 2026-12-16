@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/utils/async_queues.dart';
 import '../../core/utils/geohash_util.dart';
 import '../../core/utils/route_dp_optimizer.dart';
 import '../../services/native_map_service.dart';
@@ -637,6 +638,8 @@ class RiderViewModel extends ChangeNotifier {
             ? resolvedAddress
             : CoordinateParser.formatOfflineGeotag(lat, lng),
       );
+    } on ConflatedSupersededException {
+      return;
     } catch (e) {
       debugPrint('[RiderViewModel] reverseGeocode failed: $e');
     } finally {
@@ -663,7 +666,48 @@ class RiderViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  static const int _maxRouteUndoDepth = 5;
+  final List<({LocationPoint? pickup, LocationPoint? dropoff, List<LocationPoint> stops})>
+      _routeUndoStack = [];
+
+  bool get canUndoRouteEdit => _routeUndoStack.isNotEmpty;
+
+  void _pushRouteUndoSnapshot() {
+    if (_routeUndoStack.length >= _maxRouteUndoDepth) {
+      _routeUndoStack.removeAt(0);
+    }
+    _routeUndoStack.add((
+      pickup: _pickupLocation,
+      dropoff: _dropoffLocation,
+      stops: List<LocationPoint>.from(_transitStops),
+    ));
+  }
+
+  /// Restores the most recent pickup, drop-off, and transit stop snapshot
+  /// from the LIFO undo stack.
+  Future<bool> undoLastRouteEdit() async {
+    if (_routeUndoStack.isEmpty) return false;
+    final snap = _routeUndoStack.removeLast();
+    _pickupLocation = snap.pickup;
+    pickupController.text = snap.pickup?.address ?? '';
+    _dropoffLocation = snap.dropoff;
+    dropoffController.text = snap.dropoff?.address ?? '';
+    _transitStops
+      ..clear()
+      ..addAll(snap.stops);
+    if (_transitStops.isEmpty) {
+      _autoPrivateNotice = null;
+    }
+    _deviceService.triggerHaptic('selection');
+    notifyListeners();
+    if (_pickupLocation != null && _dropoffLocation != null) {
+      await autoFetchRoute();
+    }
+    return true;
+  }
+
   Future<void> setPickup(LocationPoint point) async {
+    _pushRouteUndoSnapshot();
     _pickupLocation = point;
     pickupController.text = point.address;
     _hasPickupFromGps = true;
@@ -675,6 +719,7 @@ class RiderViewModel extends ChangeNotifier {
   }
 
   Future<void> setDestination(LocationPoint point) async {
+    _pushRouteUndoSnapshot();
     _dropoffLocation = point;
     dropoffController.text = point.address;
     notifyListeners();
@@ -736,6 +781,7 @@ class RiderViewModel extends ChangeNotifier {
   /// Seat Pooling to Private/Full-Vehicle on multi-seat vehicles.
   Future<bool> addTransitStop(LocationPoint point) async {
     if (_transitStops.length >= 3) return false;
+    _pushRouteUndoSnapshot();
     _transitStops.add(point);
     final isMultiSeat = _selectedVehicleType == VehicleType.car ||
         _selectedVehicleType == VehicleType.sevenSeater;
@@ -756,6 +802,7 @@ class RiderViewModel extends ChangeNotifier {
 
   Future<void> updateTransitStop(int index, LocationPoint point) async {
     if (index < 0 || index >= _transitStops.length) return;
+    _pushRouteUndoSnapshot();
     _transitStops[index] = point;
     _deviceService.triggerHaptic('selection');
     notifyListeners();
@@ -764,6 +811,7 @@ class RiderViewModel extends ChangeNotifier {
 
   Future<void> removeTransitStop(int index) async {
     if (index < 0 || index >= _transitStops.length) return;
+    _pushRouteUndoSnapshot();
     _transitStops.removeAt(index);
     if (_transitStops.isEmpty) {
       _autoPrivateNotice = null;
@@ -785,6 +833,7 @@ class RiderViewModel extends ChangeNotifier {
       targetIndex -= 1;
     }
     if (oldIndex == targetIndex) return;
+    _pushRouteUndoSnapshot();
     final item = _transitStops.removeAt(oldIndex);
     _transitStops.insert(targetIndex, item);
     _deviceService.triggerHaptic('selection');
@@ -794,6 +843,7 @@ class RiderViewModel extends ChangeNotifier {
 
   Future<void> clearTransitStops() async {
     if (_transitStops.isEmpty) return;
+    _pushRouteUndoSnapshot();
     _transitStops.clear();
     _autoPrivateNotice = null;
     notifyListeners();

@@ -9,6 +9,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import '../core/constants/app_constants.dart';
+import '../core/utils/async_queues.dart';
 import '../core/utils/geohash_util.dart';
 import 'location_models.dart';
 import 'native/native_channel_constants.dart';
@@ -65,6 +66,40 @@ class LocationService {
   final StreamController<String> _driverAutoOfflineController =
       StreamController<String>.broadcast();
   Stream<String> get driverAutoOfflineStream => _driverAutoOfflineController.stream;
+
+  /// Bounded FIFO ring-buffer (capacity 64) for offline GPS telemetry updates
+  /// during 2G/3G drops, coalescing stationary duplicates (< 10 m).
+  final BoundedRingQueue<LocationUpdate> _offlineTelemetryQueue =
+      BoundedRingQueue<LocationUpdate>(capacity: 64);
+  LocationUpdate? _lastBufferedTelemetry;
+
+  int get offlineTelemetryCount => _offlineTelemetryQueue.length;
+
+  /// Buffers an offline [LocationUpdate], coalescing stationary duplicates
+  /// within 10 meters of the previously buffered point.
+  void bufferOfflineTelemetry(LocationUpdate update) {
+    final prev = _lastBufferedTelemetry;
+    if (prev != null) {
+      final movedMeters = GeohashUtil.distanceKm(
+            prev.latitude,
+            prev.longitude,
+            update.latitude,
+            update.longitude,
+          ) *
+          1000.0;
+      if (movedMeters < 10.0) {
+        return;
+      }
+    }
+    _lastBufferedTelemetry = update;
+    _offlineTelemetryQueue.enqueue(update);
+  }
+
+  /// Drains all buffered offline telemetry updates in chronological FIFO order.
+  List<LocationUpdate> drainOfflineTelemetry() {
+    _lastBufferedTelemetry = null;
+    return _offlineTelemetryQueue.drain();
+  }
 
   double _currentLat = AppConstants.defaultLat;
   double _currentLng = AppConstants.defaultLng;

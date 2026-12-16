@@ -76,6 +76,37 @@ export function optimizePoolWaypoints(
     return { orderedWaypoints: [], totalDistanceKm: 0 };
   }
 
+  // For > 5 pickup/dropoff pairs (m > 10), fall back to O(m^2) Greedy
+  // Nearest-Feasible-Next while strictly enforcing pickup-before-dropoff.
+  if (m > 10) {
+    const visited = Array<boolean>(m).fill(false);
+    const ordered: PoolWaypointNode[] = [];
+    let totalDistanceKm = 0;
+    let curCoord: [number, number] = driverCoord;
+
+    for (let step = 0; step < m; step++) {
+      let bestIdx = -1;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (let j = 0; j < m; j++) {
+        if (visited[j]) continue;
+        const reqPickup = pickupIdxForDropoff.get(j);
+        if (reqPickup !== undefined && !visited[reqPickup]) continue;
+        const d = geofire.distanceBetween(curCoord, [nodes[j].lat, nodes[j].lng]);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = j;
+        }
+      }
+      if (bestIdx === -1) break;
+      visited[bestIdx] = true;
+      ordered.push(nodes[bestIdx]);
+      totalDistanceKm += bestDist;
+      curCoord = [nodes[bestIdx].lat, nodes[bestIdx].lng];
+    }
+
+    return { orderedWaypoints: ordered, totalDistanceKm };
+  }
+
   const fromDriver = nodes.map((n) =>
     geofire.distanceBetween(driverCoord, [n.lat, n.lng])
   );

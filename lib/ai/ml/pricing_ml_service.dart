@@ -185,15 +185,53 @@ class PricingMLService {
       rawFares.add(raw.clamp(50.0, leg.soloMaxFare));
     }
 
-    // Enforce 1.18x direct cost floor across combined trip (respecting soloMaxFare ceiling)
+    // Enforce 1.18x direct cost floor across combined trip using 1D DP over
+    // 5-PKR increments (respecting each passenger's soloMaxFare ceiling).
     double sumFares = rawFares.fold(0.0, (s, v) => s + v);
     if (sumFares < directCostFloor) {
-      final deficit = directCostFloor - sumFares;
-      final perLegAdd = ((deficit / verifiedLegs.length) / 5.0).ceil() * 5.0;
-      for (var i = 0; i < rawFares.length; i++) {
-        rawFares[i] = math.min(verifiedLegs[i].soloMaxFare, rawFares[i] + perLegAdd);
+      final neededUnits = ((directCostFloor - sumFares) / 5.0).ceil();
+      final caps = List<int>.generate(
+        verifiedLegs.length,
+        (i) => math.max(0, ((verifiedLegs[i].soloMaxFare - rawFares[i]) / 5.0).floor()),
+      );
+      final totalCap = caps.fold<int>(0, (s, c) => s + c);
+      final targetUnits = math.min(neededUnits, totalCap);
+
+      if (targetUnits > 0) {
+        // 1D DP minimizing sum-of-squares step-up across verified passengers.
+        const inf = 1 << 29;
+        var dp = List<int>.filled(targetUnits + 1, inf);
+        dp[0] = 0;
+        final choices = List.generate(
+          verifiedLegs.length,
+          (_) => List<int>.filled(targetUnits + 1, 0),
+        );
+
+        for (var i = 0; i < verifiedLegs.length; i++) {
+          final nextDp = List<int>.filled(targetUnits + 1, inf);
+          final cap = caps[i];
+          for (var u = 0; u <= targetUnits; u++) {
+            if (dp[u] >= inf) continue;
+            final maxAdd = math.min(cap, targetUnits - u);
+            for (var add = 0; add <= maxAdd; add++) {
+              final cost = dp[u] + add * add;
+              if (cost < nextDp[u + add]) {
+                nextDp[u + add] = cost;
+                choices[i][u + add] = add;
+              }
+            }
+          }
+          dp = nextDp;
+        }
+
+        var rem = targetUnits;
+        for (var i = verifiedLegs.length - 1; i >= 0; i--) {
+          final add = choices[i][rem];
+          rawFares[i] = math.min(verifiedLegs[i].soloMaxFare, rawFares[i] + add * 5.0);
+          rem -= add;
+        }
+        sumFares = rawFares.fold(0.0, (s, v) => s + v);
       }
-      sumFares = rawFares.fold(0.0, (s, v) => s + v);
     }
 
     final updatedLegs = <SharedPassengerLeg>[];

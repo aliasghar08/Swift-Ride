@@ -682,6 +682,8 @@ class AuthProvider extends ChangeNotifier {
     await updateUserProfile(fullName: fullName);
   }
 
+  final ValueNotifier<double?> avatarUploadProgress = ValueNotifier<double?>(null);
+
   /// Uploads a new profile photo to Firebase Storage and updates the user profile.
   Future<String> uploadProfilePhoto(
     Uint8List bytes, {
@@ -689,14 +691,38 @@ class AuthProvider extends ChangeNotifier {
   }) async {
     final uid = _currentUser.id;
     if (uid.isEmpty) throw StateError('No user signed in');
-    final storage = FirebaseStorageService();
-    final url = await storage.uploadUserProfilePhoto(
-      userId: uid,
-      bytes: bytes,
-      mimeType: mimeType,
-    );
-    await updateUserProfile(photoUrl: url);
-    return url;
+    avatarUploadProgress.value = 0.05;
+    try {
+      final storage = FirebaseStorageService();
+      final url = await storage.uploadUserProfilePhoto(
+        userId: uid,
+        bytes: bytes,
+        mimeType: mimeType,
+        onProgress: (p) => avatarUploadProgress.value = p.clamp(0.05, 1.0),
+      );
+      if (Firebase.apps.isNotEmpty) {
+        try {
+          await FirebaseAuth.instance.currentUser?.updatePhotoURL(url);
+        } catch (_) {}
+      }
+      await updateUserProfile(photoUrl: url);
+      return url;
+    } finally {
+      avatarUploadProgress.value = null;
+    }
+  }
+
+  /// Deletes the user's profile avatar from Firebase Storage and clears `photoUrl`.
+  Future<void> removeProfilePhoto() async {
+    final uid = _currentUser.id;
+    if (uid.isEmpty) return;
+    await FirebaseStorageService().deleteFile('users/$uid/avatar.jpg');
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        await FirebaseAuth.instance.currentUser?.updatePhotoURL(null);
+      } catch (_) {}
+    }
+    await updateUserProfile(clearPhotoUrl: true);
   }
 
   /// Updates user profile fields (name, phone, optional email, photoUrl, and role) across
@@ -706,6 +732,7 @@ class AuthProvider extends ChangeNotifier {
     String? phone,
     String? email,
     String? photoUrl,
+    bool clearPhotoUrl = false,
     UserRole? role,
   }) async {
     final nextName = (fullName != null && fullName.trim().isNotEmpty)
@@ -718,7 +745,7 @@ class AuthProvider extends ChangeNotifier {
         ? (email.trim().isEmpty ? null : email.trim())
         : _currentUser.email;
     final nextRole = role ?? _currentUser.role;
-    final nextPhoto = photoUrl ?? _currentUser.photoUrl;
+    final nextPhoto = clearPhotoUrl ? null : (photoUrl ?? _currentUser.photoUrl);
 
     _currentUser = AppUser(
       id: _currentUser.id.isNotEmpty

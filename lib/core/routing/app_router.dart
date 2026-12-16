@@ -18,6 +18,7 @@ import '../../presentation/common/shared_trip_screen.dart';
 import '../../ai/ai.dart';
 import '../../presentation/auth/phone_auth_screen.dart';
 import '../../presentation/rider/ride_history_screen.dart';
+import '../../presentation/profile/profile_screen.dart';
 
 /// The central shell displaying the active role view (Rider, Driver, or Admin)
 /// with the persistent top ModeAppBar.
@@ -305,6 +306,13 @@ class AppRouter {
     if (uri.path == '/history') {
       return smoothRoute(
         const RideHistoryScreen(),
+        settings: settings,
+      );
+    }
+
+    if (uri.path == '/profile') {
+      return smoothRoute(
+        const ProfileScreen(),
         settings: settings,
       );
     }

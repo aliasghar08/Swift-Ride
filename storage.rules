@@ -36,9 +36,18 @@ service firebase.storage {
     // Accessible by all authenticated riders and drivers for mutual identification
     match /users/{userId}/{fileName} {
       allow read: if isAuthenticated();
-      allow write: if isOwner(userId)
+      allow create, update: if isOwner(userId)
         && request.resource.size < 10 * 1024 * 1024 // 10MB limit
         && isImage();
+      allow delete: if isOwner(userId);
+    }
+
+    match /users/{userId}/profile/{allPaths=**} {
+      allow read: if isAuthenticated();
+      allow create, update: if isOwner(userId)
+        && request.resource.size < 10 * 1024 * 1024 // 10MB limit
+        && isImage();
+      allow delete: if isOwner(userId);
     }
 
     // 2. Sensitive Driver Documents (CNIC Front/Back, Driving License, Vehicle Registration)

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -19,9 +20,14 @@ import '../common/native_ad_card_widget.dart';
 /// Screen displaying the user's historical trips with complete location, route,
 /// fare, and timestamp metadata queried via Firestore composite indexes.
 class RideHistoryScreen extends StatefulWidget {
-  const RideHistoryScreen({super.key, this.onBookAgain});
+  const RideHistoryScreen({
+    super.key,
+    this.onBookAgain,
+    this.onReturnRoute,
+  });
 
   final void Function(RideModel ride)? onBookAgain;
+  final void Function(RideModel ride)? onReturnRoute;
 
   @override
   State<RideHistoryScreen> createState() => _RideHistoryScreenState();
@@ -317,8 +323,16 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
     final fareText = 'PKR ${fare.toStringAsFixed(0)}';
     final dateStr = _formatDate(ride.createdAt);
 
-    return Container(
-      decoration: BoxDecoration(
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: () => RideHistoryDetailSheet.show(
+        context,
+        ride: ride,
+        onRepeatRide: widget.onBookAgain,
+        onReturnRoute: widget.onReturnRoute,
+      ),
+      child: Container(
+        decoration: BoxDecoration(
         color: c.surface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
@@ -523,12 +537,30 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
                   },
                   icon: const Icon(Icons.replay_rounded, size: 15),
                   label: Text(
-                    ride.isCargo ? 'Send Cargo Again' : 'Book Again',
+                    ride.isCargo ? 'Send Cargo Again' : 'Repeat Ride',
                     style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                   ),
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     foregroundColor: AppTheme.accentCyan,
+                  ),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('return_route_btn'),
+                  onPressed: () {
+                    if (widget.onReturnRoute != null) {
+                      widget.onReturnRoute!(ride);
+                    }
+                    Navigator.of(context).pop(ride);
+                  },
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 15),
+                  label: const Text(
+                    'Return Route',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: AppTheme.emeraldGreen,
                   ),
                 ),
                 if (ride.driverId != null && ride.driverId!.isNotEmpty)
@@ -568,6 +600,7 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
             ),
           ],
         ],
+      ),
       ),
     );
   }
@@ -724,5 +757,139 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
     }
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     return '${months[dt.month - 1]} ${dt.day}, ${dt.year} • $timeStr';
+  }
+}
+
+/// Complete receipt & route timeline sheet for a historical [RideModel],
+/// with 1-tap **Repeat Ride** and **Return Route** rebooking actions.
+class RideHistoryDetailSheet extends StatelessWidget {
+  final RideModel ride;
+  final void Function(RideModel ride)? onRepeatRide;
+  final void Function(RideModel ride)? onReturnRoute;
+
+  const RideHistoryDetailSheet({
+    super.key,
+    required this.ride,
+    this.onRepeatRide,
+    this.onReturnRoute,
+  });
+
+  static Future<void> show(
+    BuildContext context, {
+    required RideModel ride,
+    void Function(RideModel ride)? onRepeatRide,
+    void Function(RideModel ride)? onReturnRoute,
+  }) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => RideHistoryDetailSheet(
+        ride: ride,
+        onRepeatRide: onRepeatRide,
+        onReturnRoute: onReturnRoute,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shortId =
+        '#SR-${ride.id.substring(0, math.min(6, ride.id.length)).toUpperCase()}';
+    final agreedFare = (ride.acceptedFare ?? ride.offeredFare).round();
+    final proposedFare = ride.offeredFare.round();
+    final isShared = ride.bookedSeats > 1 || ride.isShared;
+
+    return SafeArea(
+      child: Container(
+        margin: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Trip Receipt $shortId',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Chip(label: Text(ride.status.displayName)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text('Pickup: ${ride.pickup.address}'),
+              for (final stop in ride.stops)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Stop ${stop.stopIndex + 1}: ${stop.location.address} (${stop.status})',
+                  ),
+                ),
+              const SizedBox(height: 4),
+              Text('Drop-off: ${ride.dropoff.address}'),
+              const Divider(height: 20),
+              Text(
+                '${ride.vehicleType.toUpperCase()} • ${ride.bookedSeats} seat(s) • ${isShared ? "Shared" : "Private"}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${ride.distanceKm.toStringAsFixed(1)} km • ${ride.durationMin.toStringAsFixed(0)} min • PIN: ${ride.pin}',
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Agreed Fare: PKR $agreedFare (Proposed: PKR $proposedFare) • ${(ride.paymentMethod ?? "cash").toUpperCase()}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.emeraldGreen,
+                ),
+              ),
+              if (ride.driverId != null && ride.driverId!.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text('Captain ID: ${ride.driverId}'),
+              ],
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('detail_repeat_ride_btn'),
+                      onPressed: () {
+                        onRepeatRide?.call(ride);
+                        Navigator.of(context).pop();
+                      },
+                      icon: const Icon(Icons.replay_rounded, size: 16),
+                      label: const Text('Repeat Ride'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      key: const Key('detail_return_route_btn'),
+                      onPressed: () {
+                        onReturnRoute?.call(ride);
+                        Navigator.of(context).pop();
+                      },
+                      icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                      label: const Text('Return Route'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

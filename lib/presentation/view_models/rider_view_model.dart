@@ -761,6 +761,44 @@ class RiderViewModel extends ChangeNotifier {
     }
   }
 
+  /// Restores the exact `Pickup -> [Stops] -> Drop-off` itinerary, vehicle type,
+  /// and seat count from a historical [ride] and fetches a live route & AI fare.
+  Future<void> repeatRideFromHistory(RideModel ride) async {
+    _pushRouteUndoSnapshot();
+    _pickupLocation = ride.pickup;
+    pickupController.text = ride.pickup.address;
+    _dropoffLocation = ride.dropoff;
+    dropoffController.text = ride.dropoff.address;
+    _transitStops
+      ..clear()
+      ..addAll(ride.stops.map((s) => s.location));
+    _selectedVehicleType = VehicleTypeX.fromString(ride.vehicleType);
+    _bookedSeats = ride.bookedSeats.clamp(1, _selectedVehicleType.seats);
+    _hasPickupFromGps = false;
+    _fareTouchedByUser = false;
+    notifyListeners();
+    await autoFetchRoute();
+  }
+
+  /// Swaps origin and destination (`Drop-off -> [Reversed Stops] -> Pickup`)
+  /// from a historical [ride] and computes a fresh return route & AI fare.
+  Future<void> bookReturnRideFromHistory(RideModel ride) async {
+    _pushRouteUndoSnapshot();
+    _pickupLocation = ride.dropoff;
+    pickupController.text = ride.dropoff.address;
+    _dropoffLocation = ride.pickup;
+    dropoffController.text = ride.pickup.address;
+    _transitStops
+      ..clear()
+      ..addAll(ride.stops.reversed.map((s) => s.location));
+    _selectedVehicleType = VehicleTypeX.fromString(ride.vehicleType);
+    _bookedSeats = ride.bookedSeats.clamp(1, _selectedVehicleType.seats);
+    _hasPickupFromGps = false;
+    _fareTouchedByUser = false;
+    notifyListeners();
+    await autoFetchRoute();
+  }
+
   /// Automatically fetches the route polyline and calculates AI sweet-spot pricing.
   Future<void> fetchRoute() => autoFetchRoute();
 

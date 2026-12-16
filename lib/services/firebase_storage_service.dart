@@ -37,11 +37,14 @@ class FirebaseStorageService {
     required Uint8List bytes,
     required String mimeType,
     Map<String, String>? customMetadata,
+    void Function(double progress)? onProgress,
   }) async {
+    onProgress?.call(0.15);
     if (!_isFirebaseReady) {
       final bucket = FirebaseStorageHttpClient.instance.resolvedBucket;
       final simUrl = 'https://firebasestorage.googleapis.com/v0/b/$bucket/o/${Uri.encodeComponent(storagePath)}?alt=media';
       _memoryUrls[storagePath] = simUrl;
+      onProgress?.call(1.0);
       return simUrl;
     }
 
@@ -50,8 +53,10 @@ class FirebaseStorageService {
       storagePath: storagePath,
       bytes: bytes,
       contentType: mimeType,
+      onProgress: onProgress,
     );
     _memoryUrls[storagePath] = downloadUrl;
+    onProgress?.call(1.0);
     return downloadUrl;
   }
 
@@ -108,6 +113,7 @@ class FirebaseStorageService {
     required String userId,
     required Uint8List bytes,
     String mimeType = 'image/jpeg',
+    void Function(double progress)? onProgress,
   }) async {
     final ext = _extensionForMime(mimeType);
     final path = 'users/$userId/avatar.$ext';
@@ -115,8 +121,10 @@ class FirebaseStorageService {
       storagePath: path,
       bytes: bytes,
       mimeType: mimeType,
+      onProgress: onProgress,
       customMetadata: {
         'userId': userId,
+        'cacheControl': 'public, max-age=3600',
         'uploadedAt': DateTime.now().toIso8601String(),
       },
     );

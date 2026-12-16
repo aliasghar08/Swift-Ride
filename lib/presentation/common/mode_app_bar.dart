@@ -643,6 +643,25 @@ class ModeAppBar extends StatelessWidget implements PreferredSizeWidget {
                 const Divider(),
                 const SizedBox(height: 8),
                 ListTile(
+                  key: const Key('mode_app_bar_full_profile_tile'),
+                  leading: const Icon(
+                    Icons.account_circle_outlined,
+                    color: AppTheme.emeraldGreen,
+                  ),
+                  title: const Text(
+                    'View Full Profile',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Avatar, linked accounts, Captain readiness & safety',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Navigator.of(context).pushNamed('/profile');
+                  },
+                ),
+                ListTile(
                   leading: const Icon(
                     Icons.manage_accounts_outlined,
                     color: AppTheme.primaryBlue,

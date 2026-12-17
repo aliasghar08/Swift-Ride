@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
+import '../core/services/app_diagnostic_log_service.dart';
 import '../domain/models/user_model.dart';
 import '../domain/models/user_role.dart';
 import '../services/auth_service.dart';
@@ -162,6 +163,7 @@ class AuthProvider extends ChangeNotifier {
       if (user != null && !user.isAnonymous) {
         _hasSeenFirebaseUser = true;
         _coldStartNullTimer?.cancel();
+        unawaited(AppDiagnosticLogService.instance.syncRemoteConfig());
         _coldStartNullTimer = null;
         _requiresReauth = false;
         try {
@@ -219,6 +221,11 @@ class AuthProvider extends ChangeNotifier {
             debugPrint(
               '[AUTH_DIAG] STALE_CACHE_NO_SESSION reason=session_lost cachedUid=${_currentUser.id}',
             );
+            AppDiagnosticLogService.instance.logWarning(
+              tag: DiagnosticTag.auth,
+              code: 'session-lost',
+              shortMessage: 'Firebase session lost; re-authentication required.',
+            );
             _requiresReauth = true;
             notifyListeners();
           }
@@ -231,6 +238,11 @@ class AuthProvider extends ChangeNotifier {
             if (stillNoUser && !_requiresReauth) {
               debugPrint(
                 '[AUTH_DIAG] STALE_CACHE_NO_SESSION reason=cold_start_timeout cachedUid=${_currentUser.id}',
+              );
+              AppDiagnosticLogService.instance.logWarning(
+                tag: DiagnosticTag.auth,
+                code: 'cold-start-timeout',
+                shortMessage: 'Auth session cold-start timed out; sign-in required.',
               );
               _requiresReauth = true;
               notifyListeners();

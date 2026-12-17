@@ -6,6 +6,7 @@ import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import '../../core/services/app_diagnostic_log_service.dart';
 
 /// Typed exception thrown when a Firebase Cloud Function returns an error
 /// response or fails at the transport layer.
@@ -166,6 +167,7 @@ class CloudFunctionsClient {
 
     final encodedBody = jsonEncode({'data': payload ?? <String, dynamic>{}});
 
+    final stopwatch = Stopwatch()..start();
     CloudFunctionsHttpResponse response =
         await _sendPost(uri, headers, encodedBody, timeout, functionName);
 
@@ -176,6 +178,12 @@ class CloudFunctionsClient {
     bool didRetryWithFreshToken = false;
     if (response.statusCode == 401 && _isOnCallUnauthenticated(decoded)) {
       debugPrint('[AUTH_DIAG] ONCALL_UNAUTHENTICATED fn=$functionName region=$region status=401 retrying=true');
+      AppDiagnosticLogService.instance.logWarning(
+        tag: DiagnosticTag.auth,
+        code: 'http-401-retry',
+        httpStatus: 401,
+        shortMessage: '$functionName returned 401; refreshing token and retrying.',
+      );
       final refreshedToken = await _resolveIdToken(
         forceRefresh: true,
         requireAuthenticated: authenticatedDispatchCallables.contains(functionName),
@@ -214,6 +222,12 @@ class CloudFunctionsClient {
           '[AUTH_DIAG] APP_CHECK_REJECT fn=$functionName region=$region '
           'hadAppCheck=${headers.containsKey('X-Firebase-AppCheck')} status=${response.statusCode}',
         );
+        AppDiagnosticLogService.instance.logError(
+          tag: DiagnosticTag.appcheck,
+          code: 'app-check-failed',
+          httpStatus: response.statusCode,
+          shortMessage: 'App Check rejected $functionName (${stopwatch.elapsedMilliseconds}ms).',
+        );
         throw AppFunctionException(
           code: 'app-check-failed',
           message: 'Device verification (App Check) failed for $functionName. Please retry or update Google Play Services.',
@@ -226,6 +240,13 @@ class CloudFunctionsClient {
       } else if (response.statusCode == 404 || normalizedCode == 'not-found') {
         debugPrint('[AUTH_DIAG] REGION_404 fn=$functionName region=$region status=${response.statusCode}');
       }
+      AppDiagnosticLogService.instance.logError(
+        tag: DiagnosticTag.http,
+        code: normalizedCode,
+        httpStatus: response.statusCode,
+        shortMessage: '$functionName: $message',
+        details: 'region=$region latencyMs=${stopwatch.elapsedMilliseconds}',
+      );
       throw AppFunctionException(
         code: normalizedCode,
         message: message,
@@ -240,6 +261,13 @@ class CloudFunctionsClient {
       final isHtmlOrText = trimmed.isNotEmpty && decoded == null;
       if (response.statusCode == 403 && isHtmlOrText) {
         debugPrint('[AUTH_DIAG] CLOUD_RUN_IAM_403 fn=$functionName region=$region html=${lower.contains('<html') || lower.contains('<!doctype')}');
+        AppDiagnosticLogService.instance.logError(
+          tag: DiagnosticTag.http,
+          code: 'cloud-run-iam-403',
+          httpStatus: 403,
+          shortMessage: 'Cloud Run IAM rejected $functionName (HTTP 403).',
+          details: 'region=$region latencyMs=${stopwatch.elapsedMilliseconds}',
+        );
         throw AppFunctionException(
           code: 'permission-denied',
           message: 'Cloud Run IAM rejected $functionName (HTTP 403).',
@@ -248,6 +276,13 @@ class CloudFunctionsClient {
       }
       if (response.statusCode == 401 && isHtmlOrText) {
         debugPrint('[AUTH_DIAG] CLOUD_RUN_IAM_401 fn=$functionName region=$region');
+        AppDiagnosticLogService.instance.logError(
+          tag: DiagnosticTag.http,
+          code: 'cloud-run-iam-401',
+          httpStatus: 401,
+          shortMessage: 'Cloud Run gateway rejected token for $functionName (HTTP 401).',
+          details: 'region=$region latencyMs=${stopwatch.elapsedMilliseconds}',
+        );
         throw AppFunctionException(
           code: 'unauthenticated',
           message: 'Cloud Run gateway rejected token for $functionName (HTTP 401).',
@@ -257,10 +292,27 @@ class CloudFunctionsClient {
       if (response.statusCode == 404) {
         debugPrint('[AUTH_DIAG] REGION_404 fn=$functionName region=$region status=404');
       }
+      final errCode = _httpStatusToCode(response.statusCode);
+      AppDiagnosticLogService.instance.logError(
+        tag: DiagnosticTag.http,
+        code: errCode,
+        httpStatus: response.statusCode,
+        shortMessage: 'HTTP ${response.statusCode} calling $functionName',
+        details: 'region=$region latencyMs=${stopwatch.elapsedMilliseconds}',
+      );
       throw AppFunctionException(
-        code: _httpStatusToCode(response.statusCode),
+        code: errCode,
         message: 'HTTP ${response.statusCode} calling $functionName',
         httpStatus: response.statusCode,
+      );
+    }
+
+    if (stopwatch.elapsedMilliseconds > 5000) {
+      AppDiagnosticLogService.instance.logWarning(
+        tag: DiagnosticTag.http,
+        code: 'slow-call',
+        shortMessage: '$functionName took ${stopwatch.elapsedMilliseconds}ms.',
+        details: 'region=$region',
       );
     }
 

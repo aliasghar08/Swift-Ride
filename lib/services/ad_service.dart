@@ -12,6 +12,7 @@ import 'package:gma_mediation_mintegral/gma_mediation_mintegral.dart';
 import 'package:gma_mediation_moloco/gma_mediation_moloco.dart';
 import 'package:gma_mediation_pangle/gma_mediation_pangle.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
+import '../core/services/app_diagnostic_log_service.dart';
 import '../domain/models/ride_status.dart';
 import '../domain/models/user_role.dart';
 import 'native/native_storage_service.dart';
@@ -513,6 +514,19 @@ class AdService with WidgetsBindingObserver {
           },
           onAdFailedToLoad: (ad, error) {
             debugPrint('[AdService] Pre-warmed banner failed to load: code=${error.code}, domain=${error.domain}, message=${error.message}');
+            if (error.code == 3) {
+              AppDiagnosticLogService.instance.logInfo(
+                tag: DiagnosticTag.ads,
+                code: 'ad-no-fill',
+                shortMessage: 'Banner ad no-fill (code 3).',
+              );
+            } else {
+              AppDiagnosticLogService.instance.logWarning(
+                tag: DiagnosticTag.ads,
+                code: 'ad-load-failed-${error.code}',
+                shortMessage: 'Banner ad failed: ${error.message}',
+              );
+            }
             ad.dispose();
             _prewarmedBannerAd = null;
             _isPrewarming = false;
@@ -591,6 +605,19 @@ class AdService with WidgetsBindingObserver {
             debugPrint(
               '[AdService] Pre-warmed native ad failed to load: code=${error.code}, domain=${error.domain}, message=${error.message}',
             );
+            if (error.code == 3) {
+              AppDiagnosticLogService.instance.logInfo(
+                tag: DiagnosticTag.ads,
+                code: 'native-ad-no-fill',
+                shortMessage: 'Native ad no-fill (code 3).',
+              );
+            } else {
+              AppDiagnosticLogService.instance.logWarning(
+                tag: DiagnosticTag.ads,
+                code: 'native-ad-failed-${error.code}',
+                shortMessage: 'Native ad failed: ${error.message}',
+              );
+            }
             ad.dispose();
             _prewarmedNativeAd = null;
             _isNativePrewarming = false;

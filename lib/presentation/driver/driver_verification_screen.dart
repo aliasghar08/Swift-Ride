@@ -7,6 +7,9 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/network/network_connectivity_service.dart';
+import '../../core/services/app_diagnostic_log_service.dart';
+import '../common/app_diagnostic_ui.dart';
+import '../common/inline_diagnostic_strip.dart';
 import '../../services/auth_service.dart';
 import '../../services/firestore/firestore_driver_service.dart';
 import '../../services/native/native_media_service.dart';
@@ -73,6 +76,7 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen>
   StreamSubscription<bool>? _connectivitySub;
   bool _isOnline = true;
   String? _staleFileWarning;
+  String? _verificationError;
   bool _isAuthMissing = false;
 
   NetworkConnectivityService get _connectivity =>
@@ -752,13 +756,20 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen>
             ],
             if (_scanQualityWarning != null) ...[
               const SizedBox(height: 8),
-              Text(
-                _scanQualityWarning!,
-                style: const TextStyle(
-                  color: AppTheme.amberWarning,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
+              InlineDiagnosticStrip(
+                level: AppLogLevel.warning,
+                code: 'scan-quality',
+                message: _scanQualityWarning!,
+                onDismiss: () => setState(() => _scanQualityWarning = null),
+              ),
+            ],
+            if (_verificationError != null) ...[
+              const SizedBox(height: 8),
+              InlineDiagnosticStrip(
+                level: AppLogLevel.error,
+                code: 'verification-error',
+                message: _verificationError!,
+                onDismiss: () => setState(() => _verificationError = null),
               ),
             ],
             if (_isAuthMissing) ...[
@@ -784,13 +795,11 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen>
             ],
             if (_staleFileWarning != null) ...[
               const SizedBox(height: 8),
-              Text(
-                _staleFileWarning!,
-                style: const TextStyle(
-                  color: AppTheme.sunsetCoral,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
+              InlineDiagnosticStrip(
+                level: AppLogLevel.warning,
+                code: 'stale-file',
+                message: _staleFileWarning!,
+                onDismiss: () => setState(() => _staleFileWarning = null),
               ),
             ],
             if (hasMismatch) ...[
@@ -1335,11 +1344,13 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen>
           await _showOfflineErrorDialog(type, driverProv, auth);
         } else if (driverProv.docError != null &&
             driverProv.docError!.isNotEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(driverProv.docError!),
-              backgroundColor: AppTheme.sunsetCoral,
-            ),
+          setState(() => _verificationError = driverProv.docError);
+          AppFeedback.showError(
+            context,
+            tag: DiagnosticTag.sync,
+            code: 'doc-verify-failed',
+            message: driverProv.docError!,
+            screen: 'DriverVerificationScreen',
           );
         }
       }
@@ -1354,11 +1365,14 @@ class _DriverVerificationScreenState extends State<DriverVerificationScreen>
           setState(() => _isOnline = false);
           await _showOfflineErrorDialog(type, driverProv, auth);
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Verification failed: $e'),
-              backgroundColor: AppTheme.sunsetCoral,
-            ),
+          final msg = 'Verification failed: $e';
+          setState(() => _verificationError = msg);
+          AppFeedback.showError(
+            context,
+            tag: DiagnosticTag.sync,
+            code: 'doc-verify-exception',
+            message: msg,
+            screen: 'DriverVerificationScreen',
           );
         }
       }

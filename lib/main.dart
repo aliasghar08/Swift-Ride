@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'core/provider/custom_provider.dart';
 import 'core/routing/app_router.dart';
+import 'core/services/app_diagnostic_log_service.dart';
 import 'core/services/runtime_device_profiler.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_provider.dart';
@@ -46,12 +47,38 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // Guard all global Flutter/framework errors so UI exceptions don't crash the engine
+  var isRecordingGlobalError = false;
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
     debugPrint('[FlutterError] ${details.exceptionAsString()}');
+    if (isRecordingGlobalError) return;
+    isRecordingGlobalError = true;
+    try {
+      AppDiagnosticLogService.instance.logError(
+        tag: DiagnosticTag.ui,
+        code: 'flutter-error',
+        shortMessage: details.exceptionAsString(),
+        details: details.stack?.toString().split('\n').take(4).join('\n'),
+      );
+    } finally {
+      isRecordingGlobalError = false;
+    }
   };
   PlatformDispatcher.instance.onError = (error, stack) {
     debugPrint('[PlatformDispatcherError] $error');
+    if (!isRecordingGlobalError) {
+      isRecordingGlobalError = true;
+      try {
+        AppDiagnosticLogService.instance.logError(
+          tag: DiagnosticTag.ui,
+          code: 'unhandled-error',
+          shortMessage: error.toString(),
+          details: stack.toString().split('\n').take(4).join('\n'),
+        );
+      } finally {
+        isRecordingGlobalError = false;
+      }
+    }
     return true; // Handled, prevent hard crash
   };
 
@@ -70,6 +97,7 @@ Future<void> main() async {
       );
     }
     unawaited(_activateAppCheck());
+    unawaited(AppDiagnosticLogService.instance.syncRemoteConfig());
   } catch (e) {
     debugPrint('[FirebaseInit] Running in local/test profile: $e');
   }

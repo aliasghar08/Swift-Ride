@@ -31,6 +31,7 @@ import '../../services/coordinate_parser.dart';
 import '../common/prominent_disclosure_dialog.dart';
 import '../common/adaptive_ask_ai_button.dart';
 import '../common/collapsible_route_sheet.dart';
+import '../common/in_scaffold_error_log_banner.dart';
 import '../common/confirm_action.dart';
 import '../common/glass_container.dart';
 import '../common/google_map_view.dart';
@@ -1800,6 +1801,22 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   if (!allowed || !context.mounted) return;
                   Navigator.of(context).pushNamed('/ai-chat');
                 },
+              ),
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      layout.horizontalPadding,
+                      layout.scale(74),
+                      layout.horizontalPadding,
+                      0,
+                    ),
+                    child: const InScaffoldErrorLogBanner.global(),
+                  ),
+                ),
               ),
 
               // Subtle AdMob Banner is rendered only inside DriverKhataSheet and post-ride

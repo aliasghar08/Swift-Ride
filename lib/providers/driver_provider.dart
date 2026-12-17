@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import '../domain/models/driver_profile_model.dart';
 import '../core/config/app_config.dart';
+import '../core/services/app_diagnostic_log_service.dart';
 import '../core/constants/app_constants.dart';
 import '../core/network/network_connectivity_service.dart';
 import '../domain/models/driver_document_model.dart';
@@ -193,6 +194,11 @@ class DriverProvider extends ChangeNotifier {
     if (nativeUpdatedAtMs > snapshotUpdatedAtMs) {
       _driverProfile = _driverService.setOnlineStatus(_driverProfile, false);
       _isSyncingOnlineState = false;
+      AppDiagnosticLogService.instance.logInfo(
+        tag: DiagnosticTag.sync,
+        code: 'native-go-offline',
+        shortMessage: 'Synced Go Offline from Android notification.',
+      );
       await _storageService.setBool('driver_explicitly_offline_$userId', true);
       await _storageService.setBool('driver_explicitly_offline', true);
       await _persistCockpitSnapshot(_driverProfile, explicitlyOffline: true, updatedAtMs: nativeUpdatedAtMs);
@@ -255,6 +261,11 @@ class DriverProvider extends ChangeNotifier {
         _mirrorVehicleToProfile(sole, vehicleCount: 1);
         if (!_autoSelectedVehicleIds.contains(sole.id)) {
           _autoSelectedVehicleIds.add(sole.id);
+          AppDiagnosticLogService.instance.logInfo(
+            tag: DiagnosticTag.garage,
+            code: 'sole-vehicle-auto-select',
+            shortMessage: 'Auto-selected sole vehicle (${sole.plateNumber}).',
+          );
           unawaited(setActiveVehicle(sole.id));
         }
       } else {

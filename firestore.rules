@@ -853,6 +853,11 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    match /system_config/diagnostics {
+      allow read: if isRealUser();
+      allow write: if isAdmin();
+    }
+
     // Feedback Reports & Driver Verification Appeals
     match /feedback_reports/{reportId} {
       allow read: if isRealUser() &&

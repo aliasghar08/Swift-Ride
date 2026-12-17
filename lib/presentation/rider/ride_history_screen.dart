@@ -6,7 +6,9 @@ import '../../services/passenger_preferences_service.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../../core/provider/custom_provider.dart';
 import '../../core/services/runtime_device_profiler.dart';
+import '../../core/services/app_diagnostic_log_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../common/inline_diagnostic_strip.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../domain/models/ride_model.dart';
 import '../../domain/models/ride_status.dart';
@@ -741,19 +743,11 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
               color: AppTheme.sunsetCoral,
             ),
             const SizedBox(height: 16),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 16),
-            OutlinedButton.icon(
-              onPressed: _refreshHistory,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Try Again'),
+            InlineDiagnosticStrip(
+              level: AppLogLevel.error,
+              code: 'history-query',
+              message: message,
+              onRetry: _refreshHistory,
             ),
           ],
         ),

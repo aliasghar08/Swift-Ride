@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/config/app_config.dart';
+import '../../core/services/app_diagnostic_log_service.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/utils/error_log_redactor.dart';
+import 'app_log_sheet.dart';
 
 /// Compact, dark-obsidian in-Scaffold error log panel so captains/testers can
 /// inspect and copy redacted accept/offer failures without disappearing SnackBars
@@ -12,6 +15,7 @@ class InScaffoldErrorLogBanner extends StatefulWidget {
   final VoidCallback onClear;
   final VoidCallback? onOpenGarage;
   final bool showTechnicalDetails;
+  final bool listenToGlobalDiagnostics;
 
   const InScaffoldErrorLogBanner({
     super.key,
@@ -19,7 +23,18 @@ class InScaffoldErrorLogBanner extends StatefulWidget {
     required this.onClear,
     this.onOpenGarage,
     this.showTechnicalDetails = kShowInAppErrorLogs,
+    this.listenToGlobalDiagnostics = false,
   });
+
+  const InScaffoldErrorLogBanner.global({
+    super.key,
+    this.onOpenGarage,
+    this.showTechnicalDetails = kShowInAppErrorLogs,
+  })  : entries = const <RideErrorLogEntry>[],
+        onClear = _noopClear,
+        listenToGlobalDiagnostics = true;
+
+  static void _noopClear() {}
 
   static bool isVehicleMissingError(RideErrorLogEntry entry) {
     final text = '${entry.code} ${entry.message}'.toLowerCase();
@@ -48,6 +63,12 @@ class _InScaffoldErrorLogBannerState extends State<InScaffoldErrorLogBanner> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.entries.isEmpty && widget.listenToGlobalDiagnostics) {
+      return ListenableBuilder(
+        listenable: AppDiagnosticLogService.instance,
+        builder: (context, _) => _buildGlobalBanner(context),
+      );
+    }
     if (widget.entries.isEmpty) {
       return const SizedBox.shrink();
     }
@@ -170,6 +191,103 @@ class _InScaffoldErrorLogBannerState extends State<InScaffoldErrorLogBanner> {
               ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGlobalBanner(BuildContext context) {
+    final service = AppDiagnosticLogService.instance;
+    if (!service.isEnabledFor() || service.isOverlayHidden) {
+      return const SizedBox.shrink();
+    }
+    final latest = service.latestErrorOrWarning;
+    if (latest == null) {
+      return const SizedBox.shrink();
+    }
+
+    final errCount = service.errorCount;
+    final warnCount = service.warningCount;
+    final isErr = latest.level == AppLogLevel.error;
+    final borderColor = isErr
+        ? const Color(0xFFEF4444).withValues(alpha: 0.75)
+        : AppTheme.amberWarning.withValues(alpha: 0.75);
+
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: const Color(0xF20F172A),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: borderColor, width: 1.1),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  isErr ? Icons.error_outline_rounded : Icons.warning_amber_rounded,
+                  color: isErr ? const Color(0xFFF87171) : AppTheme.amberWarning,
+                  size: 16,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '$errCount ERR • $warnCount WARN',
+                  style: TextStyle(
+                    color: isErr ? const Color(0xFFF87171) : AppTheme.amberWarning,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    latest.headerLine,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                _BannerActionChip(
+                  icon: Icons.terminal_rounded,
+                  label: 'Logs',
+                  onTap: () => AppLogSheet.show(context),
+                ),
+                _BannerActionChip(
+                  icon: _copied ? Icons.check_rounded : Icons.copy_rounded,
+                  label: _copied ? 'Copied' : 'Copy',
+                  onTap: () async {
+                    await Clipboard.setData(ClipboardData(text: service.exportFormattedText()));
+                    if (!mounted) return;
+                    setState(() => _copied = true);
+                    Future<void>.delayed(const Duration(seconds: 2), () {
+                      if (mounted) setState(() => _copied = false);
+                    });
+                  },
+                ),
+                _BannerActionChip(
+                  icon: Icons.close_rounded,
+                  label: 'Hide',
+                  onTap: service.hideOverlay,
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

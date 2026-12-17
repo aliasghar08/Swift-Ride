@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:swiftride/services/location_service.dart';
 import '../core/constants/app_constants.dart';
+import '../core/services/app_diagnostic_log_service.dart';
 import '../core/utils/geohash_util.dart';
 import '../core/utils/global_region_registry.dart';
 import '../domain/models/location_point_model.dart';
@@ -505,6 +506,13 @@ class LocationProvider extends ChangeNotifier {
   /// Maps a [LocationIssueType] to its user-facing title and message and
   /// notifies listeners.
   void setLocationIssue(LocationIssueType type, {String? customMessage}) {
+    if (type != LocationIssueType.none && type != _issueType) {
+      AppDiagnosticLogService.instance.logWarning(
+        tag: DiagnosticTag.gps,
+        code: type.name,
+        shortMessage: customMessage ?? 'Location issue: ${type.name}',
+      );
+    }
     final nextTitle = switch (type) {
       LocationIssueType.none => '',
       LocationIssueType.serviceDisabled => 'Location is Turned Off',

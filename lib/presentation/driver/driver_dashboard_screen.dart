@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../../ai/presentation/dialogs/ai_consent_dialog.dart';
 import '../../core/provider/custom_provider.dart';
+import '../../core/services/app_diagnostic_log_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../common/in_scaffold_error_log_banner.dart';
+import '../common/inline_diagnostic_strip.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../core/theme/theme_provider.dart';
 import '../../core/utils/currency_formatter.dart';
@@ -195,6 +198,15 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             child: Column(
               children: [
                 _buildTopNavbar(context, layout, c, driverProv, vehicles.length),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    layout.horizontalPadding,
+                    6,
+                    layout.horizontalPadding,
+                    0,
+                  ),
+                  child: const InScaffoldErrorLogBanner.global(),
+                ),
                 Expanded(
                   child: TabBarView(
                     controller: _tabController,
@@ -907,21 +919,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       ],
       if (_garageError != null) ...[
         SizedBox(height: layout.scale(10)),
-        Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: AppTheme.sunsetCoral.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppTheme.sunsetCoral.withValues(alpha: 0.5)),
-          ),
-          child: Text(
-            _garageError!,
-            style: TextStyle(
-              color: AppTheme.sunsetCoral,
-              fontWeight: FontWeight.w600,
-              fontSize: layout.fontSize(12),
-            ),
-          ),
+        InlineDiagnosticStrip(
+          level: AppLogLevel.error,
+          code: 'garage-error',
+          message: _garageError!,
+          onDismiss: () => setState(() => _garageError = null),
         ),
       ],
       SizedBox(height: layout.scale(12)),

@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/provider/custom_provider.dart';
+import '../../core/services/app_diagnostic_log_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../common/in_scaffold_error_log_banner.dart';
+import '../common/inline_diagnostic_strip.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../domain/models/ride_model.dart';
@@ -45,6 +48,10 @@ class RiderBiddingTab extends StatelessWidget {
       body: SafeArea(
         child: Column(
           children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: InScaffoldErrorLogBanner.global(),
+            ),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
@@ -285,6 +292,14 @@ class RiderBiddingTab extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           _buildViewedCounterPill(c, ride),
+          if (rideProv.lastError != null && rideProv.lastError!.trim().isNotEmpty) ...[
+            const SizedBox(height: 8),
+            InlineDiagnosticStrip(
+              level: AppLogLevel.error,
+              message: rideProv.lastError!,
+              code: 'ride-error',
+            ),
+          ],
           if (offers.isEmpty) ...[
             const SizedBox(height: 8),
             const ClipRRect(

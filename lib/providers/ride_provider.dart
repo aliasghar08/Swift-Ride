@@ -8,6 +8,7 @@ import '../services/native/cloud_functions_client.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import '../core/services/app_diagnostic_log_service.dart';
 import '../core/utils/async_queues.dart';
 import '../core/utils/binary_heap.dart';
 import '../core/utils/error_log_redactor.dart';
@@ -830,6 +831,17 @@ class RideProvider extends ChangeNotifier {
     if (_errorLogs.length > maxErrorLogs) {
       _errorLogs.removeRange(maxErrorLogs, _errorLogs.length);
     }
+    AppDiagnosticLogService.instance.logError(
+      tag: code.toLowerCase().contains('no_vehicle_configured') ||
+              message.toLowerCase().contains('my garage')
+          ? DiagnosticTag.garage
+          : DiagnosticTag.ride,
+      code: code,
+      httpStatus: httpStatus,
+      shortMessage: '$action: $message',
+      rideId: rideId,
+      details: details,
+    );
     notifyListeners();
   }
 
@@ -1206,6 +1218,14 @@ class RideProvider extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('[RideProvider.declineCounterOffer] notice: $e');
+      AppDiagnosticLogService.instance.logWarning(
+        tag: DiagnosticTag.decline,
+        code: e.toString().contains('permission-denied')
+            ? 'permission-denied'
+            : 'decline-sync-failed',
+        shortMessage: 'declineCounterOffer updated locally only.',
+        details: e.toString(),
+      );
     }
   }
 

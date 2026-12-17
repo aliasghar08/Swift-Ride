@@ -2981,8 +2981,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                 ),
 
               // Persistent In-Scaffold Copyable Error Log Panel (top z-index above Ask AI)
-              if (rideProv.errorLogs.isNotEmpty)
-                Positioned(
+              Positioned(
                   top: 0,
                   left: 0,
                   right: 0,
@@ -2996,6 +2995,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                       ),
                       child: InScaffoldErrorLogBanner(
                         entries: rideProv.errorLogs,
+                        listenToGlobalDiagnostics: true,
                         onClear: rideProv.clearErrorLogs,
                         onOpenGarage: () async {
                           await VehicleGarageSheet.show(

@@ -14,10 +14,22 @@ String redactSensitiveLogText(String input) {
     '[JWT_REDACTED]',
   );
 
+  // Google API keys (AIza...)
+  out = out.replaceAll(
+    RegExp(r'AIza[0-9A-Za-z\-_]{20,}'),
+    'AIza[REDACTED]',
+  );
+
   // Query parameters carrying tokens/keys
   out = out.replaceAllMapped(
-    RegExp(r'(token|key|access_token|idToken|appCheck)=([^\s&]+)', caseSensitive: false),
+    RegExp(r'(token|key|apiKey|access_token|idToken|appCheck|auth)=([^\s&]+)', caseSensitive: false),
     (m) => '${m.group(1)}=[REDACTED]',
+  );
+
+  // Long base64 / FCM-like continuous tokens (>60 chars)
+  out = out.replaceAll(
+    RegExp(r'(?<![A-Za-z0-9\-_/])[A-Za-z0-9\-_]{61,}(?![A-Za-z0-9\-_/])'),
+    '[TOKEN_REDACTED]',
   );
 
   // Pakistani CNICs (12345-1234567-1 or 13 consecutive digits)

@@ -7,7 +7,10 @@ import 'package:flutter/services.dart';
 
 import '../../core/provider/custom_provider.dart';
 import '../../core/routing/app_router.dart';
+import '../../core/services/app_diagnostic_log_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../common/app_diagnostic_ui.dart';
+import '../common/inline_diagnostic_strip.dart';
 import '../../core/theme/design_tokens.dart';
 import '../../core/utils/global_region_registry.dart';
 import '../../core/utils/phone_number_formatter.dart';
@@ -129,33 +132,12 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
     setState(() {
       _inlineError = message;
     });
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            const Icon(
-              Icons.error_outline_rounded,
-              color: Colors.white,
-              size: 20,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                message,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-        backgroundColor: AppTheme.sunsetCoral,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        duration: const Duration(seconds: 5),
-      ),
+    AppFeedback.showError(
+      context,
+      tag: DiagnosticTag.auth,
+      code: message.contains('39') ? 'sms-code-39' : 'auth-error',
+      message: message,
+      screen: 'PhoneAuthScreen',
     );
   }
 
@@ -1215,46 +1197,13 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
     if (err == null || err.isEmpty) {
       return const SizedBox.shrink();
     }
-    return Container(
+    return Padding(
       key: const Key('auth_error_banner'),
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: AppTheme.sunsetCoral.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppTheme.sunsetCoral.withValues(alpha: 0.45)),
-      ),
-      child: Row(
-        children: [
-          const Icon(
-            Icons.error_outline_rounded,
-            color: AppTheme.sunsetCoral,
-            size: 18,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              err,
-              style: TextStyle(
-                fontSize: layout.fontSize(11.5),
-                fontWeight: FontWeight.w600,
-                color: isDark ? Colors.white : AppTheme.darkNavy,
-              ),
-            ),
-          ),
-          InkWell(
-            onTap: _clearInlineError,
-            borderRadius: BorderRadius.circular(12),
-            child: const Padding(
-              padding: EdgeInsets.all(2),
-              child: Icon(
-                Icons.close_rounded,
-                size: 16,
-                color: AppTheme.sunsetCoral,
-              ),
-            ),
-          ),
-        ],
+      padding: const EdgeInsets.only(bottom: 10),
+      child: InlineDiagnosticStrip(
+        level: AppLogLevel.error,
+        message: err,
+        onDismiss: _clearInlineError,
       ),
     );
   }

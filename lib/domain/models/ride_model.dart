@@ -350,6 +350,7 @@ class RideModel {
   final int? notifiedDriverCount;
   final int? dispatchTier;
   final double? dispatchRadiusKm;
+  final DateTime? lastPropagatedAt;
   final String? pickupNote;
 
   /// Default Time-To-Live (in seconds) for an incoming ride request before auto-discard.
@@ -475,6 +476,7 @@ class RideModel {
     this.notifiedDriverCount,
     this.dispatchTier,
     this.dispatchRadiusKm,
+    this.lastPropagatedAt,
     this.pickupNote,
     this.expiresAt,
     this.ttlSeconds = defaultTtlSeconds,
@@ -545,6 +547,7 @@ class RideModel {
     int? notifiedDriverCount,
     int? dispatchTier,
     double? dispatchRadiusKm,
+    DateTime? lastPropagatedAt,
     String? pickupNote,
     DateTime? expiresAt,
     int? ttlSeconds,
@@ -612,6 +615,7 @@ class RideModel {
       notifiedDriverCount: notifiedDriverCount ?? this.notifiedDriverCount,
       dispatchTier: dispatchTier ?? this.dispatchTier,
       dispatchRadiusKm: dispatchRadiusKm ?? this.dispatchRadiusKm,
+      lastPropagatedAt: lastPropagatedAt ?? this.lastPropagatedAt,
       pickupNote: pickupNote ?? this.pickupNote,
       expiresAt: expiresAt ?? this.expiresAt,
       ttlSeconds: ttlSeconds ?? this.ttlSeconds,
@@ -828,6 +832,7 @@ class RideModel {
           ? _parseInt(map['dispatchTier'], 1)
           : null,
       dispatchRadiusKm: _parseNullableDouble(map['dispatchRadiusKm']),
+      lastPropagatedAt: _parseNullableDateTime(map['lastPropagatedAt']),
       pickupNote: map['pickupNote']?.toString(),
       expiresAt: _parseNullableDateTime(map['expiresAt']),
       ttlSeconds: _parseInt(map['ttlSeconds'], defaultTtlSeconds),

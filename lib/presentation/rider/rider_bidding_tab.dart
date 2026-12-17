@@ -1,4 +1,3 @@
-import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/provider/custom_provider.dart';
@@ -12,7 +11,6 @@ import '../../providers/auth_provider.dart';
 import '../../providers/ride_provider.dart';
 import '../../providers/safety_provider.dart';
 import '../common/staggered_animation.dart';
-import '../widgets/ride_chat_sheet.dart';
 
 /// Dedicated full-screen "Live Bids" tab shown automatically while a Passenger's
 /// ride is in `RideStatus.requested`.
@@ -39,7 +37,8 @@ class RiderBiddingTab extends StatelessWidget {
         .where(
           (o) => o.driverId.isEmpty || o.driverId != authProv.currentUser.id,
         )
-        .toList();
+        .toList()
+      ..sort((a, b) => a.counterFare.compareTo(b.counterFare));
 
     return Scaffold(
       backgroundColor: c.canvas,
@@ -50,7 +49,16 @@ class RiderBiddingTab extends StatelessWidget {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                 children: [
-                  _buildHeaderAndPropagationCard(context, c, isDark, ride, rideProv, offers),
+                  _buildHeaderAndPropagationCard(
+                    context,
+                    c,
+                    isDark,
+                    ride,
+                    rideProv,
+                    authProv,
+                    safetyProv,
+                    offers,
+                  ),
                   const SizedBox(height: 12),
                   _buildOfferAndAutoAcceptPanel(context, c, isDark, ride, rideProv),
                   const SizedBox(height: 14),
@@ -66,7 +74,7 @@ class RiderBiddingTab extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   if (offers.isEmpty)
-                    _buildWaitingCard(c, isDark, rideProv)
+                    _buildWaitingCard(c, isDark, ride, rideProv)
                   else
                     for (int i = 0; i < offers.length; i++) ...[
                       StaggeredCardReveal(
@@ -109,9 +117,15 @@ class RiderBiddingTab extends StatelessWidget {
     bool isDark,
     RideModel ride,
     RideProvider rideProv,
+    AuthProvider authProv,
+    SafetyProvider? safetyProv,
     List<RideOffer> offers,
   ) {
     final vTitle = VehicleTypeX.fromString(ride.vehicleType).title;
+    final notifiedCount = ride.notifiedDriverCount ?? 0;
+    final notifiedLabel = (ride.lastPropagatedAt == null && notifiedCount == 0)
+        ? '…'
+        : '$notifiedCount';
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -132,7 +146,7 @@ class RiderBiddingTab extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Live Captain Offers',
+                  'Live Bids',
                   style: TextStyle(
                     color: c.textPrimary,
                     fontSize: 16,
@@ -140,6 +154,27 @@ class RiderBiddingTab extends StatelessWidget {
                   ),
                 ),
               ),
+              IconButton(
+                tooltip: 'Emergency SOS',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.sos_rounded, color: AppTheme.sunsetCoral, size: 20),
+                onPressed: () {
+                  safetyProv?.triggerSos(
+                    rideId: ride.id,
+                    userId: authProv.currentUser.id,
+                    latitude: ride.pickup.latitude,
+                    longitude: ride.pickup.longitude,
+                  );
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      behavior: SnackBarBehavior.floating,
+                      content: Text('Emergency SOS alert dispatched.'),
+                      backgroundColor: AppTheme.sunsetCoral,
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(width: 4),
               InkWell(
                 onTap: () {
                   Clipboard.setData(ClipboardData(text: ride.pin));
@@ -182,16 +217,74 @@ class RiderBiddingTab extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
-          _buildViewedCounterPill(c, ride),
-          const SizedBox(height: 8),
-          Text(
-            rideProv.propagationMessage,
-            style: TextStyle(
-              color: c.textMuted,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
+          if (offers.isEmpty) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: const LinearProgressIndicator(
+                minHeight: 3,
+                color: AppTheme.accentCyan,
+                backgroundColor: Color(0x2238BDF8),
+              ),
             ),
+            const SizedBox(height: 8),
+          ],
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  rideProv.propagationMessage,
+                  style: TextStyle(
+                    color: offers.isNotEmpty ? AppTheme.emeraldGreen : c.textPrimary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (ride.expiresAt != null) ...[
+                const SizedBox(width: 8),
+                _RideCountdownPill(expiresAt: ride.expiresAt!),
+              ],
+            ],
           ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _buildTelemetryTile(
+                  c,
+                  label: 'Notified',
+                  value: notifiedLabel,
+                  icon: Icons.sensors_rounded,
+                  accent: AppTheme.accentCyan,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildTelemetryTile(
+                  c,
+                  label: 'Viewed',
+                  value: '${ride.viewedDriverCount}',
+                  icon: Icons.visibility_rounded,
+                  accent: ride.viewedDriverCount > 0
+                      ? AppTheme.emeraldGreen
+                      : AppTheme.accentCyan,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildTelemetryTile(
+                  c,
+                  label: 'Offers',
+                  value: '${offers.length}',
+                  icon: Icons.local_offer_rounded,
+                  accent: offers.isNotEmpty ? AppTheme.emeraldGreen : c.textMuted,
+                  highlight: offers.isNotEmpty,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _buildViewedCounterPill(c, ride),
           if (offers.isEmpty) ...[
             const SizedBox(height: 8),
             const ClipRRect(
@@ -285,7 +378,7 @@ class RiderBiddingTab extends StatelessWidget {
             color: viewed > 0 ? AppTheme.emeraldGreen : AppTheme.accentCyan,
           ),
           const SizedBox(width: 6),
-          Expanded(
+          Flexible(
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 220),
               child: Text(
@@ -376,11 +469,11 @@ class RiderBiddingTab extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  'Auto-accept drivers at $formattedFare or lower (never higher)',
+                  'Auto-accept ≤ $formattedFare',
                   style: TextStyle(
                     color: c.textPrimary,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
@@ -396,7 +489,77 @@ class RiderBiddingTab extends StatelessWidget {
     );
   }
 
-  Widget _buildWaitingCard(AppColors c, bool isDark, RideProvider rideProv) {
+  Widget _buildTelemetryTile(
+    AppColors c, {
+    required String label,
+    required String value,
+    required IconData icon,
+    required Color accent,
+    bool highlight = false,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+      decoration: BoxDecoration(
+        color: highlight
+            ? AppTheme.emeraldGreen.withValues(alpha: 0.14)
+            : c.surfaceRaised,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: highlight
+              ? AppTheme.emeraldGreen.withValues(alpha: 0.45)
+              : c.border,
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 13, color: accent),
+              const SizedBox(width: 4),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                child: Text(
+                  value,
+                  key: ValueKey<String>('${label}_$value'),
+                  style: TextStyle(
+                    color: highlight ? AppTheme.emeraldGreen : c.textPrimary,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w900,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: c.textMuted,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWaitingCard(
+    AppColors c,
+    bool isDark,
+    RideModel ride,
+    RideProvider rideProv,
+  ) {
+    final viewed = ride.viewedDriverCount;
+    final waitingSubtitle = viewed > 0
+        ? '$viewed ${viewed == 1 ? 'captain has' : 'captains have'} viewed your request. Offers will appear here immediately.'
+        : 'No captain has viewed your request yet — try +Rs 20 to attract faster bids.';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       decoration: BoxDecoration(
@@ -423,7 +586,7 @@ class RiderBiddingTab extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            'Notified ${rideProv.notifiedDriverCount} online captain(s) • Tier ${rideProv.dispatchTier}',
+            waitingSubtitle,
             textAlign: TextAlign.center,
             style: TextStyle(color: c.textMuted, fontSize: 12),
           ),
@@ -465,27 +628,46 @@ class RiderBiddingTab extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 5,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Flexible(
+                        Text(
+                          offer.driverName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: c.textPrimary,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: (offer.isLicenseVerified
+                                    ? AppTheme.emeraldGreen
+                                    : AppTheme.accentCyan)
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
                           child: Text(
-                            offer.driverName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            offer.isLicenseVerified ? 'Verified Captain' : 'CNIC Verified',
                             style: TextStyle(
-                              color: c.textPrimary,
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w800,
+                              color: offer.isLicenseVerified
+                                  ? AppTheme.emeraldGreen
+                                  : AppTheme.accentCyan,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 4),
-                        const Icon(Icons.verified_rounded, size: 15, color: AppTheme.accentCyan),
                       ],
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 3),
                     Text(
-                      '★ ${offer.driverRating.toStringAsFixed(1)} • ${offer.vehicleSummary} • ${offer.etaMinutes} min away',
+                      '★ ${offer.driverRating.toStringAsFixed(1)} • ${offer.vehicleSummary} • ${offer.etaMinutes} min',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: c.textMuted, fontSize: 12),
@@ -521,6 +703,23 @@ class RiderBiddingTab extends StatelessWidget {
                           fontWeight: FontWeight.w800,
                         ),
                       ),
+                    )
+                  else if (savings < 0)
+                    Container(
+                      margin: const EdgeInsets.only(top: 2),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: AppTheme.amberWarning.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '+${CurrencyFormatter.format(savings.abs())}',
+                        style: const TextStyle(
+                          color: AppTheme.amberWarning,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                     ),
                 ],
               ),
@@ -530,33 +729,57 @@ class RiderBiddingTab extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: OutlinedButton(
-                  onPressed: rideProv.isAcceptingOffer
-                      ? null
-                      : () => rideProv.declineCounterOffer(offer.id),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppTheme.sunsetCoral,
-                    side: BorderSide(
-                      color: AppTheme.sunsetCoral.withValues(alpha: 0.45),
+                flex: 2,
+                child: SizedBox(
+                  height: 50,
+                  child: ElevatedButton(
+                    onPressed: rideProv.isAcceptingOffer
+                        ? null
+                        : () => rideProv.acceptCounterOffer(ride.id, offer),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.emeraldGreen,
+                      foregroundColor: Colors.white,
                     ),
+                    child: rideProv.isAcceptingOffer
+                        ? const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              SizedBox(
+                                width: 15,
+                                height: 15,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              SizedBox(width: 8),
+                              Text('Confirming…', style: TextStyle(fontWeight: FontWeight.w800)),
+                            ],
+                          )
+                        : Text(
+                            'Accept PKR ${offer.counterFare.round()}',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                   ),
-                  child: const Text('Decline', style: TextStyle(fontWeight: FontWeight.w700)),
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                flex: 2,
-                child: ElevatedButton(
-                  onPressed: rideProv.isAcceptingOffer
-                      ? null
-                      : () => rideProv.acceptCounterOffer(ride.id, offer),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.emeraldGreen,
-                    foregroundColor: Colors.white,
-                  ),
-                  child: Text(
-                    rideProv.isAcceptingOffer ? 'Accepting...' : 'Accept',
-                    style: const TextStyle(fontWeight: FontWeight.w800),
+                child: SizedBox(
+                  height: 50,
+                  child: OutlinedButton(
+                    onPressed: rideProv.isAcceptingOffer
+                        ? null
+                        : () => rideProv.declineCounterOffer(offer.id),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.sunsetCoral,
+                      side: BorderSide(
+                        color: AppTheme.sunsetCoral.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: const Text('Decline', style: TextStyle(fontWeight: FontWeight.w700)),
                   ),
                 ),
               ),
@@ -577,7 +800,7 @@ class RiderBiddingTab extends StatelessWidget {
     SafetyProvider? safetyProv,
   ) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF0F172A) : Colors.white,
         border: Border(
@@ -588,111 +811,61 @@ class RiderBiddingTab extends StatelessWidget {
           ),
         ),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          _dockButton(
-            icon: Icons.phone_rounded,
-            label: 'Call',
-            color: AppTheme.accentCyan,
-            onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  behavior: SnackBarBehavior.floating,
-                  content: Text('Captain phone will be available once an offer is accepted.'),
-                ),
-              );
-            },
+      child: SizedBox(
+        width: double.infinity,
+        height: 48,
+        child: OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: AppTheme.sunsetCoral,
+            side: BorderSide(
+              color: AppTheme.sunsetCoral.withValues(alpha: 0.45),
+            ),
           ),
-          _dockButton(
-            icon: Icons.chat_bubble_rounded,
-            label: 'Chat',
-            color: AppTheme.primaryBlue,
-            onTap: () {
-              RideChatSheet.show(
-                context,
-                rideId: ride.id,
-                currentUserId: authProv.currentUser.id,
-                currentUserRole: 'rider',
-                otherUserName: 'Captain',
-                otherUserId: ride.driverId ?? '',
-              );
-            },
+          icon: const Icon(Icons.close_rounded, size: 18),
+          label: const Text(
+            'Cancel Ride',
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
           ),
-          _dockButton(
-            icon: Icons.share_rounded,
-            label: 'Share',
-            color: AppTheme.emeraldGreen,
-            onTap: () {
-              final url = ride.publicTrackingUrl ??
-                  'https://swift-ride-5ab75.web.app/track?token=${ride.effectiveTrackingToken ?? ride.id}';
-              Clipboard.setData(ClipboardData(text: url));
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  behavior: SnackBarBehavior.floating,
-                  content: Text('Live trip tracking link copied!'),
-                ),
-              );
-            },
-          ),
-          _dockButton(
-            icon: Icons.sos_rounded,
-            label: 'SOS',
-            color: AppTheme.sunsetCoral,
-            onTap: () {
-              safetyProv?.triggerSos(
-                rideId: ride.id,
-                userId: authProv.currentUser.id,
-                latitude: ride.pickup.latitude,
-                longitude: ride.pickup.longitude,
-              );
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  behavior: SnackBarBehavior.floating,
-                  content: Text('Emergency SOS alert dispatched.'),
-                  backgroundColor: AppTheme.sunsetCoral,
-                ),
-              );
-            },
-          ),
-          _dockButton(
-            icon: Icons.cancel_outlined,
-            label: 'Cancel',
-            color: AppTheme.sunsetCoral,
-            onTap: () => rideProv.cancelRide('Passenger cancelled from Live Bids'),
-          ),
-        ],
+          onPressed: () => rideProv.cancelRide('Passenger cancelled from Live Bids'),
+        ),
       ),
     );
   }
+}
 
-  Widget _dockButton({
-    required IconData icon,
-    required String label,
-    required Color color,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, color: color, size: 20),
-            const SizedBox(height: 3),
-            Text(
-              label,
-              style: TextStyle(
-                color: color,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-              ),
+class _RideCountdownPill extends StatelessWidget {
+  final DateTime expiresAt;
+  const _RideCountdownPill({required this.expiresAt});
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<int>(
+      stream: Stream.periodic(const Duration(seconds: 1), (i) => i),
+      builder: (context, _) {
+        final remaining = expiresAt.difference(DateTime.now());
+        final secs = remaining.inSeconds.clamp(0, 600);
+        final mins = secs ~/ 60;
+        final remSecs = (secs % 60).toString().padLeft(2, '0');
+        final isLow = secs <= 30;
+        final color = isLow ? AppTheme.sunsetCoral : AppTheme.accentCyan;
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: color.withValues(alpha: 0.4)),
+          ),
+          child: Text(
+            '$mins:$remSecs left',
+            style: TextStyle(
+              color: color,
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }

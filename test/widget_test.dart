@@ -109,9 +109,13 @@ void main() {
     await tester.tap(find.text('Dashboard'));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Driver Dashboard'), findsOneWidget);
-    expect(find.text('Fixed 2% Fee (Always)'), findsOneWidget);
-    expect(find.text('Daily Khata (Aaj Ki Bachat)'), findsOneWidget);
-    expect(find.text('Trip History'), findsOneWidget);
+    expect(find.text('2% Fee'), findsOneWidget);
+
+    await tester.tap(find.text('Earnings'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Balance & Payouts'), findsOneWidget);
+    expect(find.text('Trip & Commission Summary'), findsOneWidget);
 
     // Switch to Admin Mode
     await tester.tap(find.text('Admin'));
@@ -204,7 +208,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(tester.takeException(), isNull);
       expect(find.text('Driver Dashboard'), findsOneWidget);
-      expect(find.text('Fixed 2% Fee (Always)'), findsOneWidget);
+      expect(find.text('2% Fee'), findsOneWidget);
 
       await tester.tap(find.text('Cockpit'));
       await tester.pump(const Duration(milliseconds: 300));

@@ -230,6 +230,10 @@ class RideDispatchService {
     void Function(bool)? onRequiresReauth,
     int? clockOffsetMs,
   }) async {
+    lastAcceptErrorMessage = null;
+    lastAcceptErrorCode = null;
+    lastAcceptErrorHttpStatus = null;
+    lastAcceptErrorDetails = null;
     final offset = clockOffsetMs ?? _cachedClockOffsetMs;
     final db = _db;
 
@@ -320,8 +324,14 @@ class RideDispatchService {
         return RideAcceptOutcome.accepted;
       }
       return RideAcceptOutcome.error;
-    } on AppFunctionException catch (e) {
-      debugPrint('[RideDispatchService] submitOffer failed: ${e.code} ${e.message}');
+    } on AppFunctionException catch (e, st) {
+      debugPrint(
+        '[RideDispatchService] submitOffer failed: code=${e.code} http=${e.httpStatus} msg=${e.message}\n$st',
+      );
+      lastAcceptErrorCode = e.code;
+      lastAcceptErrorHttpStatus = e.httpStatus;
+      lastAcceptErrorMessage = sanitizeAcceptErrorMessage(e);
+      lastAcceptErrorDetails = st.toString().split('\n').take(3).join(' | ');
       final msg = e.message.toLowerCase();
       if (e.code == 'unauthenticated') return RideAcceptOutcome.unauthenticated;
       if (e.code == 'not-found') return RideAcceptOutcome.alreadyCancelled;
@@ -333,9 +343,39 @@ class RideDispatchService {
       if (msg.contains('expired')) return RideAcceptOutcome.expired;
       if (msg.contains('cancelled')) return RideAcceptOutcome.alreadyCancelled;
       return RideAcceptOutcome.error;
-    } catch (e) {
-      debugPrint('[RideDispatchService] acceptRide failed: $e');
+    } catch (e, st) {
+      debugPrint('[RideDispatchService] acceptRide failed: $e\n$st');
+      lastAcceptErrorCode = 'internal';
+      lastAcceptErrorHttpStatus = null;
+      lastAcceptErrorMessage =
+          'Network or unexpected error while accepting ride. Please check your connection and try again.';
+      lastAcceptErrorDetails = '${e.runtimeType}: $e';
       return RideAcceptOutcome.error;
+    }
+  }
+
+  String? lastAcceptErrorMessage;
+  String? lastAcceptErrorCode;
+  int? lastAcceptErrorHttpStatus;
+  String? lastAcceptErrorDetails;
+
+  static String sanitizeAcceptErrorMessage(AppFunctionException e) {
+    final raw = e.message.trim();
+    switch (e.code) {
+      case 'failed-precondition':
+      case 'permission-denied':
+      case 'invalid-argument':
+      case 'app-check-failed':
+        return raw.isNotEmpty
+            ? raw
+            : 'Unable to accept ride due to account or vehicle verification.';
+      case 'unavailable':
+      case 'deadline-exceeded':
+        return 'Connection timed out while accepting ride. Please check your internet and try again.';
+      default:
+        return raw.isNotEmpty
+            ? raw
+            : 'Could not accept ride. Please try again.';
     }
   }
 

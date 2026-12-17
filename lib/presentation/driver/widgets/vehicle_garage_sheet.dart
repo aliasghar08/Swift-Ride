@@ -52,6 +52,30 @@ class VehicleGarageSheet extends StatefulWidget {
     );
   }
 
+  /// Opens the shared Add / Edit Vehicle form sheet directly.
+  static Future<void> showVehicleForm(
+    BuildContext context, {
+    required String driverId,
+    DriverVehicle? existing,
+    FirestoreDriverService? driverService,
+    CloudDocumentScannerService? scannerService,
+  }) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF111827),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _VehicleEditorSheet(
+        driverId: driverId,
+        existing: existing,
+        driverService: driverService ?? FirestoreDriverService(),
+        scannerService: scannerService ?? CloudDocumentScannerService(),
+      ),
+    );
+  }
+
   @override
   State<VehicleGarageSheet> createState() => _VehicleGarageSheetState();
 }

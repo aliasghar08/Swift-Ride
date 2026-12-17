@@ -5,6 +5,7 @@ import { APP_CONSTANTS, REQUIRE_DRIVER_VERIFICATION } from '../../config/constan
 import { VERIFICATION_POLICY } from '../../config/verificationPolicy';
 import { assertAuthenticated } from '../../middleware/auth';
 import { validateInput } from '../../middleware/validation';
+import { resolveOrMigrateActiveVehicle } from './activeVehicleHelper';
 import { z } from 'zod';
 
 const ToggleOnlineSchema = z.object({
@@ -158,27 +159,6 @@ export const toggleOnline = onCall(
       (completedRides >= VERIFICATION_POLICY.LICENSE_GRACE_MAX_RIDES ||
         (firstOnlineMs != null && elapsedDays >= VERIFICATION_POLICY.LICENSE_GRACE_MAX_DAYS));
 
-    const hasActiveVehicle = Boolean(driverData?.activeVehicleId);
-    const plate = (driverData?.vehiclePlate || '').trim().toUpperCase();
-    const make = (driverData?.vehicleMake || '').trim();
-    const model = (driverData?.vehicleModel || '').trim();
-    const year = Number(driverData?.vehicleYear);
-
-    const dummyPlates = ['SWIFT-101', 'ABC-1234', 'AAA-0000', 'XXX-1234', 'ABC-1111', '000-0000', 'TEST-123'];
-    const pakPlatePattern = /^[A-Z]{2,4}-[0-9]{1,4}(-[A-Z0-9]{1,4})?$/;
-    const currentMaxYear = new Date().getFullYear() + 1;
-
-    const hasValidVehicle = Boolean(
-      plate &&
-      !dummyPlates.includes(plate) &&
-      pakPlatePattern.test(plate) &&
-      make.length >= 2 &&
-      model.length >= 2 &&
-      !isNaN(year) &&
-      year >= 1995 &&
-      year <= currentMaxYear
-    );
-
     if (
       (REQUIRE_DRIVER_VERIFICATION || VERIFICATION_POLICY.REQUIRE_CNIC_TO_GO_ONLINE) &&
       data.isOnline &&
@@ -197,11 +177,15 @@ export const toggleOnline = onCall(
       );
     }
 
-    if (data.isOnline && (!hasValidVehicle || (REQUIRE_DRIVER_VERIFICATION && !hasActiveVehicle))) {
-      throw new HttpsError(
-        'failed-precondition',
-        'Please select or register an active Pakistani vehicle in My Garage before going online.'
-      );
+    if (data.isOnline) {
+      const resolvedVehicle = await resolveOrMigrateActiveVehicle(db, caller.uid, driverData);
+      if (!resolvedVehicle) {
+        throw new HttpsError(
+          'failed-precondition',
+          'No vehicle configured yet. Please add a vehicle in My Garage to go online.',
+          { code: 'NO_VEHICLE_CONFIGURED' }
+        );
+      }
     }
 
     if (data.femalePassengersOnly === true) {

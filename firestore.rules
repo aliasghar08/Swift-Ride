@@ -227,8 +227,8 @@ service cloud.firestore {
     }
 
     function isValidStatusTransition(prev, next) {
-      return (prev == "REQUESTED" && (next == "ACCEPTED" || next == "CANCELLED")) ||
-             (prev == "ACCEPTED" && (next == "DRIVER_ARRIVED" || next == "CANCELLED")) ||
+      return (prev == "REQUESTED" && (next == "ACCEPTED" || next == "CANCELLED" || next == "EXPIRED")) ||
+             (prev == "ACCEPTED" && (next == "DRIVER_ARRIVED" || next == "IN_PROGRESS" || next == "CANCELLED")) ||
              (prev == "DRIVER_ARRIVED" && (next == "IN_PROGRESS" || next == "CANCELLED")) ||
              (prev == "IN_PROGRESS" && (next == "COMPLETED" || next == "CANCELLED")) ||
              (prev == next);
@@ -391,7 +391,16 @@ service cloud.firestore {
           data.lastTokenUpdatedAt is timestamp) &&
         // Device platform (optional string <= 32 chars)
         (!('platform' in data) ||
-          (data.platform is string && data.platform.size() <= 32));
+          (data.platform is string && data.platform.size() <= 32)) &&
+        // Active ride & availability state (updated atomically on ride accept/complete/cancel)
+        (!('activeRideId' in data) ||
+          data.activeRideId == null ||
+          (data.activeRideId is string && data.activeRideId.size() <= 128)) &&
+        (!('isAvailable' in data) ||
+          data.isAvailable is bool) &&
+        (!('updatedAt' in data) ||
+          data.updatedAt == null ||
+          data.updatedAt is timestamp);
     }
 
     // Driver Vehicle Validators (My Garage subcollection)
@@ -435,11 +444,17 @@ service cloud.firestore {
     function isValidRide(data) {
       return hasRequiredFields(data, ['riderId', 'status', 'pickup', 'dropoff', 'offeredFare', 'createdAt']) &&
         data.riderId is string &&
-        data.status in ['REQUESTED', 'ACCEPTED', 'DRIVER_ARRIVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] &&
+        data.status in ['REQUESTED', 'ACCEPTED', 'DRIVER_ARRIVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'EXPIRED'] &&
         data.offeredFare is number && data.offeredFare > 0 &&
         (!('acceptedFare' in data) || data.acceptedFare == null || (data.acceptedFare is number && data.acceptedFare > 0)) &&
         (!('bookedSeats' in data) || ((data.bookedSeats is int || data.bookedSeats is number) && data.bookedSeats >= 1 && data.bookedSeats <= 10)) &&
         (!('vehicleType' in data) || (data.vehicleType is string && data.vehicleType.size() <= 50)) &&
+        (!('declinedByDrivers' in data) || (data.declinedByDrivers is list && data.declinedByDrivers.size() <= 100)) &&
+        (!('viewedByDrivers' in data) || (data.viewedByDrivers is list && data.viewedByDrivers.size() <= 100)) &&
+        (!('discardReason' in data) || data.discardReason == null || (data.discardReason is string && data.discardReason.size() <= 100)) &&
+        (!('cancelledBy' in data) || data.cancelledBy == null || (data.cancelledBy is string && data.cancelledBy.size() <= 30)) &&
+        (!('cancelReason' in data) || data.cancelReason == null || (data.cancelReason is string && data.cancelReason.size() <= 200)) &&
+        (!('ttlSeconds' in data) || ((data.ttlSeconds is int || data.ttlSeconds is number) && data.ttlSeconds >= 10 && data.ttlSeconds <= 600)) &&
         // typing: optional map or bool
         (!('typing' in data) ||
           data.typing is map ||
@@ -619,6 +634,11 @@ service cloud.firestore {
             areImmutableFieldsUnchanged(['isVehicleVerified', 'createdAt'])));
         allow delete: if isRealUser() && (isOwner(driverId) || isAdmin());
       }
+
+      // Clock-skew calibration probe for server time synchronization
+      match /_clock_sync/{docId} {
+        allow read, write: if isRealUser() && isOwner(driverId);
+      }
     }
 
     // Rides Collection
@@ -641,7 +661,35 @@ service cloud.firestore {
           // Allow payment method update by rider
           (resource.data.riderId == request.auth.uid &&
            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paymentMethod', 'updatedAt'])) ||
-          // General ride update
+          // Driver accepting an unassigned REQUESTED ride atomically
+          (resource.data.status == 'REQUESTED' &&
+           (!('driverId' in resource.data) || resource.data.driverId == null || resource.data.driverId == '') &&
+           request.resource.data.status == 'ACCEPTED' &&
+           request.resource.data.driverId == request.auth.uid &&
+           isValidRide(request.resource.data) &&
+           areImmutableFieldsUnchanged(['riderId', 'createdAt', 'offeredFare', 'commissionAmount', 'pin', 'bookedSeats', 'vehicleType']) &&
+           (!('acceptedFare' in resource.data) || resource.data.acceptedFare == null || request.resource.data.acceptedFare == resource.data.offeredFare || !('acceptedFare' in request.resource.data))) ||
+          // Driver declining a REQUESTED ride
+          (resource.data.status == 'REQUESTED' &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['declinedByDrivers']) &&
+           request.resource.data.declinedByDrivers is list &&
+           request.resource.data.declinedByDrivers.size() <= 100) ||
+          // Non-passenger viewing a REQUESTED ride (append only own UID to viewedByDrivers)
+          (request.auth.uid != resource.data.riderId &&
+           resource.data.status == 'REQUESTED' &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewedByDrivers']) &&
+           request.resource.data.viewedByDrivers is list &&
+           request.auth.uid in request.resource.data.viewedByDrivers &&
+           request.resource.data.viewedByDrivers.hasAll(resource.data.get('viewedByDrivers', [])) &&
+           request.resource.data.viewedByDrivers.size() <= resource.data.get('viewedByDrivers', []).size() + 1 &&
+           request.resource.data.viewedByDrivers.size() <= 100) ||
+          // Idempotent TTL expiration transition
+          (resource.data.status == 'REQUESTED' &&
+           request.resource.data.status == 'EXPIRED' &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'discardReason', 'expiredAt']) &&
+           (!('discardReason' in request.resource.data) || request.resource.data.discardReason == null || (request.resource.data.discardReason is string && request.resource.data.discardReason.size() <= 100)) &&
+           (!('expiresAt' in resource.data) || resource.data.expiresAt == null || request.time >= resource.data.expiresAt)) ||
+          // General ride update (rider, assigned driver after REQUESTED, or admin)
           (isValidRide(request.resource.data) &&
            isValidStatusTransition(resource.data.status, request.resource.data.status) &&
            (isAdmin() ||

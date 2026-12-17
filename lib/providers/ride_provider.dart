@@ -10,6 +10,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import '../core/utils/async_queues.dart';
 import '../core/utils/binary_heap.dart';
+import '../core/utils/error_log_redactor.dart';
 import '../domain/models/demand_hotspot_model.dart';
 import '../domain/models/driver_profile_model.dart';
 import '../domain/models/cargo_batch_model.dart';
@@ -169,15 +170,18 @@ class RideProvider extends ChangeNotifier {
       return 'Locking in Captain & generating boarding PIN...';
     }
     if (_activeOffers.isNotEmpty) {
-      return '${_activeOffers.length} captain offer(s) received — tap Accept to start immediately';
+      return '${_activeOffers.length} ${_activeOffers.length == 1 ? 'offer' : 'offers'} received — choose a captain below';
     }
     final count = notifiedDriverCount;
     final radius = dispatchRadiusKm.toStringAsFixed(1);
-    if (dispatchTier >= 2) {
-      return 'Expanding search radius to $radius km to reach more captains...';
+    if (_currentRide?.lastPropagatedAt == null && count == 0 && dispatchTier < 2) {
+      return 'Broadcasting to nearby captains (${dispatchRadiusKm.toStringAsFixed(0)} km)...';
+    }
+    if (dispatchTier >= 2 || (count == 0 && _currentRide?.lastPropagatedAt != null)) {
+      return 'Expanding search radius to $radius km for nearby captains...';
     }
     if (count > 0) {
-      return 'Notified $count online captains within $radius km • Waiting for offers...';
+      return 'Notified $count online ${count == 1 ? 'captain' : 'captains'} within $radius km';
     }
     return 'Broadcasting within $radius km...';
   }
@@ -800,6 +804,44 @@ class RideProvider extends ChangeNotifier {
     );
   }
 
+  static const int maxErrorLogs = 15;
+  final List<RideErrorLogEntry> _errorLogs = [];
+  List<RideErrorLogEntry> get errorLogs => List.unmodifiable(_errorLogs);
+
+  void addErrorLog({
+    required String action,
+    required String code,
+    int? httpStatus,
+    required String message,
+    String? rideId,
+    String? details,
+  }) {
+    _errorLogs.insert(
+      0,
+      RideErrorLogEntry(
+        action: action,
+        code: code,
+        httpStatus: httpStatus,
+        message: message,
+        rideId: rideId,
+        details: details,
+      ),
+    );
+    if (_errorLogs.length > maxErrorLogs) {
+      _errorLogs.removeRange(maxErrorLogs, _errorLogs.length);
+    }
+    notifyListeners();
+  }
+
+  void clearErrorLogs() {
+    if (_errorLogs.isEmpty) return;
+    _errorLogs.clear();
+    notifyListeners();
+  }
+
+  String? get lastAcceptErrorMessage => _dispatchService.lastAcceptErrorMessage;
+  String? get lastAcceptErrorCode => _dispatchService.lastAcceptErrorCode;
+
   /// Atomically accepts an open ride via Firestore transaction (race-free & demo-safe).
   Future<RideAcceptOutcome> acceptRideAtomically({
     required String rideId,
@@ -846,6 +888,22 @@ class RideProvider extends ChangeNotifier {
         unawaited(_dispatchService.markRideExpiredIfPending(rideId));
       }
       notifyListeners();
+    } else if (outcome == RideAcceptOutcome.error ||
+        outcome == RideAcceptOutcome.unauthenticated) {
+      addErrorLog(
+        action: 'acceptRideAtomically',
+        code: _dispatchService.lastAcceptErrorCode ??
+            (outcome == RideAcceptOutcome.unauthenticated
+                ? 'unauthenticated'
+                : 'error'),
+        httpStatus: _dispatchService.lastAcceptErrorHttpStatus,
+        message: _dispatchService.lastAcceptErrorMessage ??
+            (outcome == RideAcceptOutcome.unauthenticated
+                ? 'Sign in required to accept rides.'
+                : 'Could not accept ride.'),
+        rideId: rideId,
+        details: _dispatchService.lastAcceptErrorDetails,
+      );
     }
 
     return outcome;
@@ -872,8 +930,15 @@ class RideProvider extends ChangeNotifier {
         reason: reason,
         cancelEntireRide: cancelEntireRide,
       );
-    } catch (e) {
+    } catch (e, st) {
       debugPrint('[RideProvider.declineIncomingRide] error: $e');
+      addErrorLog(
+        action: 'declineIncomingRide',
+        code: 'decline-error',
+        message: e.toString(),
+        rideId: rideId,
+        details: st.toString().split('\n').take(3).join(' | '),
+      );
     }
   }
 
@@ -1274,19 +1339,41 @@ class RideProvider extends ChangeNotifier {
         }
       }
       return null;
-    } on AppFunctionException catch (e) {
+    } on AppFunctionException catch (e, st) {
       debugPrint('[RideProvider.submitDriverCounterOffer] failed: ${e.code} ${e.message}');
       final msg = e.message;
+      addErrorLog(
+        action: 'submitCounterOffer',
+        code: e.code,
+        httpStatus: e.httpStatus,
+        message: msg,
+        rideId: rideId,
+        details: st.toString().split('\n').take(3).join(' | '),
+      );
       _setError(msg);
       return msg;
-    } on FirebaseException catch (e) {
+    } on FirebaseException catch (e, st) {
       debugPrint('[RideProvider.submitDriverCounterOffer] failed: ${e.code} ${e.message}');
       final msg = e.message ?? 'We could not send your offer. Please try again.';
+      addErrorLog(
+        action: 'submitCounterOffer',
+        code: e.code,
+        message: msg,
+        rideId: rideId,
+        details: st.toString().split('\n').take(3).join(' | '),
+      );
       _setError(msg);
       return msg;
-    } catch (e) {
+    } catch (e, st) {
       debugPrint('[RideProvider.submitDriverCounterOffer] failed: $e');
       const msg = 'We could not send your offer. Please try again.';
+      addErrorLog(
+        action: 'submitCounterOffer',
+        code: 'internal',
+        message: '$msg ($e)',
+        rideId: rideId,
+        details: st.toString().split('\n').take(3).join(' | '),
+      );
       _setError(msg);
       return msg;
     }
@@ -1336,13 +1423,21 @@ class RideProvider extends ChangeNotifier {
           status: RideStatus.accepted,
         );
       }
-    } catch (e) {
+    } catch (e, st) {
       debugPrint('[RideProvider.acceptOffer] failed: $e');
       final errStr = e.toString().toUpperCase();
       final alreadyMatched =
           _currentRide?.status == RideStatus.accepted ||
           errStr.contains('ALREADY ACCEPTED');
       if (!alreadyMatched) {
+        addErrorLog(
+          action: 'acceptOffer',
+          code: e is AppFunctionException ? e.code : 'accept-offer-error',
+          httpStatus: e is AppFunctionException ? e.httpStatus : null,
+          message: e is AppFunctionException ? e.message : e.toString(),
+          rideId: rideId,
+          details: st.toString().split('\n').take(3).join(' | '),
+        );
         _setError('We could not accept that offer. Please try again.');
       }
     } finally {

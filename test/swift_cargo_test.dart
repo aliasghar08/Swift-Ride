@@ -408,19 +408,24 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          home: CustomChangeNotifierProvider<AuthProvider>(
-            notifier: authProv,
-            child: CustomChangeNotifierProvider<DriverProvider>(
-              notifier: driverProv,
-              child: const DriverDashboardScreen(),
+          home: Scaffold(
+            body: CustomChangeNotifierProvider<AuthProvider>(
+              notifier: authProv,
+              child: CustomChangeNotifierProvider<DriverProvider>(
+                notifier: driverProv,
+                child: const DriverDashboardScreen(),
+              ),
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Account'));
+      await tester.pumpAndSettle();
+
       expect(find.text('Swift Cargo Settings'), findsOneWidget);
-      expect(find.text('Max 10 kg'), findsOneWidget);
+      expect(find.textContaining('Max 10 kg'), findsOneWidget);
       expect(find.text('Rear Delivery Rack Installed'), findsOneWidget);
 
       await tester.ensureVisible(find.byKey(const Key('delivery_rack_switch')));
@@ -429,7 +434,7 @@ void main() {
 
       expect(driverProv.driverProfile.hasDeliveryRack, isTrue);
       expect(driverProv.driverProfile.effectiveMaxCargoWeightKg, 15.0);
-      expect(find.text('Max 15 kg'), findsOneWidget);
+      expect(find.textContaining('Max 15 kg'), findsOneWidget);
     });
   });
 }

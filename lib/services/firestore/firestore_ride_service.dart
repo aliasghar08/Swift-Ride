@@ -93,6 +93,12 @@ class FirestoreRideService {
         'expiresAt': Timestamp.fromDate(
           ride.expiresAt ?? DateTime.now().add(Duration(seconds: ride.ttlSeconds)),
         ),
+        'notifiedDriverCount': ride.notifiedDriverCount ?? 0,
+        'dispatchTier': ride.dispatchTier ?? 1,
+        'dispatchRadiusKm': ride.dispatchRadiusKm ?? 5.0,
+        'lastPropagatedAt': ride.lastPropagatedAt != null
+            ? Timestamp.fromDate(ride.lastPropagatedAt!)
+            : null,
         'declinedByDrivers': ride.declinedByDrivers,
         'viewedByDrivers': ride.viewedByDrivers,
         'createdAt': FieldValue.serverTimestamp(),

@@ -104,6 +104,7 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler, Sens
 
         const val PREFS_NAME = "swift_ride_driver_state"
         const val KEY_IS_DRIVER_ONLINE = "is_driver_online"
+        const val KEY_STATE_UPDATED_AT_MS = "driver_state_updated_at_ms"
         const val ACTION_REPOST_NOTIFICATION = "com.dartnexuslab.swiftride.ACTION_REPOST_NOTIFICATION"
         const val KEY_DRIVER_UID = "driver_uid"
         const val KEY_HAS_ACTIVE_RIDE = "has_active_ride"
@@ -664,7 +665,18 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler, Sens
         val ctx = getActiveContext()
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val driverUid = prefs.getString(KEY_DRIVER_UID, "") ?: ""
-        prefs.edit().putBoolean(KEY_IS_DRIVER_ONLINE, false).apply()
+        val nowMs = System.currentTimeMillis()
+        prefs.edit()
+            .putBoolean(KEY_IS_DRIVER_ONLINE, false)
+            .putLong(KEY_STATE_UPDATED_AT_MS, nowMs)
+            .apply()
+
+        if (driverUid.isNotBlank()) {
+            ctx.getSharedPreferences("swiftride_native_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("driver_explicitly_offline_$driverUid", true)
+                .apply()
+        }
 
         if (driverUid.isNotBlank()) {
             try {
@@ -914,6 +926,7 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler, Sens
                 prefs.edit()
                     .putBoolean(KEY_IS_DRIVER_ONLINE, isOnline)
                     .putString(KEY_DRIVER_UID, driverUid)
+                    .putLong(KEY_STATE_UPDATED_AT_MS, System.currentTimeMillis())
                     .apply()
 
                 if (isOnline) {
@@ -925,6 +938,17 @@ class NativeLocationService() : Service(), MethodChannel.MethodCallHandler, Sens
                     serviceInstance?.stopSelf()
                 }
                 result.success(true)
+            }
+
+            "getDriverOnlineState" -> {
+                val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                result.success(
+                    mapOf(
+                        "isOnline" to prefs.getBoolean(KEY_IS_DRIVER_ONLINE, false),
+                        "driverUid" to (prefs.getString(KEY_DRIVER_UID, "") ?: ""),
+                        "updatedAtMs" to prefs.getLong(KEY_STATE_UPDATED_AT_MS, 0L)
+                    )
+                )
             }
 
             "setHasActiveRide" -> {

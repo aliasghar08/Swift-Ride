@@ -118,8 +118,13 @@ void main() {
 
         // Automatically opened dedicated Live Bids tab
         expect(find.byType(RiderBiddingTab), findsOneWidget);
-        expect(find.text('Live Captain Offers'), findsOneWidget);
+        expect(find.text('Live Bids'), findsWidgets);
         expect(find.text('PIN 5228'), findsOneWidget);
+        expect(find.byTooltip('Emergency SOS'), findsOneWidget);
+        expect(find.text('Call'), findsNothing);
+        expect(find.text('Chat'), findsNothing);
+        expect(find.text('Share'), findsNothing);
+        expect(find.text('Cancel Ride'), findsOneWidget);
         await tester.drag(find.byType(ListView), const Offset(0, -120));
         await tester.pump();
         expect(find.text('Waiting for nearby captains to respond...'), findsOneWidget);
@@ -132,10 +137,7 @@ void main() {
         expect(find.byType(CollapsibleRouteSheet), findsNothing);
         expect(find.textContaining('Live Bids Active'), findsOneWidget);
 
-        // Switch back to Live Bids and deliver an offer
-        await tester.tap(find.text('Live Bids'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        // Deliver a real offer while Passenger is on the Ride (Map) tab -> auto-reopens Live Bids!
         final offer = RideOffer(
           id: 'offer_1',
           rideId: ride.id,
@@ -150,16 +152,23 @@ void main() {
         );
         rideProv.handleIncomingOffers([offer]);
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(find.byType(RiderBiddingTab), findsOneWidget);
+        expect(find.text('Notified'), findsOneWidget);
+        expect(find.text('Viewed'), findsOneWidget);
+        expect(find.text('Offers'), findsOneWidget);
+        await tester.drag(find.byType(ListView), const Offset(0, -300));
+        await tester.pump();
 
         expect(find.text('Captain Bilal'), findsOneWidget);
         expect(find.text('Saves PKR 40'), findsOneWidget);
-        expect(find.text('Accept'), findsOneWidget);
+        expect(find.text('Accept PKR 260'), findsOneWidget);
+        expect(find.text('Decline'), findsOneWidget);
 
         // Accept offer -> Live Bids closes and jumps to RiderHomeScreen with collapsed active card
-        await tester.ensureVisible(find.text('Accept'));
+        await tester.ensureVisible(find.text('Accept PKR 260'));
         await tester.pump();
-        await tester.tap(find.text('Accept'));
+        await tester.tap(find.text('Accept PKR 260'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
 
@@ -195,7 +204,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byType(RiderBiddingTab), findsOneWidget);
 
-      await tester.tap(find.text('Cancel'));
+      await tester.tap(find.text('Cancel Ride'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
 
@@ -246,5 +255,75 @@ void main() {
       expect(rideProv.currentRide?.viewedDriverCount, equals(3));
       expect(find.textContaining('3 captains viewed your request'), findsOneWidget);
     });
+
+    for (final size in const [Size(320, 568), Size(360, 800)]) {
+      for (final brightness in const [Brightness.dark, Brightness.light]) {
+        testWidgets(
+          'RiderBiddingTab renders cleanly with 0 overflows on ${size.width.toInt()}x${size.height.toInt()} (${brightness.name})',
+          (tester) async {
+            tester.view.physicalSize = size;
+            tester.view.devicePixelRatio = 1.0;
+            addTearDown(tester.view.resetPhysicalSize);
+
+            final firestore = FirestoreRideService();
+            final ride = _makeRequestedRide(id: 'ride_resp_${size.width.toInt()}_${brightness.name}');
+            firestore.putMemoryRide(ride);
+
+            final rideProv = RideProvider(firestore: firestore, initialRide: ride);
+            rideProv.handleIncomingOffers([
+              RideOffer(
+                id: 'offer_resp_1',
+                rideId: ride.id,
+                driverId: 'driver_1',
+                driverName: 'Captain Bilal',
+                driverRating: 4.9,
+                counterFare: 260,
+                etaMinutes: 3,
+                vehicleSummary: 'Honda CD 70 • JGB-292',
+                status: 'PENDING',
+                createdAt: DateTime.now(),
+              ),
+            ]);
+
+            final authProv = AuthProvider(
+              initialUser: AppUser(
+                id: 'passenger_1',
+                fullName: 'Sara Khan',
+                phone: '+923001234567',
+                role: UserRole.passenger,
+                createdAt: DateTime.now(),
+              ),
+            );
+
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: brightness == Brightness.dark ? ThemeData.dark() : ThemeData.light(),
+                home: CustomChangeNotifierProvider<AuthProvider>(
+                  notifier: authProv,
+                  child: CustomChangeNotifierProvider<RideProvider>(
+                    notifier: rideProv,
+                    child: const RiderBiddingTab(),
+                  ),
+                ),
+              ),
+            );
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 250));
+            await tester.scrollUntilVisible(
+              find.text('Accept PKR 260'),
+              150,
+              scrollable: find.byType(Scrollable),
+            );
+            await tester.pump();
+
+            expect(find.text('Accept PKR 260'), findsOneWidget);
+            expect(find.text('Decline'), findsOneWidget);
+            expect(find.text('Cancel Ride'), findsOneWidget);
+            expect(find.text('Call'), findsNothing);
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
   });
 }

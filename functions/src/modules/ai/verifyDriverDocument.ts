@@ -1291,15 +1291,16 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
         : drivingLicense
           ? 'pending'
           : 'unverified';
-    const allDocumentsVerified = cnicStatus === 'verified' && hasLicense;
-    const isVerified = allDocumentsVerified || isDriverManualVerified;
+    // Driving License is optional for active onboarding: CNIC verification unlocks isVerified.
+    const isVerified = cnicStatus === 'verified' || isDriverManualVerified;
+    const allDocumentsVerified = isVerified;
+    const isVerifiedCaptain = cnicStatus === 'verified' && hasLicense;
 
-    const rejectedDoc = [cnicFront, cnicBack, drivingLicense].find(
-      (d) => d?.status === 'REJECTED'
-    );
+    const cnicRejected = cnicStatus === 'rejected';
+    const rejectedCnicDoc = [cnicFront, cnicBack].find((d) => d?.status === 'REJECTED');
     const overallRejectionReason =
-      (rejectedDoc?.rejectionReason as string | undefined) ||
-      (rejectedDoc?.summary as string | undefined) ||
+      (rejectedCnicDoc?.rejectionReason as string | undefined) ||
+      (rejectedCnicDoc?.summary as string | undefined) ||
       cnicRejectionReason;
 
     const verifiedCnicNumber =
@@ -1349,11 +1350,12 @@ export async function verifyAndPersistDriverDocument(params: PersistVerification
       cnicBackStatus: cnicBack?.status || 'NOT_UPLOADED',
       licenseStatus,
       isVerified,
+      isVerifiedCaptain,
       cnicRejectionReason,
       rejectionReason: isVerified ? null : overallRejectionReason,
       verificationMode: isDriverManualVerified ? 'MANUAL_ADMIN' : 'AUTONOMOUS_AI',
       aiConfidence: extraction.confidence,
-      verificationStatus: isVerified ? 'VERIFIED' : rejectedDoc ? 'REJECTED' : 'PENDING',
+      verificationStatus: isVerified ? 'VERIFIED' : cnicRejected ? 'REJECTED' : 'PENDING',
       updatedAt: FieldValue.serverTimestamp(),
     };
 
@@ -1620,15 +1622,20 @@ export const saveEditedCnicDetails = onCall(
       driverPatch.verificationStatus = 'NEEDS_REVIEW';
       driverPatch.isVerified = false;
     } else if (
-      frontData.status === 'VERIFIED' &&
-      backData.status === 'VERIFIED' &&
-      driverData.cnicStatus !== 'verified'
+      String(frontData.status ?? '').toUpperCase() === 'VERIFIED' &&
+      String(backData.status ?? '').toUpperCase() === 'VERIFIED' &&
+      (String(driverData.cnicStatus ?? '').toLowerCase() !== 'verified' ||
+        driverData.isVerified !== true ||
+        String(driverData.verificationStatus ?? '').toUpperCase() !== 'VERIFIED')
     ) {
       driverPatch.cnicStatus = 'verified';
       driverPatch.cnicFrontStatus = 'VERIFIED';
       driverPatch.cnicBackStatus = 'VERIFIED';
+      driverPatch.isVerified = true;
+      driverPatch.verificationStatus = 'VERIFIED';
+      driverPatch.isVerifiedCaptain = String(driverData.licenseStatus ?? '').toLowerCase() === 'verified';
       driverPatch.cnicRejectionReason = null;
-      driverPatch.cnicVerifiedAt = FieldValue.serverTimestamp();
+      driverPatch.cnicVerifiedAt = driverData.cnicVerifiedAt ?? FieldValue.serverTimestamp();
     }
 
     const batch = db.batch();

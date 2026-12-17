@@ -2,6 +2,7 @@ import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db } from '../config/firebase';
 import { APP_CONSTANTS, REQUIRE_DRIVER_VERIFICATION } from '../config/constants';
+import { isDriverCnicCleared } from '../config/verificationPolicy';
 import {
   notifyDriversOfRide,
   notifyDriverOfPoolDetour,
@@ -111,7 +112,7 @@ export const onRideCreated = onDocumentCreated(
 
             // Women-Only mode dispatch rules:
             if (rideData.femaleDriverOnly === true) {
-              if (dData.gender?.toLowerCase() !== 'female' || dData.isVerified !== true) {
+              if (dData.gender?.toLowerCase() !== 'female' || !isDriverCnicCleared(dData)) {
                 continue;
               }
             }

@@ -128,15 +128,18 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Driver Dashboard'), findsOneWidget);
-      expect(find.text('Fixed 2% Fee (Always)'), findsOneWidget);
+      expect(find.text('2% Fee'), findsOneWidget);
       expect(find.text('Total Rides'), findsOneWidget);
       expect(find.text('42'), findsOneWidget);
       expect(find.text('Rating'), findsOneWidget);
       expect(find.text('★ 4.9'), findsOneWidget);
-      expect(find.text('Saved Fees (PKR)'), findsOneWidget);
+      expect(find.text('Saved Fees'), findsOneWidget);
+
+      await tester.tap(find.text('Earnings'));
+      await tester.pumpAndSettle();
       expect(find.textContaining('Withdraw Earnings'), findsOneWidget);
       expect(find.text('Daily Khata (Aaj Ki Bachat)'), findsOneWidget);
-      expect(find.text('Trip History'), findsOneWidget);
+      expect(find.textContaining('Trip History'), findsOneWidget);
     });
   });
 }

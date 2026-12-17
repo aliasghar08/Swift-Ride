@@ -1,4 +1,6 @@
 export const REQUIRE_DRIVER_VERIFICATION = true;
+export const REQUIRE_CNIC_VERIFICATION = true;
+export const REQUIRE_LICENSE_VERIFICATION = false;
 
 export const APP_CONSTANTS = {
   REGION: 'us-central1' as const,

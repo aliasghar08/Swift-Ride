@@ -67,4 +67,14 @@ class NativeLocationService {
       isMock: false,
     );
   }
+
+  /// Reads the native foreground service's persisted online state and timestamp.
+  Future<Map<String, dynamic>?> getDriverOnlineState() async {
+    try {
+      final map = await _channel.invokeMapMethod<String, dynamic>('getDriverOnlineState');
+      return map;
+    } catch (_) {
+      return null;
+    }
+  }
 }

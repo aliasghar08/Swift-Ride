@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import '../domain/models/driver_profile_model.dart';
@@ -6,11 +7,17 @@ import '../core/config/app_config.dart';
 import '../core/constants/app_constants.dart';
 import '../core/network/network_connectivity_service.dart';
 import '../domain/models/driver_document_model.dart';
+import '../domain/models/driver_vehicle_model.dart';
 import '../domain/models/vehicle_info_model.dart';
+import '../domain/models/vehicle_type.dart';
 import '../services/driver_service.dart';
 import '../services/firestore/firestore_driver_service.dart';
 import '../services/location_service.dart';
+import '../services/native/native_location_service.dart';
 import '../services/native/native_storage_service.dart';
+
+/// Live sync state for the Driver Cockpit / Dashboard online pill.
+enum OnlineSyncState { onlineLive, onlineSyncing, offline }
 
 /// Zero-dependency Driver Provider managing driver state, online availability,
 /// and earnings from rides (with 98% driver pass-through after 2% platform commission).
@@ -18,18 +25,22 @@ class DriverProvider extends ChangeNotifier {
   final DriverService _driverService;
   final FirestoreDriverService _firestoreService;
   final NativeStorageService _storageService;
+  final NativeLocationService _nativeLocationService;
   DriverProfile _driverProfile;
   bool _cachedCnicVerifiedOnce = false;
   String? _cachedCnicVerifiedUid;
+  bool _isSyncingOnlineState = false;
 
   DriverProvider({
     DriverService? driverService,
     FirestoreDriverService? firestoreService,
     NativeStorageService? storageService,
+    NativeLocationService? nativeLocationService,
     DriverProfile? initialProfile,
   })  : _driverService = driverService ?? DriverService(),
         _firestoreService = firestoreService ?? FirestoreDriverService(),
         _storageService = storageService ?? NativeStorageService(),
+        _nativeLocationService = nativeLocationService ?? NativeLocationService(),
         // Starts empty. This used to be seeded with a fabricated driver
         // ("driver_marcus_202", plate 7XYZ890, 318 rides, PKR 4,250 earned), so
         // the cockpit displayed invented earnings a driver could try to withdraw.
@@ -39,10 +50,267 @@ class DriverProvider extends ChangeNotifier {
   DriverEarnings? _earnings;
   bool _isLoadingProfile = false;
   String? _profileError;
+  List<DriverVehicle> _vehicles = <DriverVehicle>[];
+  StreamSubscription<List<DriverVehicle>>? _vehiclesSub;
+  final Set<String> _autoSelectedVehicleIds = <String>{};
 
   DriverEarnings? get earnings => _earnings;
   bool get isLoadingProfile => _isLoadingProfile;
   String? get profileError => _profileError;
+  bool get isSyncingOnlineState => _isSyncingOnlineState;
+  List<DriverVehicle> get vehicles => List.unmodifiable(_vehicles);
+  bool get hasSingleVehicle => _vehicles.length == 1;
+  OnlineSyncState get onlineSyncState => !isOnline
+      ? OnlineSyncState.offline
+      : (_isSyncingOnlineState ? OnlineSyncState.onlineSyncing : OnlineSyncState.onlineLive);
+
+  DriverVehicle? get activeVehicle {
+    if (_vehicles.isEmpty) return null;
+    final activeId = _driverProfile.activeVehicleId;
+    if (activeId != null && activeId.isNotEmpty) {
+      for (final v in _vehicles) {
+        if (v.id == activeId) return v;
+      }
+    }
+    for (final v in _vehicles) {
+      if (v.isActive) return v;
+    }
+    return _vehicles.length == 1 ? _vehicles.first : null;
+  }
+
+  static String cockpitSnapshotKey(String uid) => 'driver_cockpit_snapshot_$uid';
+
+  /// Resets in-memory driver state on logout or account switch so Driver A's
+  /// cached online state or vehicle badge never flashes for Driver B.
+  void resetForAccountSwitch() {
+    _documentsSub?.cancel();
+    _profileSub?.cancel();
+    _vehiclesSub?.cancel();
+    _vehicles = <DriverVehicle>[];
+    _autoSelectedVehicleIds.clear();
+    _driverProfile = DriverProfile.empty();
+    _earnings = null;
+    _isLoadingProfile = false;
+    _isSyncingOnlineState = false;
+    _profileError = null;
+    _availabilityError = null;
+    _cachedCnicVerifiedOnce = false;
+    _cachedCnicVerifiedUid = null;
+    _documentsByType.clear();
+    notifyListeners();
+  }
+
+  /// Synchronously (when cached) and asynchronously hydrates `isOnline` and the
+  /// active-vehicle summary from per-UID local storage so Driver mode renders
+  /// frame-1 without flashing Offline.
+  Future<void> hydrateCockpitSnapshot(String userId) async {
+    if (userId.isEmpty) return;
+    if (_driverProfile.userId.isNotEmpty && _driverProfile.userId != userId) {
+      resetForAccountSwitch();
+    }
+
+    final key = cockpitSnapshotKey(userId);
+    final syncRaw = _storageService.peekStringSync(key);
+    _applySnapshotJson(userId, syncRaw, notify: true);
+
+    final asyncRaw = await _storageService.getStringFresh(key);
+    if (asyncRaw != null && asyncRaw != syncRaw) {
+      _applySnapshotJson(userId, asyncRaw, notify: true);
+    }
+
+    await _checkNativeOfflineOverride(userId);
+  }
+
+  void _applySnapshotJson(String userId, String? raw, {bool notify = true}) {
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final map = jsonDecode(raw);
+      if (map is! Map<String, dynamic>) return;
+      final cachedOnline = map['isOnline'] == true;
+      final cachedExplicitOffline = map['explicitlyOffline'] == true;
+      final activeVehicleId = map['activeVehicleId'] as String?;
+      final vehicleType = map['vehicleType'] as String?;
+      final vehicleLabel = map['vehicleLabel'] as String?;
+      final vehiclePlate = map['vehiclePlate'] as String?;
+      final seats = (map['seats'] as num?)?.toInt();
+      final hasAc = map['hasAc'] as bool?;
+
+      var nextVehicle = _driverProfile.vehicle;
+      if (!nextVehicle.isConfigured &&
+          vehicleType != null &&
+          vehicleType.isNotEmpty &&
+          vehiclePlate != null &&
+          vehiclePlate.isNotEmpty) {
+        final parts = (vehicleLabel ?? '').trim().split(RegExp(r'\s+'));
+        final make = parts.isNotEmpty && parts.first.isNotEmpty ? parts.first : 'SwiftRide';
+        final model = parts.length > 1 ? parts.sublist(1).join(' ') : make;
+        nextVehicle = nextVehicle.copyWith(
+          type: vehicleType,
+          make: make,
+          model: model,
+          plate: vehiclePlate,
+          seats: seats ?? nextVehicle.seats,
+          hasAc: hasAc ?? nextVehicle.hasAc,
+        );
+      }
+
+      final effectiveOnline = cachedOnline && !cachedExplicitOffline;
+      _driverProfile = _driverProfile.copyWith(
+        userId: userId,
+        isOnline: effectiveOnline,
+        activeVehicleId: activeVehicleId ?? _driverProfile.activeVehicleId,
+        vehicle: nextVehicle,
+      );
+      _isSyncingOnlineState = effectiveOnline;
+      if (notify) notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<int> _readSnapshotUpdatedAtMs(String userId) async {
+    final raw = await _storageService.getStringFresh(cockpitSnapshotKey(userId));
+    if (raw == null || raw.isEmpty) return 0;
+    try {
+      final map = jsonDecode(raw);
+      if (map is Map<String, dynamic>) {
+        return (map['updatedAtMs'] as num?)?.toInt() ?? 0;
+      }
+    } catch (_) {}
+    return 0;
+  }
+
+  /// Checks whether native Android notification ("Go Offline") turned the driver
+  /// offline outside the Dart isolate, and reconciles local + Firestore state.
+  Future<bool> _checkNativeOfflineOverride(String userId) async {
+    if (userId.isEmpty) return false;
+    final nativeState = await _nativeLocationService.getDriverOnlineState();
+    if (nativeState == null) return false;
+    final nativeUid = (nativeState['driverUid'] ?? '').toString();
+    final nativeOnline = nativeState['isOnline'] == true;
+    final nativeUpdatedAtMs = (nativeState['updatedAtMs'] as num?)?.toInt() ?? 0;
+    if (nativeUid != userId || nativeOnline) return false;
+
+    final snapshotUpdatedAtMs = await _readSnapshotUpdatedAtMs(userId);
+    if (nativeUpdatedAtMs > snapshotUpdatedAtMs) {
+      _driverProfile = _driverService.setOnlineStatus(_driverProfile, false);
+      _isSyncingOnlineState = false;
+      await _storageService.setBool('driver_explicitly_offline_$userId', true);
+      await _storageService.setBool('driver_explicitly_offline', true);
+      await _persistCockpitSnapshot(_driverProfile, explicitlyOffline: true, updatedAtMs: nativeUpdatedAtMs);
+      notifyListeners();
+      return true;
+    }
+    return false;
+  }
+
+  /// Called on `AppLifecycleState.resumed` to sync any background notification
+  /// "Go Offline" action immediately into the cockpit UI.
+  Future<void> reconcileNativeOnlineStateOnResume() async {
+    final uid = _driverProfile.userId;
+    if (uid.isEmpty) return;
+    final wasOnline = _driverProfile.isOnline;
+    final overridden = await _checkNativeOfflineOverride(uid);
+    if (overridden && wasOnline) {
+      unawaited(_firestoreService.setOnline(isOnline: false));
+    }
+  }
+
+  Future<void> _persistCockpitSnapshot(
+    DriverProfile profile, {
+    required bool explicitlyOffline,
+    int? updatedAtMs,
+  }) async {
+    final uid = profile.userId;
+    if (uid.isEmpty) return;
+    final label = '${profile.vehicle.make} ${profile.vehicle.model}'.trim();
+    final payload = <String, dynamic>{
+      'isOnline': profile.isOnline,
+      'explicitlyOffline': explicitlyOffline,
+      'activeVehicleId': profile.activeVehicleId,
+      'vehicleType': profile.vehicle.type,
+      'vehicleLabel': label.isNotEmpty ? label : null,
+      'vehiclePlate': profile.vehicle.plate.isNotEmpty ? profile.vehicle.plate : null,
+      'seats': profile.vehicle.seats,
+      'hasAc': profile.vehicle.hasAc,
+      'updatedAtMs': updatedAtMs ?? DateTime.now().millisecondsSinceEpoch,
+    };
+    await _storageService.setString(cockpitSnapshotKey(uid), jsonEncode(payload));
+  }
+
+  /// Streams `/drivers/{uid}/vehicles` and auto-selects when exactly 1 vehicle exists.
+  void watchDriverVehicles(String uid) {
+    if (uid.isEmpty || _isTestDocumentsOverride) return;
+    _vehiclesSub?.cancel();
+    _vehiclesSub = _firestoreService.watchDriverVehicles(uid).listen((list) {
+      _handleVehicleListUpdate(uid, list);
+    });
+  }
+
+  void _handleVehicleListUpdate(String uid, List<DriverVehicle> list) {
+    _vehicles = list;
+    if (list.length == 1) {
+      final sole = list.first;
+      final needsSelection = !sole.isActive || _driverProfile.activeVehicleId != sole.id;
+      if (needsSelection) {
+        _vehicles = [sole.copyWith(isActive: true)];
+        _mirrorVehicleToProfile(sole, vehicleCount: 1);
+        if (!_autoSelectedVehicleIds.contains(sole.id)) {
+          _autoSelectedVehicleIds.add(sole.id);
+          unawaited(setActiveVehicle(sole.id));
+        }
+      } else {
+        _mirrorVehicleToProfile(sole, vehicleCount: 1);
+      }
+    } else if (list.isNotEmpty) {
+      final active = activeVehicle;
+      if (active != null) {
+        _mirrorVehicleToProfile(active, vehicleCount: list.length);
+      }
+    } else {
+      _driverProfile = _driverProfile.copyWith(vehicleCount: 0);
+    }
+    unawaited(_persistCockpitSnapshot(_driverProfile, explicitlyOffline: !_driverProfile.isOnline));
+    notifyListeners();
+  }
+
+  void _mirrorVehicleToProfile(DriverVehicle v, {required int vehicleCount}) {
+    final (make, model) = v.splitMakeModel;
+    _driverProfile = _driverProfile.copyWith(
+      activeVehicleId: v.id,
+      vehicleCount: vehicleCount,
+      acceptsStandardCarRides: v.vehicleType == VehicleType.bike
+          ? false
+          : _driverProfile.acceptsStandardCarRides,
+      vehicle: _driverProfile.vehicle.copyWith(
+        type: v.vehicleType.name,
+        make: make,
+        model: model,
+        plate: v.plateNumber,
+        color: v.color,
+        year: v.year,
+        hasAc: v.hasAc,
+        seats: v.seats,
+      ),
+    );
+  }
+
+  /// Selects an active vehicle in My Garage and updates local + backend state.
+  Future<void> setActiveVehicle(String vehicleId) async {
+    final uid = _driverProfile.userId;
+    if (uid.isNotEmpty) {
+      await _firestoreService.setActiveVehicle(uid, vehicleId);
+    }
+    DriverVehicle? chosen;
+    _vehicles = _vehicles.map((v) {
+      final active = v.id == vehicleId;
+      if (active) chosen = v.copyWith(isActive: true);
+      return v.copyWith(isActive: active);
+    }).toList();
+    if (chosen != null) {
+      _mirrorVehicleToProfile(chosen!, vehicleCount: _vehicles.length);
+      await _persistCockpitSnapshot(_driverProfile, explicitlyOffline: !_driverProfile.isOnline);
+    }
+    notifyListeners();
+  }
 
   /// Authoritative withdrawable balance. Falls back to the locally-known figure
   /// only until the server responds.
@@ -56,8 +324,13 @@ class DriverProvider extends ChangeNotifier {
   Future<bool> loadForUser(String userId) async {
     if (userId.isEmpty) return false;
 
+    if (_driverProfile.userId.isNotEmpty && _driverProfile.userId != userId) {
+      resetForAccountSwitch();
+    }
+
     _isLoadingProfile = true;
     _profileError = null;
+    await hydrateCockpitSnapshot(userId);
     notifyListeners();
 
     try {
@@ -66,33 +339,46 @@ class DriverProvider extends ChangeNotifier {
       if (loaded != null) {
         _driverProfile = loaded;
         _persistCnicVerifiedOnceIfNeeded();
-        if (_driverProfile.vehicle.isConfigured && isCnicVerified) {
-          final uid = _driverProfile.userId;
-          final perUidOffline = await _storageService.getBool('driver_explicitly_offline_$uid');
-          final legacyOffline = await _storageService.getBool('driver_explicitly_offline');
-          final explicitlyOffline = perUidOffline ?? legacyOffline ?? false;
-          if (!explicitlyOffline) {
-            if (_driverProfile.isOnline) {
+        final uid = _driverProfile.userId;
+        final nativeOverridden = await _checkNativeOfflineOverride(uid);
+        final perUidOffline = await _storageService.getBoolFresh('driver_explicitly_offline_$uid');
+        final legacyOffline = await _storageService.getBoolFresh('driver_explicitly_offline');
+        final explicitlyOffline = nativeOverridden || (perUidOffline ?? legacyOffline ?? false);
+
+        if (explicitlyOffline) {
+          if (_driverProfile.isOnline) {
+            _driverProfile = _driverService.setOnlineStatus(_driverProfile, false);
+            unawaited(_firestoreService.setOnline(isOnline: false));
+          }
+          unawaited(LocationService().setDriverOnlineState(false, driverUid: uid));
+          await _persistCockpitSnapshot(_driverProfile, explicitlyOffline: true);
+        } else if (_driverProfile.vehicle.isConfigured && isCnicVerified) {
+          if (_driverProfile.isOnline) {
+            unawaited(LocationService().setDriverOnlineState(true, driverUid: uid));
+          } else {
+            final err = await _firestoreService.setOnline(
+              isOnline: true,
+              femalePassengersOnly: _driverProfile.femalePassengersOnly,
+            );
+            if (err == null) {
+              _driverProfile = _driverService.setOnlineStatus(_driverProfile, true);
               unawaited(LocationService().setDriverOnlineState(true, driverUid: uid));
-            } else {
-              final err = await _firestoreService.setOnline(
-                isOnline: true,
-                femalePassengersOnly: _driverProfile.femalePassengersOnly,
-              );
-              if (err == null) {
-                _driverProfile = _driverService.setOnlineStatus(_driverProfile, true);
-                unawaited(LocationService().setDriverOnlineState(true, driverUid: uid));
-              }
             }
           }
+          await _persistCockpitSnapshot(_driverProfile, explicitlyOffline: false);
+        } else {
+          await _persistCockpitSnapshot(_driverProfile, explicitlyOffline: !_driverProfile.isOnline);
         }
+        _isSyncingOnlineState = false;
       } else {
         // No driver record yet: keep the real identity but claim nothing else.
         _driverProfile = DriverProfile.empty(userId: userId);
+        _isSyncingOnlineState = false;
       }
 
       _earnings = await _firestoreService.fetchEarnings();
       watchDocuments(userId);
+      watchDriverVehicles(userId);
       return true;
     } catch (e) {
       debugPrint('[DriverProvider] loadForUser failed: $e');
@@ -183,11 +469,13 @@ class DriverProvider extends ChangeNotifier {
     if (error == null) {
       _driverProfile = _driverService.setOnlineStatus(_driverProfile, online);
       _availabilityError = null;
+      _isSyncingOnlineState = false;
       if (_driverProfile.userId.isNotEmpty) {
         unawaited(_storageService.setBool('driver_explicitly_offline_${_driverProfile.userId}', !online));
       }
       unawaited(_storageService.setBool('driver_explicitly_offline', !online));
       unawaited(LocationService().setDriverOnlineState(online, driverUid: _driverProfile.id));
+      unawaited(_persistCockpitSnapshot(_driverProfile, explicitlyOffline: !online));
     } else {
       _availabilityError = error;
     }
@@ -516,6 +804,15 @@ class DriverProvider extends ChangeNotifier {
 
     if (uid.isNotEmpty) {
       await _firestoreService.saveDriverProfile(_driverProfile);
+      final synced = await _firestoreService.getDriverProfile(uid);
+      if (synced != null) {
+        _driverProfile = synced;
+      }
+      unawaited(_persistCockpitSnapshot(
+        _driverProfile,
+        explicitlyOffline: !_driverProfile.isOnline,
+      ));
+      notifyListeners();
     }
     return true;
   }
@@ -889,7 +1186,18 @@ class DriverProvider extends ChangeNotifier {
   void dispose() {
     _documentsSub?.cancel();
     _profileSub?.cancel();
+    _vehiclesSub?.cancel();
     super.dispose();
+  }
+
+  @visibleForTesting
+  void setVehiclesForTesting(List<DriverVehicle> vehicles, {String? uid}) {
+    _isTestDocumentsOverride = true;
+    final resolvedUid = uid ?? (_driverProfile.userId.isNotEmpty ? _driverProfile.userId : 'test_uid');
+    if (_driverProfile.userId.isEmpty) {
+      _driverProfile = _driverProfile.copyWith(userId: resolvedUid);
+    }
+    _handleVehicleListUpdate(resolvedUid, vehicles);
   }
 
   @visibleForTesting

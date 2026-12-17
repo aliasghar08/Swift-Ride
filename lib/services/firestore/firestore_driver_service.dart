@@ -18,6 +18,7 @@ import '../../domain/models/driver_profile_model.dart';
 import '../../domain/models/driver_document_model.dart';
 import '../../domain/models/driver_vehicle_model.dart';
 import '../../domain/models/vehicle_info_model.dart';
+import '../../domain/models/vehicle_type.dart';
 import '../auth_service.dart';
 import '../firebase_storage_service.dart';
 
@@ -72,14 +73,19 @@ class FirestoreDriverService {
       seats: VehicleValidator.getCategorySeats(driver.vehicle.type),
       hasAc: VehicleValidator.getCategoryAllowsAc(driver.vehicle.type) ? driver.vehicle.hasAc : false,
     );
+    final isBike = cleanVehicle.type.toLowerCase() == 'bike';
     final sanitizedDriver = driver.copyWith(
       vehicle: cleanVehicle,
       licenseNumber: cleanLicense.isNotEmpty ? cleanLicense : driver.licenseNumber,
+      acceptsStandardCarRides: isBike ? false : driver.acceptsStandardCarRides,
     );
 
     _memoryDrivers[sanitizedDriver.userId] = sanitizedDriver;
     final fs = _firestore;
-    if (fs == null) return;
+    if (fs == null) {
+      _syncActiveGarageVehicleInMemory(sanitizedDriver);
+      return;
+    }
 
     try {
       final docRef = fs.collection(AppConstants.driversCollection).doc(sanitizedDriver.userId);
@@ -151,9 +157,124 @@ class FirestoreDriverService {
           'updatedAt': FieldValue.serverTimestamp(),
         });
       }
+      await _syncActiveGarageVehicle(docRef, sanitizedDriver);
     } catch (e) {
       debugPrint('[FirestoreDriverService] Error saving driver ${driver.userId}: $e');
     }
+  }
+
+  void _syncActiveGarageVehicleInMemory(DriverProfile driver) {
+    final v = driver.vehicle;
+    if (!v.isConfigured || VehicleValidator.validateLicensePlate(v.plate) != null) return;
+    final uid = driver.userId;
+    final list = _memoryVehicles.putIfAbsent(uid, () => []);
+    final makeModel = '${v.make} ${v.model}'.trim();
+    final vehicleType = VehicleType.values.firstWhere(
+      (t) => t.name.toLowerCase() == v.type.toLowerCase(),
+      orElse: () => VehicleType.car,
+    );
+    final sanitizedPlate = v.plate.replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    final targetId = (driver.activeVehicleId != null && driver.activeVehicleId!.isNotEmpty)
+        ? driver.activeVehicleId!
+        : (list.isNotEmpty ? list.first.id : 'legacy_$sanitizedPlate');
+
+    final idx = list.indexWhere((item) => item.id == targetId || item.plateNumber == v.plate);
+    final garageDoc = DriverVehicle(
+      id: targetId,
+      vehicleType: vehicleType,
+      makeModel: makeModel,
+      plateNumber: v.plate,
+      color: v.color,
+      year: v.year,
+      hasAc: v.hasAc,
+      seats: v.seats,
+      isVehicleVerified: driver.isVerified,
+      isActive: true,
+    );
+    if (idx >= 0) {
+      list[idx] = garageDoc;
+    } else {
+      for (var i = 0; i < list.length; i++) {
+        list[i] = list[i].copyWith(isActive: false);
+      }
+      list.add(garageDoc);
+    }
+    _memoryDrivers[uid] = driver.copyWith(
+      activeVehicleId: targetId,
+      vehicleCount: list.length,
+    );
+    _emitMemoryVehicles(uid);
+  }
+
+  Future<void> _syncActiveGarageVehicle(
+    DocumentReference<Map<String, dynamic>> docRef,
+    DriverProfile driver,
+  ) async {
+    final v = driver.vehicle;
+    if (!v.isConfigured || VehicleValidator.validateLicensePlate(v.plate) != null) {
+      return;
+    }
+    final vehiclesCol = docRef.collection('vehicles');
+    final existingSnap = await vehiclesCol.get();
+    final makeModel = '${v.make} ${v.model}'.trim();
+    final sanitizedPlate = v.plate.replaceAll(RegExp(r'[^A-Z0-9]'), '');
+
+    DocumentReference<Map<String, dynamic>> targetRef;
+    if (driver.activeVehicleId != null && driver.activeVehicleId!.isNotEmpty) {
+      targetRef = vehiclesCol.doc(driver.activeVehicleId);
+    } else if (existingSnap.docs.isNotEmpty) {
+      final activeDoc = existingSnap.docs.where((d) => d.data()['isActive'] == true).firstOrNull;
+      final plateDoc = existingSnap.docs
+          .where((d) => (d.data()['plateNumber'] ?? '').toString().toUpperCase() == v.plate.toUpperCase())
+          .firstOrNull;
+      targetRef = (activeDoc ?? plateDoc ?? existingSnap.docs.first).reference;
+    } else {
+      targetRef = vehiclesCol.doc('legacy_$sanitizedPlate');
+    }
+
+    final batch = docRef.firestore.batch();
+    for (final doc in existingSnap.docs) {
+      if (doc.id != targetRef.id && doc.data()['isActive'] == true) {
+        batch.update(doc.reference, {'isActive': false, 'updatedAt': FieldValue.serverTimestamp()});
+      }
+    }
+
+    final isNewDoc = !existingSnap.docs.any((d) => d.id == targetRef.id);
+    final newCount = isNewDoc ? existingSnap.docs.length + 1 : existingSnap.docs.length;
+    batch.set(
+      targetRef,
+      {
+        'vehicleType': v.type,
+        'makeModel': makeModel,
+        'plateNumber': v.plate,
+        'color': v.color,
+        'colorHex': '#1E293B',
+        'year': v.year,
+        'modelYear': v.year,
+        'hasAc': v.hasAc,
+        'seats': v.seats,
+        'isActive': true,
+        if (isNewDoc) 'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      },
+      SetOptions(merge: true),
+    );
+    batch.set(
+      docRef,
+      {
+        'activeVehicleId': targetRef.id,
+        'vehicleCount': newCount,
+        if (v.type.toLowerCase() == 'bike') 'acceptsStandardCarRides': false,
+        'updatedAt': FieldValue.serverTimestamp(),
+      },
+      SetOptions(merge: true),
+    );
+    await batch.commit();
+
+    _memoryDrivers[driver.userId] = driver.copyWith(
+      activeVehicleId: targetRef.id,
+      vehicleCount: newCount,
+    );
   }
 
   /// Fetches a driver profile document by [driverId].

@@ -13,6 +13,7 @@ import 'package:swiftride/providers/auth_provider.dart';
 import 'package:swiftride/providers/ride_provider.dart';
 import 'package:swiftride/services/auth_service.dart';
 import 'package:swiftride/services/firestore/firestore_ride_service.dart';
+import 'package:swiftride/services/native/cloud_functions_client.dart';
 import 'package:swiftride/services/ride_dispatch_service.dart';
 
 class _FakeUser implements User {
@@ -220,6 +221,29 @@ void main() {
         );
         expect(hydrated.uid, equals('cached_drv_uid'));
         expect(authProv.requiresReauth, isFalse);
+      },
+    );
+
+    test(
+      'sanitizeAcceptErrorMessage surfaces real server reason instead of generic fallback',
+      () {
+        const err = AppFunctionException(
+          code: 'failed-precondition',
+          message: 'Please select an active vehicle in My Garage before submitting offers.',
+        );
+        expect(
+          RideDispatchService.sanitizeAcceptErrorMessage(err),
+          equals('Please select an active vehicle in My Garage before submitting offers.'),
+        );
+
+        const timeoutErr = AppFunctionException(
+          code: 'deadline-exceeded',
+          message: 'timed out',
+        );
+        expect(
+          RideDispatchService.sanitizeAcceptErrorMessage(timeoutErr),
+          contains('Connection timed out'),
+        );
       },
     );
   });

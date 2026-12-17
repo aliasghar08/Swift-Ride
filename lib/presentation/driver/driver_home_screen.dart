@@ -16,6 +16,7 @@ import '../common/adaptive_ask_ai_button.dart';
 import '../common/ai_consent_dialog.dart';
 import '../common/collapsible_route_sheet.dart';
 import '../common/confirm_action.dart';
+import '../common/in_scaffold_error_log_banner.dart';
 import '../../core/services/runtime_device_profiler.dart';
 import '../../core/utils/binary_heap.dart';
 import '../../core/utils/currency_formatter.dart';
@@ -560,7 +561,29 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
       }
       if (mounted) {
         _rideProv?.flushOfflineMilestones();
+        CustomChangeNotifierProvider.of<DriverProvider>(context).reconcileNativeOnlineStateOnResume();
       }
+    }
+  }
+
+  IconData _vehicleIconForType(String? rawType) {
+    switch ((rawType ?? '').trim().toLowerCase()) {
+      case 'bike':
+      case 'motorcycle':
+      case 'motorbike':
+        return Icons.two_wheeler_rounded;
+      case 'rikshaw':
+      case 'rickshaw':
+      case 'auto':
+        return Icons.electric_rickshaw_rounded;
+      case 'sevenseater':
+      case 'seven_seater':
+      case '7seater':
+      case 'van':
+      case 'suv':
+        return Icons.airport_shuttle_rounded;
+      default:
+        return Icons.directions_car_rounded;
     }
   }
 
@@ -741,6 +764,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     }
 
     if (!mounted) return;
+    if (outcome == RideAcceptOutcome.error) {
+      // Detailed error is surfaced in the persistent in-Scaffold InScaffoldErrorLogBanner.
+      return;
+    }
     final (String msg, Color bg) = switch (outcome) {
       RideAcceptOutcome.accepted => (
           'Ride accepted at ${CurrencyFormatter.format(fare)}!',
@@ -763,7 +790,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
           AppTheme.sunsetCoral,
         ),
       RideAcceptOutcome.error => (
-          'Could not accept ride. Please try again.',
+          'Could not accept ride.',
           AppTheme.sunsetCoral,
         ),
     };
@@ -966,6 +993,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     required String driverName,
     required String rideId,
     required double initialFare,
+    double? passengerFare,
     double? costFloor,
   }) {
     // Check race condition upfront
@@ -1113,23 +1141,23 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           OutlinedButton(
-                            onPressed: () => adjust(-100),
-                            child: const Text('-100'),
-                          ),
-                          const SizedBox(width: 6),
-                          OutlinedButton(
                             onPressed: () => adjust(-50),
                             child: const Text('-50'),
                           ),
                           const SizedBox(width: 6),
                           OutlinedButton(
-                            onPressed: () => adjust(50),
-                            child: const Text('+50'),
+                            onPressed: () => adjust(-20),
+                            child: const Text('-20'),
                           ),
                           const SizedBox(width: 6),
                           OutlinedButton(
-                            onPressed: () => adjust(100),
-                            child: const Text('+100'),
+                            onPressed: () => adjust(20),
+                            child: const Text('+20'),
+                          ),
+                          const SizedBox(width: 6),
+                          OutlinedButton(
+                            onPressed: () => adjust(50),
+                            child: const Text('+50'),
                           ),
                         ],
                       ),
@@ -1239,11 +1267,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                       const SizedBox(height: 18),
                       SizedBox(
                         width: double.infinity,
-                        height: 48,
+                        height: 50,
                         child: ElevatedButton(
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.accentCyan,
-                            foregroundColor: AppTheme.primaryNavy,
+                            backgroundColor: (passengerFare != null && parsedFare <= passengerFare)
+                                ? AppTheme.emeraldGreen
+                                : AppTheme.accentCyan,
+                            foregroundColor: (passengerFare != null && parsedFare <= passengerFare)
+                                ? Colors.white
+                                : AppTheme.primaryNavy,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
@@ -1271,6 +1303,18 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                   final val =
                                       double.tryParse(controller.text) ?? initialFare;
                                   final sanitizedFare = val.clamp(50.0, 50000.0);
+
+                                  if (passengerFare != null && sanitizedFare <= passengerFare) {
+                                    Navigator.of(ctx).pop();
+                                    await _acceptRideAtomicallyWithFeedback(
+                                      rideProv: rideProv,
+                                      driver: driver,
+                                      driverName: driverName,
+                                      rideId: rideId,
+                                      fare: passengerFare,
+                                    );
+                                    return;
+                                  }
 
                                   setModalState(() {
                                     isSubmitting = true;
@@ -1303,6 +1347,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                     return;
                                   }
 
+                                  if (mounted) {
+                                    setState(() => _sentOffersByRideId[rideId] = sanitizedFare);
+                                  }
                                   if (ctx.mounted) {
                                     Navigator.of(ctx).pop();
                                   }
@@ -1326,7 +1373,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                   ),
                                 )
                               : Text(
-                                  'Send Counter-Offer (PKR ${(double.tryParse(controller.text) ?? initialFare).clamp(50.0, 50000.0).round()})',
+                                  (passengerFare != null && parsedFare <= passengerFare)
+                                      ? 'Accept PKR ${passengerFare.round()}'
+                                      : 'Send PKR ${parsedFare.round()}',
                                   style: const TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: 15,
@@ -1808,8 +1857,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                           child: CircleAvatar(
                                             radius: layout.isHeightCompact ? 14 : 16,
                                             backgroundColor: AppTheme.emeraldGreen,
-                                            child: const Icon(
-                                              Icons.drive_eta,
+                                            child: Icon(
+                                              _vehicleIconForType(driver.vehicle.type),
                                               color: Colors.white,
                                               size: 16,
                                             ),
@@ -1820,8 +1869,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                           backgroundColor: Colors.grey.withValues(
                                             alpha: 0.2,
                                           ),
-                                          child: const Icon(
-                                            Icons.drive_eta,
+                                          child: Icon(
+                                            _vehicleIconForType(driver.vehicle.type),
                                             color: Colors.grey,
                                             size: 16,
                                           ),
@@ -1834,7 +1883,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                       children: [
                                         Text(
                                           driverProv.isOnline
-                                              ? 'ONLINE (Broadcasting RTDB)'
+                                              ? (driverProv.isSyncingOnlineState
+                                                  ? 'ONLINE • Syncing…'
+                                                  : 'ONLINE • Live GPS')
                                               : 'OFFLINE',
                                           style: TextStyle(
                                             color: driverProv.isOnline
@@ -2126,10 +2177,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                         child: Row(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
-                                            const Icon(
-                                              Icons.directions_car_rounded,
+                                            Icon(
+                                              _vehicleIconForType(driver.vehicle.type),
                                               size: 14,
-                                              color: Color(0xFF10B981),
+                                              color: const Color(0xFF10B981),
                                             ),
                                             const SizedBox(width: 4),
                                             Text(
@@ -2910,23 +2961,60 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                   },
                 ),
               ),
-              AdaptiveAskAiButton(
-                screenHeight: screenHeight,
-                topHeaderHeight: kToolbarHeight,
-                bottomCardHeight: _bottomCardHeight,
-                bottomAdInset: _bottomAdHeight,
-                keyboardInset: keyboardInset,
-                safeTop: MediaQuery.paddingOf(context).top,
-                safeBottom: MediaQuery.paddingOf(context).bottom,
-                rightStackReservedHeight: currentRide == null ? 132.0 : 0.0,
-                isPinningOnMap: false,
-                isNavigating: isNavigating,
-                onPressed: () async {
-                  final allowed = await AiConsentDialog.ensureConsent(context);
-                  if (!allowed || !context.mounted) return;
-                  Navigator.of(context).pushNamed('/ai-chat');
-                },
-              ),
+              if (rideProv.errorLogs.isEmpty)
+                AdaptiveAskAiButton(
+                  screenHeight: screenHeight,
+                  topHeaderHeight: kToolbarHeight,
+                  bottomCardHeight: _bottomCardHeight,
+                  bottomAdInset: _bottomAdHeight,
+                  keyboardInset: keyboardInset,
+                  safeTop: MediaQuery.paddingOf(context).top,
+                  safeBottom: MediaQuery.paddingOf(context).bottom,
+                  rightStackReservedHeight: currentRide == null ? 132.0 : 0.0,
+                  isPinningOnMap: false,
+                  isNavigating: isNavigating,
+                  onPressed: () async {
+                    final allowed = await AiConsentDialog.ensureConsent(context);
+                    if (!allowed || !context.mounted) return;
+                    Navigator.of(context).pushNamed('/ai-chat');
+                  },
+                ),
+
+              // Persistent In-Scaffold Copyable Error Log Panel (top z-index above Ask AI)
+              if (rideProv.errorLogs.isNotEmpty)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: SafeArea(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        layout.horizontalPadding,
+                        layout.scale(74),
+                        layout.horizontalPadding,
+                        0,
+                      ),
+                      child: InScaffoldErrorLogBanner(
+                        entries: rideProv.errorLogs,
+                        onClear: rideProv.clearErrorLogs,
+                        onOpenGarage: () async {
+                          await VehicleGarageSheet.show(
+                            context,
+                            driverId: driver.userId,
+                            hasActiveRide: _rideProv?.activeRide != null,
+                            isOnline: driverProv.isOnline,
+                          );
+                          if (!context.mounted) return;
+                          await driverProv.loadForUser(driver.userId);
+                          if (driverProv.driverProfile.vehicle.isConfigured &&
+                              (driverProv.driverProfile.activeVehicleId?.isNotEmpty ?? false)) {
+                            rideProv.clearErrorLogs();
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
           floatingActionButton: currentRide != null
@@ -3730,7 +3818,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                         ),
                                         const SizedBox(width: 3),
                                         Text(
-                                          'Female Rider • Verified',
+                                          'Female Passenger • Verified',
                                           style: TextStyle(
                                             fontSize: layout.fontSize(9.5),
                                             fontWeight: FontWeight.w800,
@@ -3740,6 +3828,41 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                       ],
                                     ),
                                   ),
+                                InkWell(
+                                  onTap: _sendingOfferRideIds.contains(request.id)
+                                      ? null
+                                      : () => _declineIncomingRideWithFeedback(
+                                            rideProv: rideProv,
+                                            driver: driver,
+                                            rideId: request.id,
+                                          ),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.sunsetCoral.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: AppTheme.sunsetCoral.withValues(alpha: 0.4),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.close_rounded, size: 12, color: AppTheme.sunsetCoral),
+                                        const SizedBox(width: 2),
+                                        Text(
+                                          'Skip',
+                                          style: TextStyle(
+                                            fontSize: layout.fontSize(10.5),
+                                            fontWeight: FontWeight.w700,
+                                            color: AppTheme.sunsetCoral,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                   decoration: BoxDecoration(
@@ -3861,6 +3984,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                             );
                             final costFloor = econ.costFloor;
 
+                            final sentFare = _sentOffersByRideId[request.id];
+                            final floor = math.max(50.0, costFloor);
+                            final showSmartAiBid = aiFare > request.offeredFare * 1.05;
+                            final showMinusTwenty = !showSmartAiBid && (request.offeredFare - 20.0) >= floor;
+
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -3877,46 +4005,39 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                     ),
                                     child: Container(
                                       margin: const EdgeInsets.only(top: 6),
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                       decoration: BoxDecoration(
-                                        color: isDark ? const Color(0xFF161F30) : const Color(0xFFF1F5F9),
+                                        color: analysis.isLow
+                                            ? AppTheme.amberWarning.withValues(alpha: 0.12)
+                                            : (isDark ? const Color(0xFF161F30) : const Color(0xFFF1F5F9)),
                                         borderRadius: BorderRadius.circular(8),
                                         border: Border.all(
-                                          color: AppTheme.emeraldGreen.withValues(alpha: 0.25),
+                                          color: (analysis.isLow
+                                                  ? AppTheme.amberWarning
+                                                  : AppTheme.emeraldGreen)
+                                              .withValues(alpha: 0.3),
                                         ),
                                       ),
                                       child: Row(
                                         children: [
-                                          const Icon(Icons.local_gas_station_rounded, size: 13, color: Colors.orange),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            'Fuel: ${CurrencyFormatter.format(econ.fuelCost)}',
-                                            style: TextStyle(
-                                              fontSize: layout.fontSize(10),
-                                              color: c.textMuted,
-                                              fontWeight: FontWeight.w600,
-                                            ),
+                                          Icon(
+                                            Icons.account_balance_wallet_rounded,
+                                            size: 13,
+                                            color: analysis.isLow ? AppTheme.amberWarning : AppTheme.emeraldGreen,
                                           ),
-                                          const SizedBox(width: 8),
-                                          const Icon(Icons.account_balance_wallet_rounded, size: 13, color: AppTheme.emeraldGreen),
-                                          const SizedBox(width: 4),
+                                          const SizedBox(width: 6),
                                           Expanded(
                                             child: Text(
-                                              'Take-Home: ${CurrencyFormatter.format(econ.driverNetProfit)}',
+                                              'Net PKR ${econ.driverNetProfit.round()} • Fuel PKR ${econ.fuelCost.round()} • AI PKR ${aiFare.round()} ›',
                                               style: TextStyle(
-                                                fontSize: layout.fontSize(10),
-                                                color: AppTheme.emeraldGreen,
-                                                fontWeight: FontWeight.w800,
+                                                fontSize: layout.fontSize(11),
+                                                color: analysis.isLow
+                                                    ? AppTheme.amberWarning
+                                                    : AppTheme.emeraldGreen,
+                                                fontWeight: FontWeight.w700,
                                               ),
+                                              maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                          Text(
-                                            'Economics >',
-                                            style: TextStyle(
-                                              fontSize: layout.fontSize(9.5),
-                                              color: AppTheme.accentCyan,
-                                              fontWeight: FontWeight.w700,
                                             ),
                                           ),
                                         ],
@@ -3925,174 +4046,190 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                   ),
                                 ),
                                 _buildPickupCuePill(request.pickupNote, layout),
-                                Container(
-                                  margin: const EdgeInsets.only(top: 6, bottom: 6),
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.accentCyan.withValues(alpha: 0.1),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Row(
+                                const SizedBox(height: 8),
+                                if (sentFare != null)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.accentCyan.withValues(alpha: 0.1),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: AppTheme.accentCyan.withValues(alpha: 0.35),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            'Sent PKR ${sentFare.round()} • Waiting',
+                                            style: TextStyle(
+                                              fontSize: layout.fontSize(12),
+                                              fontWeight: FontWeight.w800,
+                                              color: isDark ? AppTheme.accentCyan : AppTheme.primaryNavy,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        SizedBox(
+                                          height: layout.touchTarget(40),
+                                          child: OutlinedButton(
+                                            style: OutlinedButton.styleFrom(
+                                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                                              minimumSize: Size.zero,
+                                            ),
+                                            onPressed: _viewModel.isBiddingBusy
+                                                ? null
+                                                : () => _showDriverCustomFareSheet(
+                                                      context: context,
+                                                      rideProv: rideProv,
+                                                      driver: driver,
+                                                      driverName: authProv.currentUser.fullName,
+                                                      rideId: request.id,
+                                                      initialFare: sentFare,
+                                                      passengerFare: request.offeredFare,
+                                                      costFloor: costFloor,
+                                                    ),
+                                            child: const Text('Edit', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        SizedBox(
+                                          height: layout.touchTarget(40),
+                                          child: ElevatedButton(
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: AppTheme.emeraldGreen,
+                                              foregroundColor: Colors.white,
+                                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                                              minimumSize: Size.zero,
+                                            ),
+                                            onPressed: (_viewModel.isBiddingBusy ||
+                                                    _sendingOfferRideIds.contains(request.id))
+                                                ? null
+                                                : () => _acceptRideAtomicallyWithFeedback(
+                                                      rideProv: rideProv,
+                                                      driver: driver,
+                                                      driverName: authProv.currentUser.fullName,
+                                                      rideId: request.id,
+                                                      fare: request.offeredFare,
+                                                    ),
+                                            child: Text(
+                                              _sendingOfferRideIds.contains(request.id)
+                                                  ? 'Matching…'
+                                                  : 'Accept PKR ${request.offeredFare.round()}',
+                                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                else
+                                  Row(
                                     children: [
-                                      const Icon(Icons.bolt_rounded, size: 13, color: AppTheme.accentCyan),
-                                      const SizedBox(width: 4),
                                       Expanded(
-                                        child: Text(
-                                          'Bid at or below PKR ${request.offeredFare.toInt()} to win instantly',
-                                          style: TextStyle(
-                                            fontSize: layout.fontSize(10.5),
-                                            fontWeight: FontWeight.w700,
-                                            color: isDark ? AppTheme.accentCyan : AppTheme.primaryNavy,
+                                        flex: 3,
+                                        child: SizedBox(
+                                          height: layout.touchTarget(52),
+                                          child: ElevatedButton(
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: AppTheme.emeraldGreen,
+                                              foregroundColor: Colors.white,
+                                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                                            ),
+                                            onPressed: (_viewModel.isBiddingBusy ||
+                                                    _sendingOfferRideIds.contains(request.id))
+                                                ? null
+                                                : () => _acceptRideAtomicallyWithFeedback(
+                                                      rideProv: rideProv,
+                                                      driver: driver,
+                                                      driverName: authProv.currentUser.fullName,
+                                                      rideId: request.id,
+                                                      fare: request.offeredFare,
+                                                    ),
+                                            child: Text(
+                                              _sendingOfferRideIds.contains(request.id)
+                                                  ? 'Matching…'
+                                                  : 'Accept PKR ${request.offeredFare.round()}',
+                                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      if (showSmartAiBid || showMinusTwenty) ...[
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          flex: 2,
+                                          child: SizedBox(
+                                            height: layout.touchTarget(52),
+                                            child: OutlinedButton(
+                                              style: OutlinedButton.styleFrom(
+                                                foregroundColor: showSmartAiBid
+                                                    ? AppTheme.amberWarning
+                                                    : AppTheme.accentCyan,
+                                                padding: const EdgeInsets.symmetric(horizontal: 6),
+                                                minimumSize: Size.zero,
+                                              ),
+                                              onPressed: _viewModel.isBiddingBusy
+                                                  ? null
+                                                  : () => _submitBidWithFeedback(
+                                                        rideProv: rideProv,
+                                                        driver: driver,
+                                                        driverName: authProv.currentUser.fullName,
+                                                        rideId: request.id,
+                                                        fare: showSmartAiBid
+                                                            ? math.max(floor, aiFare.roundToDouble())
+                                                            : (request.offeredFare - 20.0).clamp(floor, 50000.0),
+                                                      ),
+                                              child: Text(
+                                                showSmartAiBid
+                                                    ? 'Bid PKR ${aiFare.round()}'
+                                                    : '-Rs 20',
+                                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        flex: 2,
+                                        child: SizedBox(
+                                          height: layout.touchTarget(52),
+                                          child: OutlinedButton(
+                                            style: OutlinedButton.styleFrom(
+                                              foregroundColor: AppTheme.accentCyan,
+                                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                                              minimumSize: Size.zero,
+                                            ),
+                                            onPressed: _viewModel.isBiddingBusy
+                                                ? null
+                                                : () => _showDriverCustomFareSheet(
+                                                      context: context,
+                                                      rideProv: rideProv,
+                                                      driver: driver,
+                                                      driverName: authProv.currentUser.fullName,
+                                                      rideId: request.id,
+                                                      initialFare: aiFare > 0 ? aiFare : request.offeredFare,
+                                                      passengerFare: request.offeredFare,
+                                                      costFloor: costFloor,
+                                                    ),
+                                            child: const Text(
+                                              'Custom',
+                                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ],
                                   ),
-                                ),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      flex: 3,
-                                      child: SizedBox(
-                                        height: layout.touchTarget(52),
-                                        child: ElevatedButton(
-                                          style: ElevatedButton.styleFrom(
-                                            backgroundColor: AppTheme.emeraldGreen,
-                                            foregroundColor: Colors.white,
-                                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                                          ),
-                                          onPressed: (_viewModel.isBiddingBusy ||
-                                                  _sendingOfferRideIds.contains(request.id))
-                                              ? null
-                                              : () => _acceptRideAtomicallyWithFeedback(
-                                                    rideProv: rideProv,
-                                                    driver: driver,
-                                                    driverName: authProv.currentUser.fullName,
-                                                    rideId: request.id,
-                                                    fare: request.offeredFare,
-                                                  ),
-                                          child: Text(
-                                            _sendingOfferRideIds.contains(request.id)
-                                                ? 'Accepting...'
-                                                : 'Accept PKR ${request.offeredFare.toInt()}',
-                                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold),
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    SizedBox(
-                                      height: layout.touchTarget(44),
-                                      child: OutlinedButton(
-                                        style: OutlinedButton.styleFrom(
-                                          foregroundColor: AppTheme.accentCyan,
-                                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                                          minimumSize: Size.zero,
-                                        ),
-                                        onPressed: (_viewModel.isBiddingBusy ||
-                                                (request.offeredFare - 20.0) <
-                                                    math.max(50.0, costFloor))
-                                            ? null
-                                            : () => _submitBidWithFeedback(
-                                                  rideProv: rideProv,
-                                                  driver: driver,
-                                                  driverName: authProv.currentUser.fullName,
-                                                  rideId: request.id,
-                                                  fare: (request.offeredFare - 20.0).clamp(
-                                                    math.max(50.0, costFloor),
-                                                    50000.0,
-                                                  ),
-                                                ),
-                                        child: const Text(
-                                          '-Rs 20',
-                                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    SizedBox(
-                                      height: layout.touchTarget(44),
-                                      child: OutlinedButton(
-                                        style: OutlinedButton.styleFrom(
-                                          foregroundColor: Colors.orange.shade400,
-                                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                                          minimumSize: Size.zero,
-                                        ),
-                                        onPressed: _viewModel.isBiddingBusy
-                                            ? null
-                                            : () => _submitBidWithFeedback(
-                                                  rideProv: rideProv,
-                                                  driver: driver,
-                                                  driverName: authProv.currentUser.fullName,
-                                                  rideId: request.id,
-                                                  fare: analysis.isLow
-                                                      ? math.max(
-                                                          math.max(50.0, costFloor),
-                                                          aiFare.roundToDouble(),
-                                                        )
-                                                      : request.offeredFare + 100.0,
-                                                ),
-                                        child: Text(
-                                          analysis.isLow ? 'Match AI' : '+Rs 100',
-                                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    SizedBox(
-                                      height: layout.touchTarget(44),
-                                      child: OutlinedButton.icon(
-                                        style: OutlinedButton.styleFrom(
-                                          foregroundColor: AppTheme.accentCyan,
-                                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                                          minimumSize: Size.zero,
-                                        ),
-                                        onPressed: _viewModel.isBiddingBusy
-                                            ? null
-                                            : () => _showDriverCustomFareSheet(
-                                                  context: context,
-                                                  rideProv: rideProv,
-                                                  driver: driver,
-                                                  driverName: authProv.currentUser.fullName,
-                                                  rideId: request.id,
-                                                  initialFare: aiFare > 0 ? aiFare : request.offeredFare,
-                                                  costFloor: costFloor,
-                                                ),
-                                        icon: const Icon(Icons.tune_rounded, size: 15),
-                                        label: const Text(
-                                          'Counter',
-                                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                SizedBox(
-                                  width: double.infinity,
-                                  height: layout.touchTarget(40),
-                                  child: OutlinedButton.icon(
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: AppTheme.sunsetCoral,
-                                      side: BorderSide(
-                                        color: AppTheme.sunsetCoral.withValues(alpha: 0.45),
-                                      ),
-                                    ),
-                                    onPressed: _sendingOfferRideIds.contains(request.id)
-                                        ? null
-                                        : () => _declineIncomingRideWithFeedback(
-                                              rideProv: rideProv,
-                                              driver: driver,
-                                              rideId: request.id,
-                                            ),
-                                    icon: const Icon(Icons.close_rounded, size: 16),
-                                    label: const Text(
-                                      'Decline / Cancel',
-                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                                    ),
-                                  ),
-                                ),
                               ],
                             );
                           },

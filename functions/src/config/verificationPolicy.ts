@@ -9,3 +9,18 @@ export const VERIFICATION_POLICY = {
   LICENSE_GRACE_MAX_RIDES: 15,
   LICENSE_GRACE_MAX_DAYS: 14,
 } as const;
+
+export function isDriverCnicCleared(driverData?: Record<string, unknown> | null): boolean {
+  if (!driverData) return false;
+  const cnicStatus = String(driverData.cnicStatus ?? '').trim().toLowerCase();
+  if (cnicStatus === 'verified') return true;
+  const frontStatus = String(driverData.cnicFrontStatus ?? '').trim().toLowerCase();
+  const backStatus = String(driverData.cnicBackStatus ?? '').trim().toLowerCase();
+  if (frontStatus === 'verified' && backStatus === 'verified') return true;
+  return driverData.isVerified === true;
+}
+
+export function isDriverLicenseCleared(driverData?: Record<string, unknown> | null): boolean {
+  if (!driverData) return false;
+  return String(driverData.licenseStatus ?? '').trim().toLowerCase() === 'verified';
+}

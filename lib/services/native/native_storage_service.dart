@@ -28,8 +28,13 @@ class NativeStorageService {
   bool? peekBoolSync(String key) => _fallbackMemory[key] as bool?;
 
   /// Reads a string value.
-  Future<String?> getString(String key) async {
-    if (isTestEnvironment || _fallbackMemory.containsKey(key)) {
+  Future<String?> getString(String key) => _readString(key, refresh: false);
+
+  /// Reads a string value bypassing the in-memory cache (cross-isolate fresh read).
+  Future<String?> getStringFresh(String key) => _readString(key, refresh: true);
+
+  Future<String?> _readString(String key, {required bool refresh}) async {
+    if (isTestEnvironment || (!refresh && _fallbackMemory.containsKey(key))) {
       return _fallbackMemory[key] as String?;
     }
     try {
@@ -40,6 +45,10 @@ class NativeStorageService {
       if (value != null) {
         _fallbackMemory[key] = value;
         return value;
+      }
+      if (refresh) {
+        _fallbackMemory.remove(key);
+        return null;
       }
     } catch (_) {}
     return _fallbackMemory[key] as String?;
@@ -62,8 +71,13 @@ class NativeStorageService {
   }
 
   /// Reads a boolean value.
-  Future<bool?> getBool(String key) async {
-    if (isTestEnvironment || _fallbackMemory.containsKey(key)) {
+  Future<bool?> getBool(String key) => _readBool(key, refresh: false);
+
+  /// Reads a boolean value bypassing the in-memory cache (cross-isolate fresh read).
+  Future<bool?> getBoolFresh(String key) => _readBool(key, refresh: true);
+
+  Future<bool?> _readBool(String key, {required bool refresh}) async {
+    if (isTestEnvironment || (!refresh && _fallbackMemory.containsKey(key))) {
       return _fallbackMemory[key] as bool?;
     }
     try {
@@ -74,6 +88,10 @@ class NativeStorageService {
       if (value != null) {
         _fallbackMemory[key] = value;
         return value;
+      }
+      if (refresh) {
+        _fallbackMemory.remove(key);
+        return null;
       }
     } catch (_) {}
     return _fallbackMemory[key] as bool?;

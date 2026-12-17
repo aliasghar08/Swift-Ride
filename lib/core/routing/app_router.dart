@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../provider/custom_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/driver_provider.dart';
@@ -40,6 +41,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
   int _driverTabIndex = 0;
   int _passengerTabIndex = 0;
   String? _lastPassengerRideLifecycleKey;
+  String? _seenOffersForRideId;
+  final Set<String> _seenOfferIds = <String>{};
 
   @override
   void didChangeDependencies() {
@@ -152,6 +155,31 @@ class _MainShellScreenState extends State<MainShellScreen> {
               });
             }
 
+            if (auth.activeRole == UserRole.passenger) {
+              if (!isSearchingOffers) {
+                _seenOffersForRideId = null;
+                _seenOfferIds.clear();
+              } else {
+                final curRideId = passengerRide?.id;
+                if (_seenOffersForRideId != curRideId) {
+                  _seenOffersForRideId = curRideId;
+                  _seenOfferIds.clear();
+                }
+                final currentOfferIds = rideProv.currentRideOffers.map((o) => o.id).toList();
+                final hasNewOffer = currentOfferIds.any((id) => !_seenOfferIds.contains(id));
+                if (hasNewOffer) {
+                  _seenOfferIds.addAll(currentOfferIds);
+                  if (_passengerTabIndex != 1) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted) return;
+                      HapticFeedback.mediumImpact();
+                      setState(() => _passengerTabIndex = 1);
+                    });
+                  }
+                }
+              }
+            }
+
             Widget activeView;
             switch (auth.activeRole) {
               case UserRole.driver:
@@ -165,7 +193,10 @@ class _MainShellScreenState extends State<MainShellScreen> {
                         setState(() => _driverTabIndex = 0);
                       },
                     ),
-                  2 => const DriverDashboardScreen(),
+                  2 => DriverDashboardScreen(
+                      onSwitchOuterTab: (idx) =>
+                          setState(() => _driverTabIndex = idx),
+                    ),
                   _ => const DriverHomeScreen(),
                 };
                 break;

@@ -1,12 +1,18 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { logger } from 'firebase-functions/v2';
 import { FieldValue } from 'firebase-admin/firestore';
 import { randomBytes } from 'crypto';
 import { db, rtdb } from '../../config/firebase';
 import { APP_CONSTANTS, REQUIRE_DRIVER_VERIFICATION } from '../../config/constants';
-import { VERIFICATION_POLICY } from '../../config/verificationPolicy';
+import {
+  VERIFICATION_POLICY,
+  isDriverCnicCleared,
+  isDriverLicenseCleared,
+} from '../../config/verificationPolicy';
 import { assertRole } from '../../middleware/auth';
 import { validateInput } from '../../middleware/validation';
 import { sendPushToUser } from '../notifications';
+import { resolveOrMigrateActiveVehicle } from '../drivers/activeVehicleHelper';
 import { z } from 'zod';
 
 const SubmitOfferSchema = z
@@ -25,6 +31,7 @@ const SubmitOfferSchema = z
 export const submitOffer = onCall(
   { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
   async (request) => {
+    try {
     const driver = await assertRole(request, ['driver', 'admin']);
     const data = validateInput(SubmitOfferSchema, request.data);
     const offeredFare = Number(data.counterFare ?? data.offeredFare ?? data.fare);
@@ -71,8 +78,8 @@ export const submitOffer = onCall(
       throw new HttpsError('failed-precondition', 'Driver profile data is missing.');
     }
 
-    const isCnicVerified = driverData.cnicStatus === 'verified';
-    const isLicenseVerified = driverData.licenseStatus === 'verified';
+    const isCnicVerified = isDriverCnicCleared(driverData);
+    const isLicenseVerified = isDriverLicenseCleared(driverData);
     const isVerifiedCaptain = isCnicVerified && isLicenseVerified;
 
     if (
@@ -101,25 +108,26 @@ export const submitOffer = onCall(
       );
     }
 
-    if (REQUIRE_DRIVER_VERIFICATION && !driverData.activeVehicleId) {
+    const resolvedVehicle = await resolveOrMigrateActiveVehicle(db, driver.uid, driverData);
+    if (!resolvedVehicle) {
       throw new HttpsError(
         'failed-precondition',
-        'Please select an active vehicle in My Garage before submitting offers.'
+        'No vehicle configured yet. Please add a vehicle in My Garage to submit offers.',
+        { code: 'NO_VEHICLE_CONFIGURED' }
       );
     }
+    const effectiveDriverData: Record<string, unknown> = {
+      ...driverData,
+      ...resolvedVehicle.driverRootFields,
+    };
 
     if (driverData.status === 'banned' || driverData.isSuspended === true) {
       throw new HttpsError('permission-denied', 'Your driver account is suspended.');
     }
 
-    const plate = driverData.vehiclePlate;
-    if (!plate || plate === 'SWIFT-101' || plate === 'ABC-1234' || (!driverData.vehicleType && !driverData.vehicleMake)) {
-      throw new HttpsError('failed-precondition', 'Please configure your vehicle details before submitting offers.');
-    }
-
     // Women-Only mode offer submission gates
     if (rideData.femaleDriverOnly === true) {
-      const isFemaleDriver = driverData.gender?.toLowerCase() === 'female' && driverData.isVerified === true;
+      const isFemaleDriver = driverData.gender?.toLowerCase() === 'female' && isCnicVerified;
       if (!isFemaleDriver) {
         throw new HttpsError(
           'permission-denied',
@@ -146,7 +154,7 @@ export const submitOffer = onCall(
       }
       const cargoWeight = Number(rideData.cargoDetails?.weightKg ?? 0);
       const sizePreset = String(rideData.cargoDetails?.sizePreset || 'SHOEBOX');
-      const vType = String(driverData.vehicleType || '').toLowerCase();
+      const vType = String(effectiveDriverData.vehicleType || '').toLowerCase();
       const isBike = vType === 'bike';
       if (sizePreset === 'TRUNK_BOX' && isBike) {
         throw new HttpsError(
@@ -230,10 +238,10 @@ export const submitOffer = onCall(
             verificationTier: isVerifiedCaptain ? 'verified_captain' : 'cnic_verified',
             driverBadges: Array.isArray(driverData.badges) ? driverData.badges : [],
             vehicleInfo: {
-              make: driverData.vehicleMake || 'SwiftRide',
-              model: driverData.vehicleModel || 'Vehicle',
-              plate: driverData.vehiclePlate || 'SWIFT-101',
-              color: driverData.vehicleColor || 'Standard',
+              make: (effectiveDriverData.vehicleMake as string) || 'SwiftRide',
+              model: (effectiveDriverData.vehicleModel as string) || 'Vehicle',
+              plate: (effectiveDriverData.vehiclePlate as string) || 'SWIFT-101',
+              color: (effectiveDriverData.vehicleColor as string) || 'Standard',
             },
             status: 'ACCEPTED',
             resolvedAt: FieldValue.serverTimestamp(),
@@ -273,8 +281,8 @@ export const submitOffer = onCall(
         .update({
           status: 'ACCEPTED',
           driverName: resolvedDriverName,
-          vehicleModel: `${driverData.vehicleMake || ''} ${driverData.vehicleModel || ''}`.trim(),
-          vehiclePlate: driverData.vehiclePlate || '',
+          vehicleModel: `${(effectiveDriverData.vehicleMake as string) || ''} ${(effectiveDriverData.vehicleModel as string) || ''}`.trim(),
+          vehiclePlate: (effectiveDriverData.vehiclePlate as string) || '',
           etaMinutes: data.etaMinutes || 5,
           updatedAt: Date.now(),
         })
@@ -338,10 +346,10 @@ export const submitOffer = onCall(
       verificationTier: isVerifiedCaptain ? 'verified_captain' : 'cnic_verified',
       driverBadges: Array.isArray(driverData.badges) ? driverData.badges : [],
       vehicleInfo: {
-        make: driverData.vehicleMake || 'SwiftRide',
-        model: driverData.vehicleModel || 'Vehicle',
-        plate: driverData.vehiclePlate || 'SWIFT-101',
-        color: driverData.vehicleColor || 'Standard',
+        make: (effectiveDriverData.vehicleMake as string) || 'SwiftRide',
+        model: (effectiveDriverData.vehicleModel as string) || 'Vehicle',
+        plate: (effectiveDriverData.vehiclePlate as string) || 'SWIFT-101',
+        color: (effectiveDriverData.vehicleColor as string) || 'Standard',
       },
       status: 'PENDING',
       createdAt: FieldValue.serverTimestamp(),
@@ -352,7 +360,7 @@ export const submitOffer = onCall(
     if (rideData?.riderId) {
       await sendPushToUser(rideData.riderId, {
         title: 'New Offer Received!',
-        body: `${driverData.vehicleMake ? driverData.vehicleMake + ' Captain' : 'A driver'} offered PKR ${offeredFare.toFixed(0)} for your ride.`,
+        body: `${effectiveDriverData.vehicleMake ? String(effectiveDriverData.vehicleMake) + ' Captain' : 'A driver'} offered PKR ${offeredFare.toFixed(0)} for your ride.`,
         type: 'COUNTER_OFFER',
         rideId: data.rideId,
         extraData: {
@@ -369,5 +377,19 @@ export const submitOffer = onCall(
       counterFare: offeredFare,
       fare: offeredFare,
     };
+    } catch (err) {
+      if (err instanceof HttpsError) {
+        logger.warn('submitOffer rejected', {
+          code: err.code,
+          message: err.message,
+          rideId:
+            typeof (request.data as Record<string, unknown> | undefined)?.rideId === 'string'
+              ? (request.data as Record<string, unknown>).rideId
+              : null,
+          driverId: request.auth?.uid ?? null,
+        });
+      }
+      throw err;
+    }
   }
 );

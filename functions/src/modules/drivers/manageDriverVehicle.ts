@@ -5,6 +5,7 @@ import { APP_CONSTANTS } from '../../config/constants';
 import { assertRole } from '../../middleware/auth';
 import { validateInput } from '../../middleware/validation';
 import { normalizePakistaniPlate } from '../ai/documentSchemas';
+import { buildRootMirrorPatch, normalizeSeatsAndAc } from './activeVehicleHelper';
 import { z } from 'zod';
 
 const VehicleTypeSchema = z.enum(['bike', 'rikshaw', 'car', 'sevenSeater']);
@@ -29,72 +30,6 @@ const ManageDriverVehicleSchema = z.object({
 
 const ACTIVE_RIDE_STATUSES = ['ACCEPTED', 'DRIVER_ARRIVED', 'ARRIVED', 'IN_PROGRESS'];
 const MAX_VEHICLES_PER_DRIVER = 5;
-
-function normalizeSeatsAndAc(
-  vehicleType: z.infer<typeof VehicleTypeSchema>,
-  requestedHasAc?: boolean,
-  requestedSeats?: number
-): { seats: number; hasAc: boolean } {
-  switch (vehicleType) {
-    case 'bike':
-      return { seats: 1, hasAc: false };
-    case 'rikshaw': {
-      const seats = requestedSeats === 3 ? 3 : 2;
-      return { seats, hasAc: false };
-    }
-    case 'car':
-      return { seats: 4, hasAc: Boolean(requestedHasAc) };
-    case 'sevenSeater':
-      return { seats: 6, hasAc: requestedHasAc !== false };
-  }
-}
-
-function splitMakeAndModel(makeModel: string): { vehicleMake: string; vehicleModel: string } {
-  const parts = makeModel.trim().split(/\s+/);
-  if (parts.length <= 1) {
-    return { vehicleMake: parts[0] || makeModel, vehicleModel: parts[0] || makeModel };
-  }
-  return {
-    vehicleMake: parts[0],
-    vehicleModel: parts.slice(1).join(' '),
-  };
-}
-
-function buildRootMirrorPatch(
-  vehicleId: string | null,
-  vehicleCount: number,
-  v: {
-    vehicleType: z.infer<typeof VehicleTypeSchema>;
-    makeModel: string;
-    plateNumber: string;
-    color: string;
-    modelYear: number;
-    hasAc: boolean;
-    seats: number;
-  } | null
-): Record<string, unknown> {
-  if (!vehicleId || !v) {
-    return {
-      activeVehicleId: null,
-      vehicleCount,
-      updatedAt: FieldValue.serverTimestamp(),
-    };
-  }
-  const { vehicleMake, vehicleModel } = splitMakeAndModel(v.makeModel);
-  return {
-    activeVehicleId: vehicleId,
-    vehicleCount,
-    vehicleType: v.vehicleType,
-    vehicleMake,
-    vehicleModel,
-    vehiclePlate: v.plateNumber,
-    vehicleColor: v.color,
-    vehicleYear: v.modelYear,
-    hasAc: v.hasAc,
-    seats: v.seats,
-    updatedAt: FieldValue.serverTimestamp(),
-  };
-}
 
 async function assertNoActiveRide(driverId: string): Promise<void> {
   const activeRideSnap = await db
@@ -225,6 +160,7 @@ export const manageDriverVehicle = onCall(
       );
 
       await db.runTransaction(async (tx) => {
+        const driverSnap = await tx.get(driverRef);
         const existingSnap = await tx.get(vehiclesCol);
         const targetDoc = existingSnap.docs.find((d) => d.id === data.vehicleId);
         if (!targetDoc) {
@@ -257,7 +193,13 @@ export const manageDriverVehicle = onCall(
 
         tx.update(targetDoc.ref, updatedFields);
 
-        if (targetDoc.data().isActive === true) {
+        const isCurrentActive =
+          targetDoc.data().isActive === true ||
+          driverSnap.data()?.activeVehicleId === targetDoc.id;
+        if (isCurrentActive) {
+          if (targetDoc.data().isActive !== true) {
+            tx.update(targetDoc.ref, { isActive: true });
+          }
           tx.set(
             driverRef,
             buildRootMirrorPatch(targetDoc.id, existingSnap.size, {
@@ -322,7 +264,9 @@ export const manageDriverVehicle = onCall(
         throw new HttpsError('not-found', 'Vehicle not found in your garage.');
       }
 
-      const wasActive = targetDoc.data().isActive === true;
+      const wasActive =
+        targetDoc.data().isActive === true ||
+        driverSnap.data()?.activeVehicleId === targetId;
       if (wasActive && driverSnap.data()?.isOnline === true) {
         throw new HttpsError(
           'failed-precondition',

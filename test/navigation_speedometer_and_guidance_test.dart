@@ -133,12 +133,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Drag up for route guidance'), findsOneWidget);
+      expect(find.byIcon(Icons.keyboard_arrow_up_rounded), findsOneWidget);
       expect(find.text('6 min • 2.5 km • Arrival 9:13 PM'), findsOneWidget);
       expect(find.text('Route Guidance • LOW Traffic'), findsNothing);
 
       await tester.drag(
-        find.text('Drag up for route guidance'),
+        find.byIcon(Icons.keyboard_arrow_up_rounded),
         const Offset(0, -160),
       );
       await tester.pumpAndSettle();

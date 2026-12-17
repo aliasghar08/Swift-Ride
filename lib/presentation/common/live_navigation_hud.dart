@@ -124,13 +124,13 @@ class _LiveNavigationHudState extends State<LiveNavigationHud> {
       );
     }
 
-    // 2. Off-route check (> 55m from polyline for 2 consecutive updates)
+    // 2. Off-route check (> 45m from polyline for 2 consecutive updates)
     if (route.polylinePoints.length >= 2) {
       final distFromPoly = _minDistanceToPolylineMeters(
         widget.currentVehicleLocation,
         route.polylinePoints,
       );
-      if (distFromPoly > 55.0) {
+      if (distFromPoly > 45.0) {
         _consecutiveOffRouteUpdates++;
         if (_consecutiveOffRouteUpdates >= 2 && !_isOffRoute) {
           _isOffRoute = true;

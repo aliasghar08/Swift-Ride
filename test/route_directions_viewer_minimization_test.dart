@@ -96,7 +96,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Drag up to see route details'));
+      await tester.tap(find.byIcon(Icons.keyboard_arrow_up_rounded));
       await tester.pumpAndSettle();
 
       // Initially active turn card is not shown

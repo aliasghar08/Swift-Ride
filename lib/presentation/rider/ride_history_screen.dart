@@ -16,6 +16,7 @@ import '../../providers/ride_provider.dart';
 import '../../services/ad_service.dart';
 import '../view_models/responsive_layout_helper.dart';
 import '../common/native_ad_card_widget.dart';
+import '../common/staggered_animation.dart';
 
 /// Screen displaying the user's historical trips with complete location, route,
 /// fare, and timestamp metadata queried via Firestore composite indexes.
@@ -206,7 +207,11 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
                             ),
                           );
                         }
-                        final card = _buildRideCard(layout, rides[index], isDark, c);
+                        final card = StaggeredCardReveal(
+                          index: index,
+                          maxStaggerIndex: 6,
+                          child: _buildRideCard(layout, rides[index], isDark, c),
+                        );
                         if (rides.length >= 2 && index == 1) {
                           return Column(
                             mainAxisSize: MainAxisSize.min,
@@ -623,6 +628,11 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
         bg = AppTheme.sunsetCoral.withValues(alpha: 0.15);
         fg = AppTheme.sunsetCoral;
         label = 'Cancelled';
+        break;
+      case RideStatus.expired:
+        bg = AppTheme.amberWarning.withValues(alpha: 0.15);
+        fg = AppTheme.amberWarning;
+        label = 'Expired';
         break;
       case RideStatus.inProgress:
         bg = AppTheme.accentCyan.withValues(alpha: 0.15);

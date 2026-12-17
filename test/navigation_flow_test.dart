@@ -93,5 +93,19 @@ void main() {
       expect(isWithinArrivalRadius(const LatLng(31.5002, 74.3002), pickup), isTrue);
       expect(isWithinArrivalRadius(const LatLng(31.5020, 74.3020), pickup), isFalse);
     });
+
+    test('snapToRoutePolyline snaps within 22m and smoothBearing freezes below 4 km/h', () {
+      const poly = [LatLng(31.5000, 74.3000), LatLng(31.5100, 74.3000)];
+      final snapped = snapToRoutePolyline(
+        const LatLng(31.5050, 74.3001),
+        poly,
+        maxSnapMeters: 22.0,
+      );
+      expect(snapped.longitude, closeTo(74.3000, 1e-4));
+      expect(
+        smoothBearing(120.0, 245.0, 2.0, 10.0),
+        equals(120.0),
+      );
+    });
   });
 }

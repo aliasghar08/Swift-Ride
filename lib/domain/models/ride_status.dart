@@ -4,11 +4,13 @@ enum RideStatus {
   driverArrived,
   inProgress,
   completed,
-  cancelled;
+  cancelled,
+  expired;
 
   static RideStatus fromString(String? val) {
     switch (val?.toUpperCase()) {
       case 'ACCEPTED':
+      case 'ARRIVING':
         return RideStatus.accepted;
       case 'DRIVER_ARRIVED':
         return RideStatus.driverArrived;
@@ -18,6 +20,8 @@ enum RideStatus {
         return RideStatus.completed;
       case 'CANCELLED':
         return RideStatus.cancelled;
+      case 'EXPIRED':
+        return RideStatus.expired;
       default:
         return RideStatus.requested;
     }
@@ -37,6 +41,8 @@ enum RideStatus {
         return 'COMPLETED';
       case RideStatus.cancelled:
         return 'CANCELLED';
+      case RideStatus.expired:
+        return 'EXPIRED';
     }
   }
 
@@ -54,12 +60,18 @@ enum RideStatus {
         return 'Completed';
       case RideStatus.cancelled:
         return 'Cancelled';
+      case RideStatus.expired:
+        return 'Expired';
     }
   }
 
   /// Directed Acyclic Graph (DAG) of valid ride lifecycle transitions.
   static const Map<RideStatus, Set<RideStatus>> validTransitions = {
-    RideStatus.requested: {RideStatus.accepted, RideStatus.cancelled},
+    RideStatus.requested: {
+      RideStatus.accepted,
+      RideStatus.cancelled,
+      RideStatus.expired,
+    },
     RideStatus.accepted: {
       RideStatus.driverArrived,
       RideStatus.inProgress,
@@ -69,6 +81,7 @@ enum RideStatus {
     RideStatus.inProgress: {RideStatus.completed, RideStatus.cancelled},
     RideStatus.completed: <RideStatus>{},
     RideStatus.cancelled: <RideStatus>{},
+    RideStatus.expired: <RideStatus>{},
   };
 
   /// Returns `true` iff transitioning from [this] to [next] is a valid DAG edge.

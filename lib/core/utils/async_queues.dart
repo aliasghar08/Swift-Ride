@@ -75,6 +75,16 @@ class ConflatedTaskSlot<I, O> {
 
   bool get isRunning => _isRunning;
 
+  void cancel() {
+    _hasPending = false;
+    _pendingInput = null;
+    if (_pendingCompleter != null && !_pendingCompleter!.isCompleted) {
+      _pendingCompleter!.completeError(const ConflatedSupersededException());
+    }
+    _pendingCompleter = null;
+    _activeRunner = null;
+  }
+
   Future<O> submit(I input, Future<O> Function(I input) runner) {
     _activeRunner = runner;
     if (!_isRunning) {

@@ -141,5 +141,36 @@ void main() {
       expect(provider.currentRide?.driverId, 'drv_low');
       provider.dispose();
     });
+
+    test('effectiveDriverTelemetry falls back to ride.driverLocation when RTDB is idle', () {
+      final now = DateTime.now();
+      final telemetry = DriverTelemetry(
+        latitude: 31.5210,
+        longitude: 74.3590,
+        heading: 90,
+        speed: 8.5,
+        updatedAt: now,
+      );
+      final provider = RideProvider(
+        initialRide: RideModel(
+          id: 'ride_rtdb_fb',
+          riderId: 'rider_1',
+          driverId: 'drv_1',
+          status: RideStatus.accepted,
+          pickup: const LocationPoint(latitude: 31.5204, longitude: 74.3587, address: 'Pickup'),
+          dropoff: const LocationPoint(latitude: 31.5497, longitude: 74.3436, address: 'Dropoff'),
+          offeredFare: 300,
+          suggestedFare: 300,
+          distanceKm: 5.0,
+          durationMin: 12.0,
+          pin: '1234',
+          createdAt: now,
+          driverLocation: telemetry,
+        ),
+      );
+      expect(provider.effectiveDriverTelemetry?.latitude, 31.5210);
+      expect(provider.effectiveDriverTelemetry?.longitude, 74.3590);
+      provider.dispose();
+    });
   });
 }

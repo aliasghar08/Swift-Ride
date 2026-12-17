@@ -209,7 +209,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Drag up to see route details'));
+      await tester.tap(find.byIcon(Icons.keyboard_arrow_up_rounded));
       await tester.pumpAndSettle();
 
       // Step cards show meter distance, landmark cue, roundabout & highway badges

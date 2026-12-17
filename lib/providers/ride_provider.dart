@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show SocketException;
 import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:http/http.dart' as http;
 import '../services/native/cloud_functions_client.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -18,9 +20,11 @@ import '../domain/models/ride_offer_model.dart';
 import '../domain/models/ride_status.dart';
 import '../domain/models/safety_event_model.dart';
 import '../domain/models/vehicle_type.dart';
+import '../services/auth_service.dart';
 import '../services/firestore/firestore_ride_service.dart';
 import '../services/firestore/firestore_safety_service.dart';
 import '../services/offline_trip_milestone_queue.dart';
+import '../services/ride_dispatch_service.dart';
 import '../services/ride_service.dart';
 
 /// Ride lifecycle provider backed by Firestore and Cloud Functions.
@@ -34,6 +38,7 @@ class RideProvider extends ChangeNotifier {
   final FirestoreRideService _firestore;
   final RideService _rideService;
   final FirestoreSafetyService _safetyEvents;
+  final RideDispatchService _dispatchService;
 
   RideModel? _currentRide;
   List<RideOffer> _activeOffers = [];
@@ -41,6 +46,10 @@ class RideProvider extends ChangeNotifier {
 
   /// Rides currently requesting a driver, for the driver cockpit.
   List<RideModel> _availableRides = [];
+
+  /// Rides locally declined or expired on this driver client for instant eviction.
+  final Set<String> _dismissedRideIds = <String>{};
+  final Set<String> _dismissedOfferIds = <String>{};
 
   StreamSubscription<RideModel?>? _rideSub;
   StreamSubscription<List<RideOffer>>? _offersSub;
@@ -75,11 +84,28 @@ class RideProvider extends ChangeNotifier {
       _offerMinHeap.isNotEmpty ? _offerMinHeap.peek : _activeOffers.firstOrNull;
   String? _lastError;
   String? _autoNegotiateBanner;
+  String? _takenByOtherBanner;
   void Function(String message)? onAutoNegotiateAccepted;
 
+  DriverTelemetry? _rtdbDriverTelemetry;
+  Timer? _rtdbPollTimer;
+  String? _rtdbTrackedRideId;
+  String? _rtdbTrackedDriverId;
+
   String? get autoNegotiateBanner => _autoNegotiateBanner;
+  String? get takenByOtherBanner => _takenByOtherBanner;
+
+  /// Live captain telemetry preferring 2-second RTDB updates with Firestore fallback.
+  DriverTelemetry? get effectiveDriverTelemetry =>
+      _rtdbDriverTelemetry ?? _currentRide?.driverLocation;
+
   void clearAutoNegotiateBanner() {
     _autoNegotiateBanner = null;
+    notifyListeners();
+  }
+
+  void clearTakenByOtherBanner() {
+    _takenByOtherBanner = null;
     notifyListeners();
   }
 
@@ -92,17 +118,23 @@ class RideProvider extends ChangeNotifier {
     FirestoreRideService? firestore,
     RideService? rideService,
     FirestoreSafetyService? safetyService,
+    RideDispatchService? dispatchService,
     RideModel? initialRide,
     List<RideModel>? initialHistory,
   })  : _firestore = firestore ?? FirestoreRideService(),
         _rideService = rideService ?? RideService(),
         _safetyEvents = safetyService ?? FirestoreSafetyService(),
+        _dispatchService = dispatchService ??
+            RideDispatchService(
+              rideService: firestore ?? FirestoreRideService(),
+            ),
         _currentRide = initialRide,
         _rideHistory = initialHistory ?? [];
 
   RideModel? get currentRide => _currentRide;
   RideModel? get activeRide => _currentRide;
   List<RideOffer> get activeOffers => List.unmodifiable(_activeOffers);
+  List<RideOffer> get currentRideOffers => activeOffers;
   List<RideModel> get rideHistory => List.unmodifiable(_rideHistory);
 
   /// An unresolved emergency alert on the tracked trip, if any.
@@ -119,6 +151,7 @@ class RideProvider extends ChangeNotifier {
   /// dispatch loop never closed.
   List<RideModel> get availableRides => List.unmodifiable(_availableRides);
   List<RideModel> get incomingRequests => availableRides;
+  int get clockOffsetMs => _dispatchService.clockOffsetMs;
   bool get isSubmitting => _isSubmitting;
 
   /// True while a driver offer is being accepted, so the UI can disable repeats.
@@ -379,6 +412,7 @@ class RideProvider extends ChangeNotifier {
         scheduledAt: scheduledAt,
         isIntercity: effectiveIntercity,
         corridorTag: corridorTag,
+        pickupNote: pickupNote,
       );
       if (directRideId != null) return directRideId;
 
@@ -411,6 +445,7 @@ class RideProvider extends ChangeNotifier {
         scheduledAt: scheduledAt,
         isIntercity: effectiveIntercity,
         corridorTag: corridorTag,
+        pickupNote: pickupNote,
       );
       if (directRideId != null) return directRideId;
       _setError('We could not reach SwiftRide. Check your connection and try again.');
@@ -475,6 +510,10 @@ class RideProvider extends ChangeNotifier {
       commissionAmount: ((offeredFare * 0.02) * 10).round() / 10.0,
       pin: pin,
       createdAt: DateTime.now(),
+      ttlSeconds: RideModel.defaultTtlSeconds,
+      expiresAt: DateTime.now().add(
+        const Duration(seconds: RideModel.defaultTtlSeconds),
+      ),
       femaleDriverOnly: femaleDriverOnly,
       riderGender: riderGender,
       stops: stops,
@@ -659,7 +698,21 @@ class RideProvider extends ChangeNotifier {
   /// Returns true when a live ride was found and is now being tracked.
   Future<bool> resumeActiveRide(String userId, {bool asDriver = false}) async {
     final ride = await _firestore.findActiveRide(userId: userId, asDriver: asDriver);
-    if (ride == null) return false;
+    if (ride == null) {
+      if (_currentRide != null) {
+        _rideSub?.cancel();
+        _rideSub = null;
+        _offersSub?.cancel();
+        _offersSub = null;
+        _sosSub?.cancel();
+        _sosSub = null;
+        _activeOffers = [];
+        _activeSos = null;
+        _currentRide = null;
+        notifyListeners();
+      }
+      return false;
+    }
 
     _subscribeToRide(ride.id, asDriverId: asDriver ? userId : null);
     return true;
@@ -712,12 +765,18 @@ class RideProvider extends ChangeNotifier {
     return estimatedDetourMin <= DriverActiveCargoBatch.maxDetourMinutes;
   }
 
-  /// Filters open requests by driver cargo eligibility and radar tab (`all` | `rides` | `cargo`).
+  /// Filters open requests by driver cargo eligibility, TTL/decline state, and radar tab (`all` | `rides` | `cargo`).
   List<RideModel> eligibleAvailableRidesFor(
     DriverProfile driver, {
     String filter = 'all',
   }) {
+    final driverId = driver.userId.isNotEmpty
+        ? driver.userId
+        : _dispatchService.resolveDriverId();
+    final offset = _dispatchService.clockOffsetMs;
     return _availableRides.where((r) {
+      if (_dismissedRideIds.contains(r.id)) return false;
+      if (r.isDiscardedForDriver(driverId, clockOffsetMs: offset)) return false;
       if (!isDriverEligibleForCargo(r, driver)) return false;
       if (filter == 'rides') return !r.isCargo;
       if (filter == 'cargo') return r.isCargo;
@@ -728,13 +787,176 @@ class RideProvider extends ChangeNotifier {
 
   /// Starts listening for open ride requests (driver cockpit).
   void watchAvailableRides() {
+    unawaited(_dispatchService.calibrateServerClockOffset());
     _availableSub ??= _firestore.streamAvailableRides().listen(
       (rides) {
-        _availableRides = rides;
+        final offset = _dispatchService.clockOffsetMs;
+        _availableRides = rides
+            .where((r) => !_dismissedRideIds.contains(r.id) && !r.isExpired(clockOffsetMs: offset))
+            .toList();
         notifyListeners();
       },
       onError: (Object e) => debugPrint('[RideProvider] available rides error: $e'),
     );
+  }
+
+  /// Atomically accepts an open ride via Firestore transaction (race-free & demo-safe).
+  Future<RideAcceptOutcome> acceptRideAtomically({
+    required String rideId,
+    required DriverProfile driver,
+    required String driverName,
+    double? acceptedFare,
+    String? expectedPhone,
+    void Function(bool)? onRequiresReauth,
+  }) async {
+    final fallbackId = driver.userId.isNotEmpty ? driver.userId : 'demo_driver_01';
+    final vehicleInfo =
+        '${driver.vehicle.model} (${driver.vehicle.plate})'.trim();
+
+    final outcome = await _dispatchService.acceptRide(
+      rideId: rideId,
+      driverName: driverName,
+      vehicleInfo: vehicleInfo,
+      acceptedFare: acceptedFare,
+      fallbackDemoDriverId: fallbackId,
+      expectedPhone: expectedPhone,
+      onRequiresReauth: onRequiresReauth,
+    );
+
+    if (outcome == RideAcceptOutcome.accepted) {
+      final resolvedDriverId = _dispatchService.resolveDriverId(fallbackDemoId: fallbackId);
+      final idx = _availableRides.indexWhere((r) => r.id == rideId);
+      final base = idx >= 0 ? _availableRides[idx] : _currentRide;
+      if (base != null && base.id == rideId) {
+        _currentRide = base.copyWith(
+          status: RideStatus.accepted,
+          driverId: resolvedDriverId,
+          acceptedFare: acceptedFare ?? base.offeredFare,
+        );
+      }
+      _availableRides = _availableRides.where((r) => r.id != rideId).toList();
+      _subscribeToRide(rideId, asDriverId: resolvedDriverId);
+      notifyListeners();
+    } else if (outcome == RideAcceptOutcome.expired ||
+        outcome == RideAcceptOutcome.alreadyCancelled ||
+        outcome == RideAcceptOutcome.alreadyTaken) {
+      _dismissedRideIds.add(rideId);
+      _availableRides = _availableRides.where((r) => r.id != rideId).toList();
+      if (outcome == RideAcceptOutcome.expired) {
+        unawaited(_dispatchService.markRideExpiredIfPending(rideId));
+      }
+      notifyListeners();
+    }
+
+    return outcome;
+  }
+
+  /// Immediately evicts a ride from the local queue and declines/cancels it in Firestore.
+  Future<void> declineIncomingRide(
+    String rideId, {
+    String? fallbackDemoDriverId,
+    String reason = 'driver_declined',
+    bool cancelEntireRide = false,
+  }) async {
+    _dismissedRideIds.add(rideId);
+    _availableRides = _availableRides.where((r) => r.id != rideId).toList();
+    if (_currentRide?.id == rideId && _currentRide?.status == RideStatus.requested) {
+      _currentRide = null;
+    }
+    notifyListeners();
+
+    try {
+      await _dispatchService.cancelOrDeclineRide(
+        rideId: rideId,
+        fallbackDemoDriverId: fallbackDemoDriverId,
+        reason: reason,
+        cancelEntireRide: cancelEntireRide,
+      );
+    } catch (e) {
+      debugPrint('[RideProvider.declineIncomingRide] error: $e');
+    }
+  }
+
+  /// Cancels an active (`ACCEPTED` / `DRIVER_ARRIVED`) ride from the driver card.
+  Future<void> cancelActiveDriverRide(
+    String rideId, {
+    String? fallbackDemoDriverId,
+    String reason = 'driver_cancelled',
+  }) async {
+    final ride = _currentRide;
+    if (ride != null && ride.id == rideId) {
+      final cancelledRide = ride.copyWith(
+        status: RideStatus.cancelled,
+        cancelledBy: 'driver',
+        cancelReason: reason,
+      );
+      if (!_rideHistory.any((r) => r.id == cancelledRide.id)) {
+        _rideHistory = [cancelledRide, ..._rideHistory];
+      }
+      _rideSub?.cancel();
+      _rideSub = null;
+      _offersSub?.cancel();
+      _offersSub = null;
+      _sosSub?.cancel();
+      _sosSub = null;
+      _activeOffers = [];
+      _activeSos = null;
+      _currentRide = null;
+      notifyListeners();
+    }
+
+    try {
+      await _dispatchService.cancelOrDeclineRide(
+        rideId: rideId,
+        fallbackDemoDriverId: fallbackDemoDriverId,
+        reason: reason,
+        cancelEntireRide: true,
+      );
+    } catch (e) {
+      debugPrint('[RideProvider.cancelActiveDriverRide] error: $e');
+      _setError('We could not cancel the ride. Please try again.');
+    }
+  }
+
+  /// Records that the current driver viewed an incoming `REQUESTED` ride.
+  Future<void> recordRideViewed(String rideId, {String? driverId}) async {
+    if (rideId.isEmpty) return;
+    final resolvedDriverId = (driverId != null && driverId.isNotEmpty)
+        ? driverId
+        : _dispatchService.resolveDriverId();
+    if (resolvedDriverId.isEmpty) return;
+
+    final idx = _availableRides.indexWhere((r) => r.id == rideId);
+    if (idx >= 0 && !_availableRides[idx].viewedByDrivers.contains(resolvedDriverId)) {
+      final updated = _availableRides[idx].copyWith(
+        viewedByDrivers: [..._availableRides[idx].viewedByDrivers, resolvedDriverId],
+      );
+      _availableRides = [
+        for (int i = 0; i < _availableRides.length; i++)
+          if (i == idx) updated else _availableRides[i],
+      ];
+      notifyListeners();
+    }
+    if (_currentRide?.id == rideId &&
+        !_currentRide!.viewedByDrivers.contains(resolvedDriverId)) {
+      _currentRide = _currentRide!.copyWith(
+        viewedByDrivers: [..._currentRide!.viewedByDrivers, resolvedDriverId],
+      );
+      notifyListeners();
+    }
+
+    await _firestore.recordRideViewed(rideId, resolvedDriverId);
+  }
+
+  /// Immediately evicts an expired ride on the client and transitions it in Firestore if still pending.
+  Future<void> expirePendingRide(String rideId) async {
+    _dismissedRideIds.add(rideId);
+    _availableRides = _availableRides.where((r) => r.id != rideId).toList();
+    if (_currentRide?.id == rideId && _currentRide?.status == RideStatus.requested) {
+      _currentRide = null;
+    }
+    notifyListeners();
+    await _dispatchService.markRideExpiredIfPending(rideId);
   }
 
   /// Stops listening for open requests, e.g. when the driver goes offline.
@@ -775,10 +997,28 @@ class RideProvider extends ChangeNotifier {
         if (asDriverId != null && assigned != null && assigned != asDriverId) {
           if (_currentRide?.id == ride.id) _currentRide = null;
           _availableRides = _availableRides.where((r) => r.id != ride.id).toList();
+          _takenByOtherBanner =
+              'Offer closed — Passenger matched with another captain';
+          _stopRtdbDriverTracking();
           _rideSub?.cancel();
           _rideSub = null;
+          _offersSub?.cancel();
+          _offersSub = null;
+          _sosSub?.cancel();
+          _sosSub = null;
           notifyListeners();
           return;
+        }
+
+        if (asDriverId == null &&
+            assigned != null &&
+            assigned.isNotEmpty &&
+            (ride.status == RideStatus.accepted ||
+                ride.status == RideStatus.driverArrived ||
+                ride.status == RideStatus.inProgress)) {
+          _startRtdbDriverTracking(rideId: ride.id, driverId: assigned);
+        } else {
+          _stopRtdbDriverTracking();
         }
 
         if (ride.status == RideStatus.cancelled) {
@@ -818,7 +1058,9 @@ class RideProvider extends ChangeNotifier {
 
     _offersSub = _firestore.streamOffersForRide(rideId).listen(
       (offers) {
-        final sorted = _sortOffersCheapestFirst(offers);
+        final visible =
+            offers.where((o) => !_dismissedOfferIds.contains(o.id)).toList();
+        final sorted = _sortOffersCheapestFirst(visible);
         _activeOffers = sorted;
         _checkAutoNegotiate(rideId, sorted);
         notifyListeners();
@@ -885,6 +1127,46 @@ class RideProvider extends ChangeNotifier {
     acceptCounterOffer(rideId, bestOffer);
   }
 
+  /// Declines a single driver counter-offer in the Live Bids screen.
+  Future<void> declineCounterOffer(String offerId) async {
+    _dismissedOfferIds.add(offerId);
+    _activeOffers = _activeOffers.where((o) => o.id != offerId).toList();
+    notifyListeners();
+    try {
+      if (Firebase.apps.isNotEmpty) {
+        await FirebaseFirestore.instance
+            .collection('ride_offers')
+            .doc(offerId)
+            .update({'status': 'REJECTED'});
+      }
+    } catch (e) {
+      debugPrint('[RideProvider.declineCounterOffer] notice: $e');
+    }
+  }
+
+  /// Toggles strict Auto-Accept (`<=` offered fare) on the active ride.
+  Future<void> setAutoNegotiateEnabled(bool enabled) async {
+    final ride = _currentRide;
+    if (ride == null || ride.status != RideStatus.requested) return;
+    final ceiling = ride.fare;
+    _currentRide = ride.copyWith(
+      isAutoNegotiateEnabled: enabled,
+      maxAutoAcceptFare: ceiling,
+    );
+    notifyListeners();
+    if (enabled && _activeOffers.isNotEmpty) {
+      _checkAutoNegotiate(ride.id, _activeOffers);
+    }
+    try {
+      await _firestore.updateRideFields(ride.id, {
+        'isAutoNegotiateEnabled': enabled,
+        'maxAutoAcceptFare': ceiling,
+      });
+    } catch (e) {
+      debugPrint('[RideProvider.setAutoNegotiateEnabled] notice: $e');
+    }
+  }
+
   /// Automatically or manually accepts a driver's counter offer.
   Future<void> acceptCounterOffer(String rideId, RideOffer offer) async {
     if (_isAcceptingOffer) return;
@@ -946,18 +1228,37 @@ class RideProvider extends ChangeNotifier {
     // by someone else is dropped rather than shown as theirs.
     _subscribeToRide(rideId, asDriverId: driver.userId);
 
-    // Ensure fresh Firebase Auth custom claims ('driver' / 'both') before submitOffer
-    try {
-      if (Firebase.apps.isNotEmpty) {
-        await FirebaseAuth.instance.currentUser?.getIdToken(true);
+    // Hydrate Firebase Auth user & force-refresh custom claims before submitOffer
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        await AuthService.ensureAuthenticatedUser(
+          expectedUid: driver.userId,
+          actionLabel: 'accept rides',
+        );
+      } on AuthSessionRequiredException catch (e) {
+        _setError(e.message);
+        return e.message;
       }
-    } catch (_) {}
+    }
 
     try {
-      final res = await _mutationQueue.enqueue(
-        'offer_${rideId}_${driver.userId}',
-        () => _firestore.submitOffer(offer),
-      );
+      Map<String, dynamic>? res;
+      try {
+        res = await _mutationQueue.enqueue(
+          'offer_${rideId}_${driver.userId}',
+          () => _firestore.submitOffer(offer),
+        );
+      } on AppFunctionException catch (e) {
+        if (e.code == 'unauthenticated' && Firebase.apps.isNotEmpty) {
+          await FirebaseAuth.instance.currentUser?.getIdToken(true);
+          res = await _mutationQueue.enqueue(
+            'offer_${rideId}_${driver.userId}_retry',
+            () => _firestore.submitOffer(offer),
+          );
+        } else {
+          rethrow;
+        }
+      }
       final serverStatus = res?['status']?.toString().toUpperCase();
       if (serverStatus == 'ACCEPTED') {
         final agreed = (res?['agreedFare'] as num?)?.toDouble() ??
@@ -1024,21 +1325,10 @@ class RideProvider extends ChangeNotifier {
     }
     _inFlightOfferIds.add(offer.id);
     try {
-      final cur = _currentRide;
-      if (cur != null && cur.isShared && cur.parentPoolRideId != null) {
-        final ok = await acceptPoolOffer(
-          rideId: rideId,
-          parentRideId: cur.parentPoolRideId!,
-        );
-        if (!ok) {
-          throw Exception('Could not accept shared pool ride.');
-        }
-      } else {
-        await _mutationQueue.enqueue(
-          'ride_$rideId',
-          () => _firestore.acceptOffer(rideId, offer),
-        );
-      }
+      await _mutationQueue.enqueue(
+        'ride_$rideId',
+        () => _firestore.acceptOffer(rideId, offer),
+      );
       if (_currentRide != null && (_currentRide!.id == rideId || rideId.isEmpty)) {
         _currentRide = _currentRide!.copyWith(
           driverId: offer.driverId,
@@ -1360,8 +1650,72 @@ class RideProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _startRtdbDriverTracking({
+    required String rideId,
+    required String driverId,
+  }) {
+    if (_rtdbTrackedRideId == rideId &&
+        _rtdbTrackedDriverId == driverId &&
+        _rtdbPollTimer != null) {
+      return;
+    }
+    _stopRtdbDriverTracking();
+    _rtdbTrackedRideId = rideId;
+    _rtdbTrackedDriverId = driverId;
+    unawaited(_pollRtdbDriverLocation(rideId: rideId, driverId: driverId));
+    _rtdbPollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      unawaited(_pollRtdbDriverLocation(rideId: rideId, driverId: driverId));
+    });
+  }
+
+  void _stopRtdbDriverTracking() {
+    _rtdbPollTimer?.cancel();
+    _rtdbPollTimer = null;
+    _rtdbTrackedRideId = null;
+    _rtdbTrackedDriverId = null;
+    _rtdbDriverTelemetry = null;
+  }
+
+  Future<void> _pollRtdbDriverLocation({
+    required String rideId,
+    required String driverId,
+  }) async {
+    if (!Firebase.apps.isNotEmpty) return;
+    try {
+      final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+      if (token == null || token.isEmpty) return;
+
+      final rawDbUrl = Firebase.app().options.databaseURL;
+      final baseUrl = (rawDbUrl != null && rawDbUrl.isNotEmpty)
+          ? rawDbUrl.replaceAll(RegExp(r'/+$'), '')
+          : 'https://swift-ride-5ab75-default-rtdb.firebaseio.com';
+
+      for (final path in [
+        'driver_locations/$driverId.json',
+        'ride_tracking/$rideId.json',
+      ]) {
+        final uri = Uri.parse('$baseUrl/$path?auth=$token');
+        final res = await http.get(uri).timeout(const Duration(seconds: 3));
+        if (res.statusCode == 200 && res.body != 'null') {
+          final decoded = jsonDecode(res.body);
+          if (decoded is Map<String, dynamic>) {
+            final parsed = DriverTelemetry.fromMap(decoded);
+            if (parsed != null && !parsed.isStale) {
+              _rtdbDriverTelemetry = parsed;
+              notifyListeners();
+              return;
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // Silently fall back to Firestore `rides/{rideId}.driverLocation`
+    }
+  }
+
   /// Cancels active Firestore/RTDB listeners and clears ephemeral state on logout.
   void resetOnLogout() {
+    _stopRtdbDriverTracking();
     _rideSub?.cancel();
     _rideSub = null;
     _offersSub?.cancel();
@@ -1375,11 +1729,13 @@ class RideProvider extends ChangeNotifier {
     _availableRides = [];
     _activeSos = null;
     _lastError = null;
+    _takenByOtherBanner = null;
     notifyListeners();
   }
 
   @override
   void dispose() {
+    _stopRtdbDriverTracking();
     _rideSub?.cancel();
     _offersSub?.cancel();
     _availableSub?.cancel();

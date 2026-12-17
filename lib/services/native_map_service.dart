@@ -905,7 +905,10 @@ class NativeMapController {
     } catch (_) {}
   }
 
-  void dispose() {}
+  void dispose() {
+    _followCameraSlot.cancel();
+    onPoiTap = null;
+  }
 }
 
 /// Backwards compatibility alias

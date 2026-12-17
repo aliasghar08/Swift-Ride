@@ -295,6 +295,9 @@ void main() {
       // Check smart social identity resolution and trusted device lockdown
       expect(content, contains('linkedProviders'));
       expect(content, contains('match /trustedDevices/{deviceId}'));
+
+      // Check viewedByDrivers telemetry rule
+      expect(content, contains('viewedByDrivers'));
     });
 
     test('database.rules.json has valid JSON syntax and rules', () {

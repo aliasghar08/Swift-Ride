@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/services/runtime_device_profiler.dart';
 
 /// Reusable staggered entrance animation widget that gracefully cascades
@@ -179,6 +180,211 @@ class _PulsingGlowWidgetState extends State<PulsingGlowWidget>
         );
       },
       child: widget.child,
+    );
+  }
+}
+
+/// Choreographed one-shot staggered card entrance (`Curves.easeOutQuart`, 320 ms).
+///
+/// Active across Ultra, Balanced, and Survival device tiers (honoring OS
+/// `MediaQuery.maybeDisableAnimationsOf(context)`), and replays cleanly when
+/// [replayKey] changes.
+class StaggeredCardReveal extends StatefulWidget {
+  final Widget child;
+  final int index;
+  final Duration delayStep;
+  final int maxStaggerIndex;
+  final Duration duration;
+  final Offset slideOffset;
+  final double beginScale;
+  final Curve curve;
+  final Key? replayKey;
+
+  const StaggeredCardReveal({
+    super.key,
+    required this.child,
+    this.index = 0,
+    this.delayStep = const Duration(milliseconds: 50),
+    this.maxStaggerIndex = 6,
+    this.duration = const Duration(milliseconds: 320),
+    this.slideOffset = const Offset(0, 18),
+    this.beginScale = 0.975,
+    this.curve = Curves.easeOutQuart,
+    this.replayKey,
+  });
+
+  @override
+  State<StaggeredCardReveal> createState() => _StaggeredCardRevealState();
+}
+
+class _StaggeredCardRevealState extends State<StaggeredCardReveal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late Animation<double> _curved;
+  Timer? _staggerTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this, duration: widget.duration);
+    _curved = CurvedAnimation(parent: _controller, curve: widget.curve);
+    _scheduleEntrance();
+  }
+
+  @override
+  void didUpdateWidget(covariant StaggeredCardReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.duration != widget.duration) {
+      _controller.duration = widget.duration;
+    }
+    if (oldWidget.curve != widget.curve) {
+      _curved = CurvedAnimation(parent: _controller, curve: widget.curve);
+    }
+    if (oldWidget.replayKey != widget.replayKey && widget.replayKey != null) {
+      _staggerTimer?.cancel();
+      _controller.value = 0.0;
+      _scheduleEntrance();
+    }
+  }
+
+  void _scheduleEntrance() {
+    final cappedIndex = widget.index.clamp(0, widget.maxStaggerIndex);
+    final delayMs = cappedIndex * widget.delayStep.inMilliseconds;
+    if (delayMs <= 0) {
+      _controller.forward();
+    } else {
+      _staggerTimer = Timer(Duration(milliseconds: delayMs), () {
+        if (mounted) _controller.forward();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _staggerTimer?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) {
+      return widget.child;
+    }
+    return AnimatedBuilder(
+      animation: _curved,
+      builder: (context, child) {
+        final t = _curved.value;
+        final dx = widget.slideOffset.dx * (1.0 - t);
+        final dy = widget.slideOffset.dy * (1.0 - t);
+        final scale = widget.beginScale + (1.0 - widget.beginScale) * t;
+        return Opacity(
+          opacity: t.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(dx, dy),
+            child: Transform.scale(
+              scale: scale,
+              child: child,
+            ),
+          ),
+        );
+      },
+      child: widget.child,
+    );
+  }
+}
+
+/// Vertical stack that automatically wraps each child in [StaggeredCardReveal].
+class StaggeredColumn extends StatelessWidget {
+  final List<Widget> children;
+  final MainAxisSize mainAxisSize;
+  final MainAxisAlignment mainAxisAlignment;
+  final CrossAxisAlignment crossAxisAlignment;
+  final Duration delayStep;
+  final int maxStaggerIndex;
+  final Key? replayKey;
+
+  const StaggeredColumn({
+    super.key,
+    required this.children,
+    this.mainAxisSize = MainAxisSize.min,
+    this.mainAxisAlignment = MainAxisAlignment.start,
+    this.crossAxisAlignment = CrossAxisAlignment.stretch,
+    this.delayStep = const Duration(milliseconds: 50),
+    this.maxStaggerIndex = 6,
+    this.replayKey,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: mainAxisSize,
+      mainAxisAlignment: mainAxisAlignment,
+      crossAxisAlignment: crossAxisAlignment,
+      children: [
+        for (int i = 0; i < children.length; i++)
+          StaggeredCardReveal(
+            index: i,
+            delayStep: delayStep,
+            maxStaggerIndex: maxStaggerIndex,
+            replayKey: replayKey,
+            child: children[i],
+          ),
+      ],
+    );
+  }
+}
+
+/// Tactile press-down micro-scale (`1.0 -> 0.975`, `110 ms`) using a non-competing
+/// [Listener] so parent scrollables and child tap handlers work seamlessly.
+class TactilePressScale extends StatefulWidget {
+  final Widget child;
+  final double pressedScale;
+  final Duration duration;
+  final bool enableHaptics;
+
+  const TactilePressScale({
+    super.key,
+    required this.child,
+    this.pressedScale = 0.975,
+    this.duration = const Duration(milliseconds: 110),
+    this.enableHaptics = true,
+  });
+
+  @override
+  State<TactilePressScale> createState() => _TactilePressScaleState();
+}
+
+class _TactilePressScaleState extends State<TactilePressScale> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) {
+      return widget.child;
+    }
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) {
+        if (!_pressed) {
+          setState(() => _pressed = true);
+          if (widget.enableHaptics) {
+            HapticFeedback.selectionClick();
+          }
+        }
+      },
+      onPointerUp: (_) {
+        if (_pressed) setState(() => _pressed = false);
+      },
+      onPointerCancel: (_) {
+        if (_pressed) setState(() => _pressed = false);
+      },
+      child: AnimatedScale(
+        scale: _pressed ? widget.pressedScale : 1.0,
+        duration: widget.duration,
+        curve: Curves.easeOutCubic,
+        child: widget.child,
+      ),
     );
   }
 }

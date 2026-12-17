@@ -238,7 +238,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Drag up to see route details'));
+      await tester.tap(find.byIcon(Icons.keyboard_arrow_up_rounded));
       await tester.pumpAndSettle();
 
       // Check Header overview
@@ -356,7 +356,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Drag up to see route details'));
+      await tester.tap(find.byIcon(Icons.keyboard_arrow_up_rounded));
       await tester.pumpAndSettle();
 
       expect(find.text('35 min'), findsOneWidget);

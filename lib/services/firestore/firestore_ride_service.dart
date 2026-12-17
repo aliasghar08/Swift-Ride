@@ -29,6 +29,11 @@ class FirestoreRideService {
   final Map<String, RideModel> _memoryRides = {};
   final Map<String, List<RideOffer>> _memoryOffers = {};
 
+  /// Updates the in-memory ride cache (used by offline/unit-test dispatch).
+  void putMemoryRide(RideModel ride) {
+    _memoryRides[ride.id] = ride;
+  }
+
   /// Parses a ride document defensively.
   ///
   /// Returns null (and logs) instead of throwing when a document is malformed —
@@ -84,6 +89,12 @@ class FirestoreRideService {
         'maxAutoAcceptFare': ride.maxAutoAcceptFare,
         'cashReceived': ride.cashReceived,
         'changeDue': ride.changeDue,
+        'ttlSeconds': ride.ttlSeconds,
+        'expiresAt': Timestamp.fromDate(
+          ride.expiresAt ?? DateTime.now().add(Duration(seconds: ride.ttlSeconds)),
+        ),
+        'declinedByDrivers': ride.declinedByDrivers,
+        'viewedByDrivers': ride.viewedByDrivers,
         'createdAt': FieldValue.serverTimestamp(),
         'completedAt': null,
       });
@@ -488,7 +499,10 @@ class FirestoreRideService {
     final fs = _firestore;
     if (fs == null) {
       var list = _memoryRides.values
-          .where((r) => r.status == RideStatus.requested && r.hasEmptySeats)
+          .where((r) =>
+              r.status == RideStatus.requested &&
+              r.hasEmptySeats &&
+              !r.isExpired())
           .toList();
       if (centerLat != null && centerLng != null) {
         if (radiusKm != null) {
@@ -516,7 +530,7 @@ class FirestoreRideService {
       var rides = querySnap.docs
           .map((doc) => _parseRide(doc.data(), doc.id))
           .whereType<RideModel>()
-          .where((r) => r.hasEmptySeats)
+          .where((r) => r.hasEmptySeats && !r.isExpired())
           .toList();
       if (centerLat != null && centerLng != null) {
         if (radiusKm != null) {
@@ -852,6 +866,26 @@ class FirestoreRideService {
       });
     } catch (e) {
       debugPrint('[FirestoreRideService] Error completing trip: $e');
+    }
+  }
+
+  /// Records that [driverId] has viewed an open ride request (idempotent).
+  Future<void> recordRideViewed(String rideId, String driverId) async {
+    if (rideId.isEmpty || driverId.isEmpty) return;
+    final mem = _memoryRides[rideId];
+    if (mem != null && !mem.viewedByDrivers.contains(driverId)) {
+      _memoryRides[rideId] = mem.copyWith(
+        viewedByDrivers: [...mem.viewedByDrivers, driverId],
+      );
+    }
+    final fs = _firestore;
+    if (fs == null) return;
+    try {
+      await fs.collection(AppConstants.ridesCollection).doc(rideId).update({
+        'viewedByDrivers': FieldValue.arrayUnion([driverId]),
+      });
+    } catch (e) {
+      debugPrint('[FirestoreRideService] recordRideViewed notice: $e');
     }
   }
 

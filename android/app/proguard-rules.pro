@@ -61,10 +61,17 @@
 -keep class com.applovin.** { *; }
 -dontwarn com.applovin.**
 
-# 5. Google Play Core / Deferred Components
+# 5. Google Play Core / Deferred Components & Play Integrity
 -dontwarn com.google.android.play.core.**
+-keep class com.google.android.play.core.integrity.** { *; }
 
-# 6. Reflection & Crashlytics Line Numbers
+# 6. AndroidX Credential Manager, Google ID, Firebase Auth & App Check
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep class com.google.firebase.auth.** { *; }
+-keep class com.google.firebase.appcheck.** { *; }
+
+# 7. Reflection & Crashlytics Line Numbers
 -keepattributes *Annotation*
 -keepattributes SourceFile,LineNumberTable
 -keepattributes Signature

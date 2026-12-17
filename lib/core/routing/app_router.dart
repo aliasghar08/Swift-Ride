@@ -6,8 +6,10 @@ import '../../services/fcm_service.dart';
 import '../../services/push_notification_service.dart';
 import '../../presentation/widgets/ride_chat_sheet.dart';
 import '../../providers/ride_provider.dart';
+import '../../domain/models/ride_status.dart';
 import '../../domain/models/user_role.dart';
 import '../../presentation/common/mode_app_bar.dart';
+import '../../presentation/rider/rider_bidding_tab.dart';
 import '../../presentation/rider/rider_home_screen.dart';
 import '../../presentation/driver/driver_home_screen.dart';
 import '../../presentation/driver/driver_demand_radar_screen.dart';
@@ -36,6 +38,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
   final FcmService _fcm = FcmService();
   String? _pushRegisteredFor;
   int _driverTabIndex = 0;
+  int _passengerTabIndex = 0;
+  String? _lastPassengerRideLifecycleKey;
 
   @override
   void didChangeDependencies() {
@@ -119,59 +123,128 @@ class _MainShellScreenState extends State<MainShellScreen> {
           return const PhoneAuthScreen();
         }
 
-        Widget activeView;
-        switch (auth.activeRole) {
-          case UserRole.driver:
-          case UserRole.both:
-            // CRITICAL GPU RULE: Never keep two NativePlatformMap instances mounted
-            // simultaneously in an IndexedStack. Conditionally mount only the active tab.
-            activeView = switch (_driverTabIndex) {
-              1 => DriverDemandRadarScreen(
-                  onNavigateToHotspot: (hotspot) {
-                    DriverViewModel().setTargetHotspot(hotspot);
-                    setState(() => _driverTabIndex = 0);
-                  },
-                ),
-              2 => const DriverDashboardScreen(),
-              _ => const DriverHomeScreen(),
-            };
-            break;
-          case UserRole.admin:
-            activeView = const AdminDashboardScreen();
-            break;
-          case UserRole.passenger:
-            activeView = const RiderHomeScreen();
-            break;
-        }
+        return CustomConsumer<RideProvider>(
+          builder: (context, rideProv, _) {
+            final passengerRide = rideProv.currentRide;
+            final isSearchingOffers = auth.activeRole == UserRole.passenger &&
+                passengerRide?.status == RideStatus.requested;
+            final lifecycleKey =
+                '${passengerRide?.id}_${passengerRide?.status.name}';
 
-        return Scaffold(
-          appBar: const ModeAppBar(title: 'SwiftRide'),
-          body: activeView,
-          bottomNavigationBar: (auth.activeRole == UserRole.driver ||
-                  auth.activeRole == UserRole.both)
-              ? NavigationBar(
-                  selectedIndex: _driverTabIndex,
-                  height: 62,
-                  onDestinationSelected: (idx) => setState(() => _driverTabIndex = idx),
-                  destinations: const [
-                    NavigationDestination(
-                      icon: Icon(Icons.directions_car_outlined),
-                      selectedIcon: Icon(Icons.directions_car_rounded),
-                      label: 'Cockpit',
+            if (auth.activeRole == UserRole.passenger &&
+                _lastPassengerRideLifecycleKey != lifecycleKey) {
+              _lastPassengerRideLifecycleKey = lifecycleKey;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                if (isSearchingOffers) {
+                  if (_passengerTabIndex != 1) {
+                    setState(() => _passengerTabIndex = 1);
+                  }
+                } else {
+                  if (passengerRide?.status == RideStatus.accepted) {
+                    Navigator.of(context, rootNavigator: true)
+                        .popUntil((r) => r.isFirst);
+                  }
+                  if (_passengerTabIndex != 0) {
+                    setState(() => _passengerTabIndex = 0);
+                  }
+                }
+              });
+            }
+
+            Widget activeView;
+            switch (auth.activeRole) {
+              case UserRole.driver:
+              case UserRole.both:
+                // CRITICAL GPU RULE: Never keep two NativePlatformMap instances mounted
+                // simultaneously in an IndexedStack. Conditionally mount only the active tab.
+                activeView = switch (_driverTabIndex) {
+                  1 => DriverDemandRadarScreen(
+                      onNavigateToHotspot: (hotspot) {
+                        DriverViewModel().setTargetHotspot(hotspot);
+                        setState(() => _driverTabIndex = 0);
+                      },
                     ),
-                    NavigationDestination(
-                      icon: Icon(Icons.radar_rounded),
-                      selectedIcon: Icon(Icons.radar_rounded),
-                      label: 'Radar',
+                  2 => const DriverDashboardScreen(),
+                  _ => const DriverHomeScreen(),
+                };
+                break;
+              case UserRole.admin:
+                activeView = const AdminDashboardScreen();
+                break;
+              case UserRole.passenger:
+                // CRITICAL GPU RULE: Unmount RiderHomeScreen's NativePlatformMap while
+                // Live Bids tab is active.
+                activeView = (isSearchingOffers && _passengerTabIndex == 1)
+                    ? const RiderBiddingTab()
+                    : const RiderHomeScreen();
+                break;
+            }
+
+            final offersCount = rideProv.currentRideOffers.length;
+            final Widget? bottomNav;
+            if (auth.activeRole == UserRole.driver ||
+                auth.activeRole == UserRole.both) {
+              bottomNav = NavigationBar(
+                selectedIndex: _driverTabIndex,
+                height: 62,
+                onDestinationSelected: (idx) =>
+                    setState(() => _driverTabIndex = idx),
+                destinations: const [
+                  NavigationDestination(
+                    icon: Icon(Icons.directions_car_outlined),
+                    selectedIcon: Icon(Icons.directions_car_rounded),
+                    label: 'Cockpit',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.radar_rounded),
+                    selectedIcon: Icon(Icons.radar_rounded),
+                    label: 'Radar',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.dashboard_outlined),
+                    selectedIcon: Icon(Icons.dashboard_rounded),
+                    label: 'Dashboard',
+                  ),
+                ],
+              );
+            } else if (isSearchingOffers) {
+              bottomNav = NavigationBar(
+                selectedIndex: _passengerTabIndex.clamp(0, 1),
+                height: 62,
+                onDestinationSelected: (idx) =>
+                    setState(() => _passengerTabIndex = idx),
+                destinations: [
+                  const NavigationDestination(
+                    icon: Icon(Icons.map_outlined),
+                    selectedIcon: Icon(Icons.map_rounded),
+                    label: 'Ride',
+                  ),
+                  NavigationDestination(
+                    icon: Badge(
+                      isLabelVisible: offersCount > 0,
+                      label: Text('$offersCount'),
+                      child: const Icon(Icons.local_offer_outlined),
                     ),
-                    NavigationDestination(
-                      icon: Icon(Icons.dashboard_outlined),
-                      selectedIcon: Icon(Icons.dashboard_rounded),
-                      label: 'Dashboard',
+                    selectedIcon: Badge(
+                      isLabelVisible: offersCount > 0,
+                      label: Text('$offersCount'),
+                      child: const Icon(Icons.local_offer_rounded),
                     ),
-                  ],
-                )
-              : null,
+                    label: 'Live Bids',
+                  ),
+                ],
+              );
+            } else {
+              bottomNav = null;
+            }
+
+            return Scaffold(
+              appBar: const ModeAppBar(title: 'SwiftRide'),
+              body: activeView,
+              bottomNavigationBar: bottomNav,
+            );
+          },
         );
       },
     );

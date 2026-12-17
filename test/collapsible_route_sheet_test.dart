@@ -46,19 +46,19 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Collapsed by default
-        expect(find.text('Drag up to see route details'), findsOneWidget);
+        // Collapsed by default with exposed title, subtitle, chevron, and CTA
+        expect(find.byIcon(Icons.keyboard_arrow_up_rounded), findsOneWidget);
         expect(find.text('Fare: PKR 85 • 2.5 km'), findsOneWidget);
         expect(find.text('Incoming Request • Centaurus Mall'), findsOneWidget);
         expect(find.text('Accept'), findsOneWidget);
         expect(find.text('Route Detail Item 0'), findsNothing);
         expect(reportedHeights, isNotEmpty);
         final collapsedHeight = reportedHeights.last;
-        expect(collapsedHeight, lessThan(130));
+        expect(collapsedHeight, lessThan(100));
 
         // Drag upward to expand
         await tester.drag(
-          find.text('Drag up to see route details'),
+          find.text('Fare: PKR 85 • 2.5 km'),
           const Offset(0, -160),
         );
         await tester.pumpAndSettle();
@@ -75,7 +75,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Drag up to see route details'), findsOneWidget);
+        expect(find.byIcon(Icons.keyboard_arrow_up_rounded), findsOneWidget);
         expect(find.text('Route Detail Item 0'), findsNothing);
       },
     );
@@ -116,14 +116,14 @@ void main() {
       await tester.pumpAndSettle();
 
       // Tap handle to expand
-      await tester.tap(find.text('Drag up to see route details'));
+      await tester.tap(find.text('Fare: PKR 120'));
       await tester.pumpAndSettle();
       expect(find.text('Expanded Route Details'), findsOneWidget);
 
       // Change resetKey -> should collapse automatically
       await tester.tap(find.text('Next Ride'));
       await tester.pumpAndSettle();
-      expect(find.text('Drag up to see route details'), findsOneWidget);
+      expect(find.byIcon(Icons.keyboard_arrow_up_rounded), findsOneWidget);
       expect(find.text('Expanded Route Details'), findsNothing);
     });
 
@@ -166,7 +166,7 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('expandNonce smoothly re-expands sheet after user drags it down',
+    testWidgets('stays collapsed when background expandNonce increments',
         (tester) async {
       int expandNonce = 0;
 
@@ -189,10 +189,9 @@ void main() {
                       bottom: 0,
                       child: CollapsibleRouteSheet(
                         resetKey: 'rider_active_ride_1_requested',
-                        initialExpanded: true,
                         expandNonce: expandNonce,
-                        dragUpCue: 'Drag up for ride details',
-                        compactTitle: 'Searching • PKR 250',
+                        compactTitle: 'Finding Drivers • PIN 5228',
+                        compactSubtitle: 'Drag up for details',
                         expandedChild: const Text('Incoming Driver Offer Card'),
                       ),
                     ),
@@ -205,23 +204,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Exposed by default
-      expect(find.text('Incoming Driver Offer Card'), findsOneWidget);
-
-      // User drags down to minimize
-      await tester.drag(
-        find.text('Drag down to collapse'),
-        const Offset(0, 160),
-      );
-      await tester.pumpAndSettle();
+      // Collapsed by default
+      expect(find.text('Finding Drivers • PIN 5228'), findsOneWidget);
       expect(find.text('Incoming Driver Offer Card'), findsNothing);
-      expect(find.text('Drag up for ride details'), findsOneWidget);
 
-      // New offer arrives -> expandNonce increments -> sheet re-expands automatically
+      // Background offer arrives -> stays collapsed without obstructing the map
       await tester.tap(find.text('New Offer Arrived'));
       await tester.pumpAndSettle();
-      expect(find.text('Incoming Driver Offer Card'), findsOneWidget);
-      expect(find.text('Drag down to collapse'), findsOneWidget);
+      expect(find.text('Incoming Driver Offer Card'), findsNothing);
+      expect(find.byIcon(Icons.keyboard_arrow_up_rounded), findsOneWidget);
     });
   });
 }

@@ -438,12 +438,13 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
             bottom: 0,
             child: CollapsibleRouteSheet(
               resetKey: 'route_preview_${selected?.summary ?? _selectedRouteIndex}',
+              initialExpanded: false,
               horizontalPadding: 20,
               compactTitle: selected != null
-                  ? '${_formatDurationDetailed(selected.durationMin)} • ${selected.formattedDistance}'
-                  : 'Route Preview',
+                  ? 'Turn-by-Turn Directions • ${selected.durationMin.round()} min'
+                  : 'Turn-by-Turn Directions',
               compactSubtitle: selected != null
-                  ? '${selected.steps.length} turns • ${selected.summary}'
+                  ? '${selected.formattedDistance} • ${selected.steps.length} turns • Drag up'
                   : 'No route selected',
               compactAction: ElevatedButton.icon(
                 onPressed: () => Navigator.of(context).pop(),

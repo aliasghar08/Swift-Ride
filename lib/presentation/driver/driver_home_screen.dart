@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/native/native_channel_constants.dart';
+import '../../services/ride_dispatch_service.dart';
+import 'widgets/ride_offer_countdown_badge.dart';
 import '../../core/config/app_config.dart';
 import '../../core/constants/app_constants.dart';
 
@@ -34,6 +38,7 @@ import '../../providers/ride_provider.dart';
 import '../../services/ride_service.dart';
 import '../../services/firestore/firestore_user_service.dart';
 
+import '../auth/phone_auth_screen.dart';
 import '../common/glass_container.dart';
 import '../common/location_fallback_prompt.dart';
 import '../common/prominent_disclosure_dialog.dart';
@@ -41,6 +46,7 @@ import '../common/google_map_view.dart';
 import '../common/map_markers.dart';
 import '../common/staggered_animation.dart';
 import '../rider/route_preview_screen.dart';
+import '../../services/auth_service.dart';
 import '../../services/location_models.dart';
 import '../../services/map_service.dart';
 import '../view_models/driver_view_model.dart';
@@ -111,12 +117,14 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
   bool _isBottomSheetMinimized = false;
   String? _lastOfferRideId;
   final Set<String> _seenRequestIds = <String>{};
+  final Set<String> _recordedViewedRideIds = <String>{};
   String? _selectedRequestId;
   final Map<String, double> _sentOffersByRideId = <String, double>{};
   final Set<String> _sendingOfferRideIds = <String>{};
   final OffRouteTracker _offRouteTracker = OffRouteTracker();
   String? _lastNavRideStageKey;
-  int _driverExpandNonce = 0;
+  String? _autoArrivedNotifiedRideId;
+  double _smoothedHeading = 0.0;
   final double _bottomAdHeight = 0.0;
   List<LatLng> _coPilotRoutePoints = const [];
 
@@ -302,12 +310,28 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
       }
     }
 
-    // Dynamic 3D camera navigation follow
+    // Dynamic 3D camera navigation follow with road-snapping & stationary bearing smoothing
+    final activePlan = activeRide != null ? _viewModel.getCachedRoutePlan(activeRide.id) : null;
+    final poly = activePlan?.routes.firstOrNull?.polylinePoints;
+    final snappedPoint = (poly != null && poly.length >= 2)
+        ? snapToRoutePolyline(
+            LatLng(latitude, longitude),
+            poly,
+            maxSnapMeters: 22.0,
+          )
+        : LatLng(latitude, longitude);
+    _smoothedHeading = smoothBearing(
+      _smoothedHeading,
+      heading,
+      ((_locProv?.speed ?? 0.0) * 3.6).clamp(0.0, 200.0),
+      _locProv?.accuracyMeters ?? 10.0,
+    );
+
     if (!_isMapPanned && _mapController != null) {
       if (activeRide != null && _is3DNavigationMode) {
         _mapController?.followNavigation(
-          target: LatLng(latitude, longitude),
-          bearing: heading,
+          target: snappedPoint,
+          bearing: _smoothedHeading,
           zoom: 17.5,
           tilt: 50.0,
         );
@@ -315,9 +339,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
         _mapController?.animateCamera(
           CameraUpdate.newCameraPosition(
             CameraPosition(
-              target: LatLng(latitude, longitude),
+              target: snappedPoint,
               zoom: activeRide != null ? 16.5 : 15.0,
-              bearing: _is3DNavigationMode ? heading : 0.0,
+              bearing: _is3DNavigationMode ? _smoothedHeading : 0.0,
               tilt: (_is3DNavigationMode && activeRide != null) ? 45.0 : 0.0,
             ),
           ),
@@ -580,6 +604,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     WidgetsBinding.instance.removeObserver(this);
     _hotspotSub?.cancel();
     _locProv?.onLocationUpdate = null;
+    _mapController?.dispose();
     _mapController = null;
     _viewModel.dispose();
     super.dispose();
@@ -618,6 +643,217 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     );
   }
 
+  Future<void> _openSignInAndRefresh() async {
+    final authProv = CustomChangeNotifierProvider.of<AuthProvider>(context);
+    final driverProv = CustomChangeNotifierProvider.of<DriverProvider>(context);
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const PhoneAuthScreen()),
+    );
+    if (!mounted) return;
+    authProv.markRequiresReauth(false);
+    final uid = authProv.currentUser.id;
+    if (uid.isNotEmpty) {
+      await driverProv.loadForUser(uid);
+    }
+  }
+
+  Future<void> _acceptRideAtomicallyWithFeedback({
+    required RideProvider rideProv,
+    required DriverProfile driver,
+    required String driverName,
+    required String rideId,
+    required double fare,
+  }) async {
+    if (_sendingOfferRideIds.contains(rideId)) return;
+
+    final authProv = CustomChangeNotifierProvider.of<AuthProvider>(context);
+    final driverProv = CustomChangeNotifierProvider.of<DriverProvider>(context);
+    var hasFirebaseUser = false;
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        await AuthService.ensureAuthenticatedUser(
+          phoneNumber: authProv.currentUser.phone,
+          expectedUid: authProv.currentUser.id,
+          actionLabel: 'accept rides',
+          onRequiresReauth: authProv.markRequiresReauth,
+        );
+        hasFirebaseUser = true;
+      } on AuthSessionRequiredException {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: const Text('Sign in required to accept rides.'),
+            backgroundColor: AppTheme.sunsetCoral,
+            action: SnackBarAction(
+              label: 'Sign In',
+              textColor: Colors.white,
+              onPressed: _openSignInAndRefresh,
+            ),
+          ),
+        );
+        return;
+      }
+    }
+    if (!mounted) return;
+    if (hasFirebaseUser && !driverProv.isCnicVerified) {
+      await driverProv.ensureProfileHydrated();
+      if (!mounted) return;
+    }
+    if (hasFirebaseUser &&
+        !driverProv.isCnicVerified &&
+        driver.cnicStatus.toLowerCase() != 'verified') {
+      await CnicRequiredDialog.show(
+        context,
+        cnicStatus: driver.cnicStatus,
+        cnicFrontVerified: driverProv.isCnicFrontVerified,
+        cnicBackVerified: driverProv.isCnicBackVerified,
+        rejectionReason: driver.cnicRejectionReason,
+        onVerifyNow: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => const DriverVerificationScreen(),
+            ),
+          );
+        },
+      );
+      return;
+    }
+
+    if (mounted) {
+      setState(() => _sendingOfferRideIds.add(rideId));
+    }
+
+    RideAcceptOutcome outcome = RideAcceptOutcome.error;
+    try {
+      outcome = await rideProv.acceptRideAtomically(
+        rideId: rideId,
+        driver: driver,
+        driverName: driverName,
+        acceptedFare: fare,
+        expectedPhone: authProv.currentUser.phone,
+        onRequiresReauth: authProv.markRequiresReauth,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _sendingOfferRideIds.remove(rideId));
+      }
+    }
+
+    if (!mounted) return;
+    final (String msg, Color bg) = switch (outcome) {
+      RideAcceptOutcome.accepted => (
+          'Ride accepted at ${CurrencyFormatter.format(fare)}!',
+          AppTheme.emeraldGreen,
+        ),
+      RideAcceptOutcome.expired => (
+          'Ride request expired',
+          Colors.orange.shade700,
+        ),
+      RideAcceptOutcome.alreadyCancelled => (
+          'Passenger cancelled this request.',
+          AppTheme.sunsetCoral,
+        ),
+      RideAcceptOutcome.alreadyTaken => (
+          'Ride was already accepted by another driver.',
+          Colors.orange.shade700,
+        ),
+      RideAcceptOutcome.unauthenticated => (
+          'Sign in required to accept rides.',
+          AppTheme.sunsetCoral,
+        ),
+      RideAcceptOutcome.error => (
+          'Could not accept ride. Please try again.',
+          AppTheme.sunsetCoral,
+        ),
+    };
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text(msg),
+        backgroundColor: bg,
+        action: outcome == RideAcceptOutcome.unauthenticated
+            ? SnackBarAction(
+                label: 'Sign In',
+                textColor: Colors.white,
+                onPressed: _openSignInAndRefresh,
+              )
+            : null,
+      ),
+    );
+  }
+
+  Future<void> _declineIncomingRideWithFeedback({
+    required RideProvider rideProv,
+    required DriverProfile driver,
+    required String rideId,
+  }) async {
+    await rideProv.declineIncomingRide(
+      rideId,
+      fallbackDemoDriverId: driver.userId.isNotEmpty ? driver.userId : 'demo_driver_01',
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text('Ride request declined'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _showCancelActiveRideSheet({
+    required RideProvider rideProv,
+    required DriverProfile driver,
+    required String rideId,
+  }) async {
+    const reasons = [
+      'Passenger unreachable',
+      'Vehicle issue',
+      'Traffic blocked',
+      'Other reason',
+    ];
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text(
+                'Cancel Active Ride',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+            ),
+            for (final reason in reasons)
+              ListTile(
+                leading: const Icon(Icons.cancel_outlined, color: AppTheme.sunsetCoral),
+                title: Text(reason),
+                onTap: () => Navigator.of(ctx).pop(reason),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (selected == null || !mounted) return;
+    await rideProv.cancelActiveDriverRide(
+      rideId,
+      fallbackDemoDriverId: driver.userId.isNotEmpty ? driver.userId : 'demo_driver_01',
+      reason: selected,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text('Ride cancelled ($selected)'),
+        backgroundColor: AppTheme.sunsetCoral,
+      ),
+    );
+  }
+
   Future<void> _submitBidWithFeedback({
     required RideProvider rideProv,
     required DriverProfile driver,
@@ -625,7 +861,34 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     required String rideId,
     required double fare,
   }) async {
+    final authProv = CustomChangeNotifierProvider.of<AuthProvider>(context);
     final driverProv = CustomChangeNotifierProvider.of<DriverProvider>(context);
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        await AuthService.ensureAuthenticatedUser(
+          phoneNumber: authProv.currentUser.phone,
+          expectedUid: authProv.currentUser.id,
+          actionLabel: 'accept rides',
+          onRequiresReauth: authProv.markRequiresReauth,
+        );
+      } on AuthSessionRequiredException {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: const Text('Sign in required to accept rides.'),
+            backgroundColor: AppTheme.sunsetCoral,
+            action: SnackBarAction(
+              label: 'Sign In',
+              textColor: Colors.white,
+              onPressed: _openSignInAndRefresh,
+            ),
+          ),
+        );
+        return;
+      }
+      if (!mounted) return;
+    }
     if (!driverProv.isCnicVerified) {
       await driverProv.ensureProfileHydrated();
       if (!mounted) return;
@@ -1092,6 +1355,20 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     final locProv = CustomChangeNotifierProvider.of<LocationProvider>(context);
     final authProv = CustomChangeNotifierProvider.of<AuthProvider>(context);
     final currentRide = rideProv.currentRide;
+    final takenBanner = rideProv.takenByOtherBanner;
+    if (takenBanner != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        rideProv.clearTakenByOtherBanner();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text(takenBanner),
+            backgroundColor: Colors.orange.shade700,
+          ),
+        );
+      });
+    }
     final driver = driverProv.driverProfile;
 
     _ensureRiderPhone(currentRide?.riderId);
@@ -1155,6 +1432,19 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                 forceRefresh: true,
               ),
             );
+          });
+        }
+        if (currentRide.status == RideStatus.accepted &&
+            _autoArrivedNotifiedRideId != currentRide.id &&
+            (locProv.latitude != 0.0 || locProv.longitude != 0.0) &&
+            isWithinArrivalRadius(
+              LatLng(locProv.latitude, locProv.longitude),
+              LatLng(currentRide.pickup.latitude, currentRide.pickup.longitude),
+            )) {
+          _autoArrivedNotifiedRideId = currentRide.id;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            _viewModel.signalArrival(rideProv);
           });
         }
       }
@@ -1368,8 +1658,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                       _viewModel.getCachedRoutePlan(currentRide.id);
                   final route = cachedPlan?.routes.firstOrNull;
                   final isEnRouteToDropoff =
-                      currentRide.status == RideStatus.inProgress ||
-                          currentRide.status == RideStatus.driverArrived;
+                      currentRide.status == RideStatus.inProgress;
                   final activeStop = currentRide.activeStop;
                   final targetName = isEnRouteToDropoff
                       ? (activeStop != null
@@ -2296,12 +2585,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                       return const SizedBox.shrink();
                     }
                     if (currentRide != null) {
-                      final statusLabel =
-                          currentRide.status == RideStatus.requested
-                              ? (currentRide.hasStops
-                                  ? 'Incoming • ${currentRide.stops.length} Stop(s)'
-                                  : 'Incoming Request')
-                              : currentRide.status.displayName;
                       final displayFare =
                           currentRide.acceptedFare ?? currentRide.offeredFare;
                       final activeStop = currentRide.activeStop;
@@ -2314,21 +2597,129 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
 
                       Widget? compactAction;
                       if (currentRide.status == RideStatus.requested) {
+                        final isBusy = _sendingOfferRideIds.contains(currentRide.id) ||
+                            _viewModel.isBiddingBusy;
+                        compactAction = Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TextButton(
+                              onPressed: isBusy
+                                  ? null
+                                  : () => _declineIncomingRideWithFeedback(
+                                        rideProv: rideProv,
+                                        driver: driverProv.driverProfile,
+                                        rideId: currentRide.id,
+                                      ),
+                              style: TextButton.styleFrom(
+                                foregroundColor: AppTheme.sunsetCoral,
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                                minimumSize: const Size(0, 36),
+                              ),
+                              child: const Text(
+                                'Decline',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            ElevatedButton(
+                              onPressed: isBusy
+                                  ? null
+                                  : () => _acceptRideAtomicallyWithFeedback(
+                                        rideProv: rideProv,
+                                        driver: driverProv.driverProfile,
+                                        driverName: authProv.currentUser.fullName,
+                                        rideId: currentRide.id,
+                                        fare: currentRide.offeredFare,
+                                      ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppTheme.emeraldGreen,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 8,
+                                ),
+                                minimumSize: const Size(0, 36),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              child: Text(
+                                _sendingOfferRideIds.contains(currentRide.id)
+                                    ? 'Accepting...'
+                                    : 'Accept',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      } else if (currentRide.status == RideStatus.accepted) {
+                        compactAction = Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: 'Cancel Ride',
+                              onPressed: () => _showCancelActiveRideSheet(
+                                rideProv: rideProv,
+                                driver: driverProv.driverProfile,
+                                rideId: currentRide.id,
+                              ),
+                              icon: const Icon(
+                                Icons.cancel_outlined,
+                                color: AppTheme.sunsetCoral,
+                                size: 20,
+                              ),
+                            ),
+                            ElevatedButton(
+                              onPressed: () => _viewModel.signalArrival(rideProv),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppTheme.accentCyan,
+                                foregroundColor: AppTheme.primaryNavy,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 8,
+                                ),
+                                minimumSize: const Size(0, 36),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              child: const Text(
+                                'Arrived',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      } else if (currentRide.status == RideStatus.driverArrived) {
                         compactAction = ElevatedButton(
-                          onPressed: _viewModel.isBiddingBusy
-                              ? null
-                              : () => _submitBidWithFeedback(
-                                    rideProv: rideProv,
-                                    driver: driverProv.driverProfile,
-                                    driverName: authProv.currentUser.fullName,
-                                    rideId: currentRide.id,
-                                    fare: currentRide.offeredFare,
+                          onPressed: () async {
+                            final ok = await _viewModel.verifyPinAndStartTrip(rideProv);
+                            if (!ok && mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    _viewModel.pinErrorMessage ??
+                                        'Drag up to enter 4-digit boarding PIN.',
                                   ),
+                                  backgroundColor: AppTheme.sunsetCoral,
+                                ),
+                              );
+                            }
+                          },
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppTheme.emeraldGreen,
                             foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
+                              horizontal: 12,
                               vertical: 8,
                             ),
                             minimumSize: const Size(0, 36),
@@ -2337,21 +2728,25 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                             ),
                           ),
                           child: const Text(
-                            'Accept',
+                            'Verify PIN',
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
                         );
-                      } else if (currentRide.status == RideStatus.accepted) {
+                      } else if (currentRide.status == RideStatus.inProgress) {
                         compactAction = ElevatedButton(
-                          onPressed: () => _viewModel.signalArrival(rideProv),
+                          onPressed: () => _viewModel.completeActiveTrip(
+                            rideProv: rideProv,
+                            driverProv: driverProv,
+                            authProv: authProv,
+                          ),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.accentCyan,
-                            foregroundColor: AppTheme.primaryNavy,
+                            backgroundColor: AppTheme.emeraldGreen,
+                            foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
+                              horizontal: 12,
                               vertical: 8,
                             ),
                             minimumSize: const Size(0, 36),
@@ -2360,7 +2755,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                             ),
                           ),
                           child: const Text(
-                            'Arrived',
+                            'Complete',
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
@@ -2378,30 +2773,24 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                               .clamp(1, 999);
                       final distKm =
                           route?.distanceKm ?? currentRide.distanceKm;
-                      final arrival =
-                          DateTime.now().add(Duration(minutes: etaMin));
-                      final arrivalHour =
-                          arrival.hour % 12 == 0 ? 12 : arrival.hour % 12;
-                      final arrivalMinStr =
-                          arrival.minute.toString().padLeft(2, '0');
-                      final arrivalPeriod = arrival.hour >= 12 ? 'PM' : 'AM';
-                      final arrivalStr =
-                          '$arrivalHour:$arrivalMinStr $arrivalPeriod';
                       final isOffer =
                           currentRide.status == RideStatus.requested;
 
                       return CollapsibleRouteSheet(
                         resetKey:
                             'active_${currentRide.id}_${currentRide.status.name}',
+                        initialExpanded: false,
                         dragUpCue: isOffer
                             ? 'Drag up to see route details'
-                            : 'Drag up for route guidance',
+                            : 'Drag up for steps',
                         maxWidth: layout.maxCardWidth,
                         horizontalPadding: layout.horizontalPadding,
                         compactTitle: isOffer
-                            ? 'Fare: ${CurrencyFormatter.format(displayFare)} • ${distKm.toStringAsFixed(1)} km'
-                            : '$etaMin min • ${distKm.toStringAsFixed(1)} km • Arrival $arrivalStr',
-                        compactSubtitle: '$statusLabel • $targetAddr',
+                            ? 'Incoming Request • ${CurrencyFormatter.format(displayFare)}'
+                            : '${currentRide.status.displayName} • $etaMin min',
+                        compactSubtitle: isOffer
+                            ? '${distKm.toStringAsFixed(1)} km • ${currentRide.dropoff.address} • Drag up'
+                            : '$targetAddr • Drag up for steps',
                         compactAction: compactAction,
                         onHeightChanged: (h) {
                           if ((_bottomCardHeight - h).abs() > 1.0 && mounted) {
@@ -2432,9 +2821,23 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                     if (unseenIds.isNotEmpty) {
                       _seenRequestIds.addAll(unseenIds);
                       HapticFeedback.mediumImpact();
+                    }
+                    final unrecordedViewIds = requests
+                        .where(
+                          (r) =>
+                              r.status == RideStatus.requested &&
+                              r.riderId != authProv.currentUser.id &&
+                              !_recordedViewedRideIds.contains(r.id),
+                        )
+                        .map((r) => r.id)
+                        .toList();
+                    if (unrecordedViewIds.isNotEmpty) {
+                      _recordedViewedRideIds.addAll(unrecordedViewIds);
+                      final drvId = driverProv.driverProfile.userId;
                       WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (mounted) {
-                          setState(() => _driverExpandNonce++);
+                        if (!mounted) return;
+                        for (final id in unrecordedViewIds) {
+                          rideProv.recordRideViewed(id, driverId: drvId);
                         }
                       });
                     }
@@ -2448,22 +2851,22 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                       resetKey: firstReq != null
                           ? 'offer_${firstReq.id}'
                           : 'waiting_online',
-                      initialExpanded: firstReq != null,
-                      expandNonce: _driverExpandNonce,
+                      initialExpanded: false,
                       dragUpCue: 'Drag up for ride details',
                       maxWidth: layout.maxCardWidth,
                       horizontalPadding: layout.horizontalPadding,
                       compactTitle: firstReq != null
-                          ? 'Fare: ${CurrencyFormatter.format(firstReq.offeredFare)} • ${firstReq.distanceKm.toStringAsFixed(1)} km'
+                          ? 'Incoming Request • ${CurrencyFormatter.format(firstReq.offeredFare)}'
                           : 'Online • Waiting for rides',
                       compactSubtitle: firstReq != null
-                          ? 'Incoming Request • ${firstReq.pickup.address} → ${firstReq.dropoff.address}'
+                          ? '${firstReq.distanceKm.toStringAsFixed(1)} km • ${firstReq.dropoff.address} • Drag up'
                           : 'Auto-accept: ${_viewModel.autoAcceptMode.name}',
                       compactAction: firstReq != null
                           ? ElevatedButton(
-                              onPressed: _viewModel.isBiddingBusy
+                              onPressed: (_viewModel.isBiddingBusy ||
+                                      _sendingOfferRideIds.contains(firstReq.id))
                                   ? null
-                                  : () => _submitBidWithFeedback(
+                                  : () => _acceptRideAtomicallyWithFeedback(
                                         rideProv: rideProv,
                                         driver: driverProv.driverProfile,
                                         driverName: authProv.currentUser.fullName,
@@ -3149,15 +3552,19 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                       ? Colors.amber.withValues(alpha: 0.08)
                       : AppTheme.accentCyan.withValues(alpha: 0.10);
 
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    padding: EdgeInsets.all(layout.scale(12)),
-                    decoration: BoxDecoration(
-                      color: cardBgColor,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: cardBorderColor),
-                    ),
-                    child: Column(
+                  return StaggeredCardReveal(
+                    index: 0,
+                    replayKey: ValueKey(request.id),
+                    child: GlassContainer(
+                      elevationLevel: SwiftElevationLevel.elevated,
+                      glowColor: analysis.isLow ? Colors.amber : AppTheme.accentCyan,
+                      borderRadius: 14,
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: EdgeInsets.all(layout.scale(12)),
+                      backgroundColor: cardBgColor,
+                      borderColor: cardBorderColor,
+                      blur: 10,
+                      child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (sentOfferFare != null) ...[
@@ -3282,6 +3689,27 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                               alignment: WrapAlignment.end,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
+                                RideOfferCountdownBadge(
+                                  ride: request,
+                                  clockOffsetMs: rideProv.clockOffsetMs,
+                                  onExpired: () {
+                                    rideProv.declineIncomingRide(
+                                      request.id,
+                                      fallbackDemoDriverId: driver.userId,
+                                      reason: 'offer_timeout',
+                                    );
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          behavior: SnackBarBehavior.floating,
+                                          content: const Text('Ride request expired'),
+                                          backgroundColor: Colors.orange.shade700,
+                                          duration: const Duration(seconds: 2),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                ),
                                 if (request.riderGender?.toLowerCase() == 'female')
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -3533,9 +3961,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                             foregroundColor: Colors.white,
                                             padding: const EdgeInsets.symmetric(horizontal: 4),
                                           ),
-                                          onPressed: _viewModel.isBiddingBusy
+                                          onPressed: (_viewModel.isBiddingBusy ||
+                                                  _sendingOfferRideIds.contains(request.id))
                                               ? null
-                                              : () => _submitBidWithFeedback(
+                                              : () => _acceptRideAtomicallyWithFeedback(
                                                     rideProv: rideProv,
                                                     driver: driver,
                                                     driverName: authProv.currentUser.fullName,
@@ -3543,7 +3972,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                                     fare: request.offeredFare,
                                                   ),
                                           child: Text(
-                                            'Accept PKR ${request.offeredFare.toInt()}',
+                                            _sendingOfferRideIds.contains(request.id)
+                                                ? 'Accepting...'
+                                                : 'Accept PKR ${request.offeredFare.toInt()}',
                                             style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold),
                                             overflow: TextOverflow.ellipsis,
                                           ),
@@ -3559,14 +3990,19 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                           padding: const EdgeInsets.symmetric(horizontal: 8),
                                           minimumSize: Size.zero,
                                         ),
-                                        onPressed: _viewModel.isBiddingBusy
+                                        onPressed: (_viewModel.isBiddingBusy ||
+                                                (request.offeredFare - 20.0) <
+                                                    math.max(50.0, costFloor))
                                             ? null
                                             : () => _submitBidWithFeedback(
                                                   rideProv: rideProv,
                                                   driver: driver,
                                                   driverName: authProv.currentUser.fullName,
                                                   rideId: request.id,
-                                                  fare: (request.offeredFare - 20.0).clamp(50.0, 50000.0),
+                                                  fare: (request.offeredFare - 20.0).clamp(
+                                                    math.max(50.0, costFloor),
+                                                    50000.0,
+                                                  ),
                                                 ),
                                         child: const Text(
                                           '-Rs 20',
@@ -3591,7 +4027,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                                   driverName: authProv.currentUser.fullName,
                                                   rideId: request.id,
                                                   fare: analysis.isLow
-                                                      ? aiFare.roundToDouble()
+                                                      ? math.max(
+                                                          math.max(50.0, costFloor),
+                                                          aiFare.roundToDouble(),
+                                                        )
                                                       : request.offeredFare + 100.0,
                                                 ),
                                         child: Text(
@@ -3629,11 +4068,37 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                     ),
                                   ],
                                 ),
+                                const SizedBox(height: 6),
+                                SizedBox(
+                                  width: double.infinity,
+                                  height: layout.touchTarget(40),
+                                  child: OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: AppTheme.sunsetCoral,
+                                      side: BorderSide(
+                                        color: AppTheme.sunsetCoral.withValues(alpha: 0.45),
+                                      ),
+                                    ),
+                                    onPressed: _sendingOfferRideIds.contains(request.id)
+                                        ? null
+                                        : () => _declineIncomingRideWithFeedback(
+                                              rideProv: rideProv,
+                                              driver: driver,
+                                              rideId: request.id,
+                                            ),
+                                    icon: const Icon(Icons.close_rounded, size: 16),
+                                    label: const Text(
+                                      'Decline / Cancel',
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                ),
                               ],
                             );
                           },
                         ),
                       ],
+                    ),
                     ),
                   );
                 },
@@ -3711,6 +4176,28 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                       ),
                     ),
                   ),
+                  if (ride.status == RideStatus.requested)
+                    RideOfferCountdownBadge(
+                      ride: ride,
+                      clockOffsetMs: rideProv.clockOffsetMs,
+                      onExpired: () {
+                        rideProv.declineIncomingRide(
+                          ride.id,
+                          fallbackDemoDriverId: driverProv.driverProfile.userId,
+                          reason: 'offer_timeout',
+                        );
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              behavior: SnackBarBehavior.floating,
+                              content: const Text('Ride request expired'),
+                              backgroundColor: Colors.orange.shade700,
+                              duration: const Duration(seconds: 2),
+                            ),
+                          );
+                        }
+                      },
+                    ),
                   if (VehicleTypeX.fromString(ride.vehicleType) == VehicleType.car ||
                       VehicleTypeX.fromString(ride.vehicleType) == VehicleType.sevenSeater) ...[
                     Container(
@@ -4332,9 +4819,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                               foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(horizontal: 4),
                             ),
-                            onPressed: _viewModel.isBiddingBusy
+                            onPressed: (_viewModel.isBiddingBusy ||
+                                    _sendingOfferRideIds.contains(ride.id))
                                 ? null
-                                : () => _submitBidWithFeedback(
+                                : () => _acceptRideAtomicallyWithFeedback(
                                       rideProv: rideProv,
                                       driver: driverProv.driverProfile,
                                       driverName: authProv.currentUser.fullName,
@@ -4342,7 +4830,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                       fare: ride.offeredFare,
                                     ),
                             child: Text(
-                              'Accept PKR ${ride.offeredFare.toInt()}',
+                              _sendingOfferRideIds.contains(ride.id)
+                                  ? 'Accepting...'
+                                  : 'Accept PKR ${ride.offeredFare.toInt()}',
                               style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold),
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -4359,14 +4849,18 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                             padding: const EdgeInsets.symmetric(horizontal: 8),
                             minimumSize: Size.zero,
                           ),
-                          onPressed: _viewModel.isBiddingBusy
+                          onPressed: (_viewModel.isBiddingBusy ||
+                                  (ride.offeredFare - 20.0) < math.max(50.0, costFloor))
                               ? null
                               : () => _submitBidWithFeedback(
                                     rideProv: rideProv,
                                     driver: driverProv.driverProfile,
                                     driverName: authProv.currentUser.fullName,
                                     rideId: ride.id,
-                                    fare: (ride.offeredFare - 20.0).clamp(50.0, 50000.0),
+                                    fare: (ride.offeredFare - 20.0).clamp(
+                                      math.max(50.0, costFloor),
+                                      50000.0,
+                                    ),
                                   ),
                           child: const Text(
                             '-Rs 20',
@@ -4392,7 +4886,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                     driverName: authProv.currentUser.fullName,
                                     rideId: ride.id,
                                     fare: analysis.isLow
-                                        ? aiFare.roundToDouble()
+                                        ? math.max(
+                                            math.max(50.0, costFloor),
+                                            aiFare.roundToDouble(),
+                                          )
                                         : ride.offeredFare + 100.0,
                                   ),
                           child: Text(
@@ -4431,23 +4928,62 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                       ),
                     ],
                   ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    width: double.infinity,
+                    height: layout.touchTarget(40),
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.sunsetCoral,
+                        side: BorderSide(
+                          color: AppTheme.sunsetCoral.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      onPressed: _sendingOfferRideIds.contains(ride.id)
+                          ? null
+                          : () => _declineIncomingRideWithFeedback(
+                                rideProv: rideProv,
+                                driver: driverProv.driverProfile,
+                                rideId: ride.id,
+                              ),
+                      icon: const Icon(Icons.close_rounded, size: 16),
+                      label: const Text(
+                        'Decline / Cancel',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
                 ],
               );
             },
           ),
         ] else if (ride.status == RideStatus.accepted) ...[
           _buildPickupCuePill(ride.pickupNote, layout),
-          Row(
+          () {
+            final locProv = CustomChangeNotifierProvider.maybeOf<LocationProvider>(context);
+            final nearPickup = locProv != null &&
+                (locProv.latitude != 0.0 || locProv.longitude != 0.0) &&
+                isWithinArrivalRadius(
+                  LatLng(locProv.latitude, locProv.longitude),
+                  LatLng(ride.pickup.latitude, ride.pickup.longitude),
+                );
+            return Row(
             children: [
               Expanded(
                 child: SizedBox(
                   height: layout.touchTarget(48),
                   child: ElevatedButton.icon(
-                    icon: const Icon(
+                    style: nearPickup
+                        ? ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.emeraldGreen,
+                            foregroundColor: Colors.white,
+                          )
+                        : null,
+                    icon: Icon(
                       Icons.near_me,
-                      color: AppTheme.primaryNavy,
+                      color: nearPickup ? Colors.white : AppTheme.primaryNavy,
                     ),
-                    label: const Text('Arrived at Pickup'),
+                    label: Text(nearPickup ? 'Arrived at Pickup ✓' : 'Arrived at Pickup'),
                     onPressed: () => _viewModel.signalArrival(rideProv),
                   ),
                 ),
@@ -4529,6 +5065,30 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                 ),
               ),
             ],
+          );
+          }(),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            height: layout.touchTarget(42),
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppTheme.sunsetCoral,
+                side: BorderSide(
+                  color: AppTheme.sunsetCoral.withValues(alpha: 0.45),
+                ),
+              ),
+              onPressed: () => _showCancelActiveRideSheet(
+                rideProv: rideProv,
+                driver: driverProv.driverProfile,
+                rideId: ride.id,
+              ),
+              icon: const Icon(Icons.cancel_outlined, size: 16),
+              label: const Text(
+                'Cancel Ride',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+            ),
           ),
         ] else if (ride.status == RideStatus.driverArrived) ...[
           _buildPickupCuePill(ride.pickupNote, layout),
@@ -4615,6 +5175,29 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                   ],
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            height: layout.touchTarget(42),
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppTheme.sunsetCoral,
+                side: BorderSide(
+                  color: AppTheme.sunsetCoral.withValues(alpha: 0.45),
+                ),
+              ),
+              onPressed: () => _showCancelActiveRideSheet(
+                rideProv: rideProv,
+                driver: driverProv.driverProfile,
+                rideId: ride.id,
+              ),
+              icon: const Icon(Icons.cancel_outlined, size: 16),
+              label: const Text(
+                'Cancel Ride',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
             ),
           ),
         ] else if (ride.status == RideStatus.inProgress &&
@@ -5085,19 +5668,20 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     required AppColors c,
     required bool isDark,
   }) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: isDark
+    return StaggeredCardReveal(
+      index: 1,
+      child: GlassContainer(
+        elevationLevel: SwiftElevationLevel.elevated,
+        glowColor: AppTheme.emeraldGreen,
+        borderRadius: 16,
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        backgroundColor: isDark
             ? AppTheme.accentTeal.withValues(alpha: 0.12)
             : AppTheme.emeraldGreen.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: AppTheme.emeraldGreen.withValues(alpha: 0.35),
-        ),
-      ),
-      child: Row(
+        borderColor: AppTheme.emeraldGreen.withValues(alpha: 0.35),
+        blur: 10,
+        child: Row(
         children: [
           Container(
             padding: const EdgeInsets.all(8),
@@ -5185,6 +5769,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
             },
           ),
         ],
+      ),
       ),
     );
   }

@@ -352,6 +352,18 @@ class RideModel {
   final double? dispatchRadiusKm;
   final String? pickupNote;
 
+  /// Default Time-To-Live (in seconds) for an incoming ride request before auto-discard.
+  static const int defaultTtlSeconds = 180;
+
+  final DateTime? expiresAt;
+  final int ttlSeconds;
+  final List<String> declinedByDrivers;
+  final List<String> viewedByDrivers;
+  final String? discardReason;
+  final DateTime? expiredAt;
+  final String? cancelledBy;
+  final String? cancelReason;
+
   static bool isValidScheduledTime(DateTime scheduledAt, {DateTime? now}) {
     final ref = now ?? DateTime.now();
     final diff = scheduledAt.difference(ref);
@@ -378,6 +390,36 @@ class RideModel {
       (currentStopIndex >= 0 && currentStopIndex < stops.length) ? stops[currentStopIndex] : null;
   List<RideStop> get upcomingStops =>
       currentStopIndex < stops.length ? stops.sublist(currentStopIndex) : const [];
+
+  /// Number of unique captains who have viewed this ride request.
+  int get viewedDriverCount => viewedByDrivers.length;
+
+  /// Effective expiration timestamp (falls back to `createdAt + ttlSeconds` for legacy docs).
+  DateTime get effectiveExpiresAt =>
+      expiresAt ?? createdAt.add(Duration(seconds: ttlSeconds));
+
+  /// Remaining milliseconds before this ride expires, calibrated by [clockOffsetMs].
+  int remainingMs({int clockOffsetMs = 0}) {
+    if (status != RideStatus.requested) return 0;
+    final adjustedNowMs = DateTime.now().millisecondsSinceEpoch + clockOffsetMs;
+    final diff = effectiveExpiresAt.millisecondsSinceEpoch - adjustedNowMs;
+    return diff > 0 ? diff : 0;
+  }
+
+  /// Returns true when the ride has expired according to [clockOffsetMs].
+  bool isExpired({int clockOffsetMs = 0}) {
+    if (status == RideStatus.expired) return true;
+    if (status != RideStatus.requested) return false;
+    final adjustedNowMs = DateTime.now().millisecondsSinceEpoch + clockOffsetMs;
+    return adjustedNowMs >= effectiveExpiresAt.millisecondsSinceEpoch;
+  }
+
+  /// Returns true if a driver client should discard this ride from the incoming offer queue.
+  bool isDiscardedForDriver(String driverId, {int clockOffsetMs = 0}) {
+    if (status != RideStatus.requested) return true;
+    if (driverId.isNotEmpty && declinedByDrivers.contains(driverId)) return true;
+    return isExpired(clockOffsetMs: clockOffsetMs);
+  }
 
   const RideModel({
     required this.id,
@@ -434,6 +476,14 @@ class RideModel {
     this.dispatchTier,
     this.dispatchRadiusKm,
     this.pickupNote,
+    this.expiresAt,
+    this.ttlSeconds = defaultTtlSeconds,
+    this.declinedByDrivers = const [],
+    this.viewedByDrivers = const [],
+    this.discardReason,
+    this.expiredAt,
+    this.cancelledBy,
+    this.cancelReason,
   })  : remainingSeats = remainingSeats ?? (4 - bookedSeats),
         soloMaxFare = soloMaxFare ?? (acceptedFare ?? offeredFare),
         currentEffectiveFare = currentEffectiveFare ?? (soloMaxFare ?? (acceptedFare ?? offeredFare));
@@ -496,6 +546,14 @@ class RideModel {
     int? dispatchTier,
     double? dispatchRadiusKm,
     String? pickupNote,
+    DateTime? expiresAt,
+    int? ttlSeconds,
+    List<String>? declinedByDrivers,
+    List<String>? viewedByDrivers,
+    String? discardReason,
+    DateTime? expiredAt,
+    String? cancelledBy,
+    String? cancelReason,
   }) {
     return RideModel(
       id: id ?? this.id,
@@ -555,6 +613,14 @@ class RideModel {
       dispatchTier: dispatchTier ?? this.dispatchTier,
       dispatchRadiusKm: dispatchRadiusKm ?? this.dispatchRadiusKm,
       pickupNote: pickupNote ?? this.pickupNote,
+      expiresAt: expiresAt ?? this.expiresAt,
+      ttlSeconds: ttlSeconds ?? this.ttlSeconds,
+      declinedByDrivers: declinedByDrivers ?? this.declinedByDrivers,
+      viewedByDrivers: viewedByDrivers ?? this.viewedByDrivers,
+      discardReason: discardReason ?? this.discardReason,
+      expiredAt: expiredAt ?? this.expiredAt,
+      cancelledBy: cancelledBy ?? this.cancelledBy,
+      cancelReason: cancelReason ?? this.cancelReason,
     );
   }
 
@@ -610,6 +676,14 @@ class RideModel {
         'isIntercity': isIntercity,
         if (corridorTag != null) 'corridorTag': corridorTag,
         if (pickupNote != null && pickupNote!.trim().isNotEmpty) 'pickupNote': pickupNote!.trim(),
+        if (expiresAt != null) 'expiresAt': expiresAt!.toIso8601String(),
+        'ttlSeconds': ttlSeconds,
+        if (declinedByDrivers.isNotEmpty) 'declinedByDrivers': declinedByDrivers,
+        if (viewedByDrivers.isNotEmpty) 'viewedByDrivers': viewedByDrivers,
+        if (discardReason != null) 'discardReason': discardReason,
+        if (expiredAt != null) 'expiredAt': expiredAt!.toIso8601String(),
+        if (cancelledBy != null) 'cancelledBy': cancelledBy,
+        if (cancelReason != null) 'cancelReason': cancelReason,
       };
 
   static double _parseDouble(dynamic val, [double fallback = 0.0]) {
@@ -755,6 +829,20 @@ class RideModel {
           : null,
       dispatchRadiusKm: _parseNullableDouble(map['dispatchRadiusKm']),
       pickupNote: map['pickupNote']?.toString(),
+      expiresAt: _parseNullableDateTime(map['expiresAt']),
+      ttlSeconds: _parseInt(map['ttlSeconds'], defaultTtlSeconds),
+      declinedByDrivers: (map['declinedByDrivers'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
+      viewedByDrivers: (map['viewedByDrivers'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
+      discardReason: map['discardReason']?.toString(),
+      expiredAt: _parseNullableDateTime(map['expiredAt']),
+      cancelledBy: map['cancelledBy']?.toString(),
+      cancelReason: map['cancelReason']?.toString(),
     );
   }
 }

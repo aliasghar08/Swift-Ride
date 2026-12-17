@@ -82,6 +82,143 @@ void main() {
         'https://asia-south1-swift-ride-5ab75.cloudfunctions.net/resolveSocialSession',
       );
     });
+
+    test('retries once with refreshed Bearer token on HTTP 401', () async {
+      var callCount = 0;
+      final seenAuthHeaders = <String?>[];
+      final client = CloudFunctionsClient.forTesting(
+        refreshingIdTokenProvider: ({bool forceRefresh = false}) async {
+          return callCount == 0 ? 'stale_token' : 'fresh_token';
+        },
+        appCheckTokenProvider: () async => 'appcheck_tok',
+        transport: (uri, headers, body, timeout) async {
+          callCount++;
+          seenAuthHeaders.add(headers['Authorization']);
+          if (callCount == 1) {
+            return const CloudFunctionsHttpResponse(
+              statusCode: 401,
+              body: '{"error":{"status":"UNAUTHENTICATED","message":"Unauthorized"}}',
+            );
+          }
+          return CloudFunctionsHttpResponse(
+            statusCode: 200,
+            body: jsonEncode({
+              'result': {'success': true, 'status': 'ACCEPTED'},
+            }),
+          );
+        },
+      );
+
+      final res = await client.call<Map<String, dynamic>>(
+        'submitOffer',
+        {'rideId': 'ride_1', 'offeredFare': 250},
+      );
+
+      expect(callCount, 2);
+      expect(seenAuthHeaders, ['Bearer stale_token', 'Bearer fresh_token']);
+      expect(res['status'], 'ACCEPTED');
+    });
+
+    test('does not retry Cloud Run IAM 403 HTML rejection and surfaces permission-denied', () async {
+      int calls = 0;
+      final client = CloudFunctionsClient.forTesting(
+        idTokenProvider: () async => 'valid_jwt',
+        transport: (uri, headers, body, timeout) async {
+          calls++;
+          return const CloudFunctionsHttpResponse(
+            statusCode: 403,
+            body: '<html><head><title>403 Forbidden</title></head><body>Your client does not have permission</body></html>',
+          );
+        },
+      );
+
+      await expectLater(
+        () => client.call<Map<String, dynamic>>('submitOffer', {'rideId': 'r1'}),
+        throwsA(
+          isA<AppFunctionException>()
+              .having((e) => e.code, 'code', 'permission-denied')
+              .having((e) => e.httpStatus, 'httpStatus', 403),
+        ),
+      );
+      expect(calls, 1);
+    });
+
+    test('does not retry Cloud Run gateway 401 non-JSON rejection', () async {
+      int calls = 0;
+      final client = CloudFunctionsClient.forTesting(
+        idTokenProvider: () async => 'valid_jwt',
+        transport: (uri, headers, body, timeout) async {
+          calls++;
+          return const CloudFunctionsHttpResponse(
+            statusCode: 401,
+            body: 'The access token could not be verified.',
+          );
+        },
+      );
+
+      await expectLater(
+        () => client.call<Map<String, dynamic>>('updateDriverLocation', {}),
+        throwsA(
+          isA<AppFunctionException>()
+              .having((e) => e.code, 'code', 'unauthenticated')
+              .having((e) => e.httpStatus, 'httpStatus', 401),
+        ),
+      );
+      expect(calls, 1);
+    });
+
+    test('maps persistent 401 on App-Check-enforced callable to app-check-failed', () async {
+      int calls = 0;
+      final client = CloudFunctionsClient.forTesting(
+        refreshingIdTokenProvider: ({bool forceRefresh = true}) async => 'valid_jwt',
+        appCheckTokenProvider: () async => 'bad_app_check',
+        transport: (uri, headers, body, timeout) async {
+          calls++;
+          return CloudFunctionsHttpResponse(
+            statusCode: 401,
+            body: jsonEncode({
+              'error': {'status': 'UNAUTHENTICATED', 'message': 'Unauthenticated'},
+            }),
+          );
+        },
+      );
+
+      await expectLater(
+        () => client.call<Map<String, dynamic>>('routeOptimizer', {}),
+        throwsA(
+          isA<AppFunctionException>()
+              .having((e) => e.code, 'code', 'app-check-failed')
+              .having((e) => e.httpStatus, 'httpStatus', 401),
+        ),
+      );
+      expect(calls, 2);
+    });
+
+    test('keeps unauthenticated on persistent 401 for non-AppCheck callables', () async {
+      int calls = 0;
+      final client = CloudFunctionsClient.forTesting(
+        refreshingIdTokenProvider: ({bool forceRefresh = true}) async => 'revoked_jwt',
+        transport: (uri, headers, body, timeout) async {
+          calls++;
+          return CloudFunctionsHttpResponse(
+            statusCode: 401,
+            body: jsonEncode({
+              'error': {'status': 'UNAUTHENTICATED', 'message': 'Unauthenticated'},
+            }),
+          );
+        },
+      );
+
+      await expectLater(
+        () => client.call<Map<String, dynamic>>('submitOffer', {}),
+        throwsA(
+          isA<AppFunctionException>()
+              .having((e) => e.code, 'code', 'unauthenticated')
+              .having((e) => e.httpStatus, 'httpStatus', 401),
+        ),
+      );
+      expect(calls, 2);
+    });
   });
 
   group('FirebaseStorageHttpClient Unit Tests', () {

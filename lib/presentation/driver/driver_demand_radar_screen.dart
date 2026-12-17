@@ -257,9 +257,10 @@ class _DriverDemandRadarScreenState extends State<DriverDemandRadarScreen> {
 
     return CollapsibleRouteSheet(
       resetKey: 'hotspot_${hotspot.cellId}',
+      initialExpanded: false,
       horizontalPadding: 16,
-      compactTitle: hotspot.zoneName,
-      compactSubtitle: '$compLabel • ${distKm.toStringAsFixed(1)} km • Est. Net PKR $netFarePkr',
+      compactTitle: 'Hotspot Zone • ${hotspot.zoneName}',
+      compactSubtitle: '$compLabel • ${distKm.toStringAsFixed(1)} km • Est. Net PKR $netFarePkr • Drag up',
       compactAction: ElevatedButton.icon(
         onPressed: () => widget.onNavigateToHotspot(hotspot),
         icon: const Icon(Icons.navigation_rounded, size: 16),

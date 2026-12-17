@@ -25,6 +25,23 @@ import 'services/native/native_storage_service.dart';
 import 'services/push_notification_service.dart';
 import 'ai/ai.dart';
 
+Future<void> _activateAppCheck() async {
+  try {
+    await FirebaseAppCheck.instance
+        .activate(
+          providerAndroid: kDebugMode
+              ? const AndroidDebugProvider()
+              : const AndroidPlayIntegrityProvider(),
+          providerApple: kDebugMode
+              ? const AppleDebugProvider()
+              : const AppleDeviceCheckProvider(),
+        )
+        .timeout(const Duration(seconds: 6));
+  } catch (appCheckError) {
+    debugPrint('[AppCheck] Non-fatal App Check notice: $appCheckError');
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -52,6 +69,7 @@ Future<void> main() async {
         cacheSizeBytes: RuntimeDeviceProfiler.instance.firestoreCacheMaxBytes,
       );
     }
+    unawaited(_activateAppCheck());
   } catch (e) {
     debugPrint('[FirebaseInit] Running in local/test profile: $e');
   }
@@ -84,20 +102,6 @@ Future<void> main() async {
       }
     });
     Future<void>.delayed(const Duration(milliseconds: 4500), () async {
-      try {
-        await FirebaseAppCheck.instance
-            .activate(
-              providerAndroid: kDebugMode
-                  ? const AndroidDebugProvider()
-                  : const AndroidPlayIntegrityProvider(),
-              providerApple: kDebugMode
-                  ? const AppleDebugProvider()
-                  : const AppleDeviceCheckProvider(),
-            )
-            .timeout(const Duration(seconds: 6));
-      } catch (appCheckError) {
-        debugPrint('[AppCheck] Non-fatal App Check notice: $appCheckError');
-      }
       if (kIsWeb || !Platform.isIOS) {
         try {
           await AdService.instance.initialize().timeout(const Duration(seconds: 6));

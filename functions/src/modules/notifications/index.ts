@@ -196,7 +196,6 @@ export async function notifyDriversOfRide(
 ): Promise<number> {
   if (driverIds.length === 0) return 0;
   const emptySeats = Math.max(0, totalSeats - bookedSeats);
-  if (!cargoMeta && emptySeats <= 0) return 0;
 
   const fareRounded = Math.round(offeredFare);
   const vehicleLabel = vehicleType ? vehicleType.toUpperCase() : 'RIDE';

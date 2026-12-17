@@ -95,7 +95,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Johar Town / Emporium'), findsOneWidget);
+      expect(find.textContaining('Johar Town / Emporium'), findsOneWidget);
       expect(find.textContaining('Low Competition'), findsWidgets);
       expect(find.text('Navigate to Position'), findsOneWidget);
 

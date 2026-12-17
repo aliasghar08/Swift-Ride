@@ -84,7 +84,6 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
   double _topHeaderHeight = 0.0;
   double _bottomSheetHeight = 0.0;
   int _lastOfferCount = 0;
-  int _offerExpandNonce = 0;
   String? _lastRiderNavRideKey;
   double _poiCardHeight = 0.0;
   double _pinningBarHeight = 0.0;
@@ -882,6 +881,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
     }
     _fareSheetController.dispose();
     _activeRideSheetController.dispose();
+    _mapController?.dispose();
     _mapController = null;
     _viewModel.dispose();
     super.dispose();
@@ -901,7 +901,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
       builder: (context, _) {
         final currentRide = rideProv.currentRide;
         _ensureDriverPhone(currentRide?.driverId);
-        final driverTelemetry = currentRide?.driverLocation;
+        final driverTelemetry = rideProv.effectiveDriverTelemetry;
 
         if (rideProv.autoNegotiateBanner != null) {
           final bannerText = rideProv.autoNegotiateBanner!;
@@ -959,8 +959,63 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
         const casingWidth = 15;
         const fillWidth = 10;
 
+        final isStage1Approach = currentRide != null &&
+            (currentRide.status == RideStatus.accepted ||
+                currentRide.status == RideStatus.driverArrived) &&
+            driverTelemetry != null &&
+            !driverTelemetry.isStale;
+        final hasPassengerGps =
+            locProv.latitude != 0.0 || locProv.longitude != 0.0;
+        final approachTargetLat = hasPassengerGps
+            ? locProv.latitude
+            : (currentRide?.pickup.latitude ?? 0.0);
+        final approachTargetLng = hasPassengerGps
+            ? locProv.longitude
+            : (currentRide?.pickup.longitude ?? 0.0);
+        final approachPoints = isStage1Approach
+            ? <LatLng>[
+                LatLng(driverTelemetry.latitude, driverTelemetry.longitude),
+                LatLng(approachTargetLat, approachTargetLng),
+              ]
+            : const <LatLng>[];
+        final approachDistanceKm = isStage1Approach
+            ? GeohashUtil.distanceKm(
+                driverTelemetry.latitude,
+                driverTelemetry.longitude,
+                approachTargetLat,
+                approachTargetLng,
+              )
+            : null;
+        final approachDurationMin = approachDistanceKm != null
+            ? ((approachDistanceKm / 30.0) * 60.0).clamp(1.0, 90.0)
+            : null;
+
         final polylines = <Polyline>{
-          if (_viewModel.routeError == null) ...[
+          if (isStage1Approach && approachPoints.length >= 2) ...[
+            Polyline(
+              polylineId: const PolylineId('rider_approach_casing'),
+              points: approachPoints,
+              color: AppTheme.darkNavy,
+              width: casingWidth,
+              jointType: JointType.round,
+              startCap: Cap.roundCap,
+              endCap: Cap.roundCap,
+              geodesic: false,
+              zIndex: 2,
+            ),
+            Polyline(
+              polylineId: const PolylineId('rider_approach_fill'),
+              points: approachPoints,
+              color: AppTheme.emeraldGreen,
+              width: fillWidth,
+              jointType: JointType.round,
+              startCap: Cap.roundCap,
+              endCap: Cap.roundCap,
+              geodesic: false,
+              zIndex: 3,
+            ),
+          ],
+          if (!isStage1Approach && _viewModel.routeError == null) ...[
             if (_viewModel.routes.isNotEmpty) ...[
               for (var i = 0; i < _viewModel.routes.length; i++)
                 if (i != _viewModel.selectedRouteIndex)
@@ -1432,8 +1487,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                 () {
                   final activeRoute = _viewModel.selectedRoute;
                   final isEnRouteToDropoff =
-                      currentRide.status == RideStatus.inProgress ||
-                          currentRide.status == RideStatus.driverArrived;
+                      currentRide.status == RideStatus.inProgress;
                   final targetName = isEnRouteToDropoff
                       ? currentRide.dropoff.address
                       : currentRide.pickup.address;
@@ -1467,8 +1521,12 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                     currentSpeedKmh: driverSpeedKmh,
                     heading: anchorHeading,
                     destinationAddress: targetName,
-                    remainingDistanceKm: activeRoute?.distanceKm ?? 2.5,
-                    remainingDurationMin: activeRoute?.durationMin ?? 6.0,
+                    remainingDistanceKm: (!isEnRouteToDropoff && approachDistanceKm != null)
+                        ? approachDistanceKm
+                        : (activeRoute?.distanceKm ?? 2.5),
+                    remainingDurationMin: (!isEnRouteToDropoff && approachDurationMin != null)
+                        ? approachDurationMin
+                        : (activeRoute?.durationMin ?? 6.0),
                     isMapPanned: _userMovedMap,
                     is3DMode: _is3DNavigationMode,
                     isTrafficLayerActive: _showTraffic,
@@ -1643,9 +1701,55 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                 ),
               ],
 
+              if (currentRide != null &&
+                  currentRide.status == RideStatus.requested)
+                Positioned(
+                  top: _topHeaderHeight > 0 ? _topHeaderHeight + 12 : 96,
+                  left: 16,
+                  right: 16,
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.primaryNavy.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: AppTheme.accentCyan.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.local_offer_rounded,
+                            size: 15,
+                            color: AppTheme.accentCyan,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            rideProv.currentRideOffers.isNotEmpty
+                                ? '${rideProv.currentRideOffers.length} Live Bid(s) • ${currentRide.viewedDriverCount} Viewed • Open Live Bids'
+                                : 'Live Bids Active • ${currentRide.viewedDriverCount} Viewed',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+
               if (!_isPinningOnMap &&
                   !_viewModel.isPinMode &&
-                  (currentRide != null || _viewModel.dropoffLocation != null))
+                  ((currentRide == null && _viewModel.dropoffLocation != null) ||
+                      (currentRide != null &&
+                          currentRide.status != RideStatus.requested)))
                 Positioned(
                   left: 0,
                   right: 0,
@@ -2926,8 +3030,8 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
     final displayedFare =
         _viewModel.selectedEconomics?.riderFare ?? _viewModel.suggestedFare;
     final routeSummary = _viewModel.selectedRoute != null
-        ? '${_viewModel.selectedRoute!.distanceKm.toStringAsFixed(1)} km • ${_viewModel.selectedRoute!.durationMin.toStringAsFixed(0)} min'
-        : (_viewModel.dropoffLocation?.address ?? '');
+        ? '${_viewModel.selectedRoute!.distanceKm.toStringAsFixed(1)} km • ${_viewModel.selectedRoute!.durationMin.toStringAsFixed(0)} min • Drag up for options'
+        : '${_viewModel.dropoffLocation?.address ?? ''} • Drag up for options';
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -2936,7 +3040,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
         RepaintBoundary(
           child: CollapsibleRouteSheet(
             resetKey: 'fare_${_viewModel.dropoffLocation?.address ?? ''}',
-      initialExpanded: true,
+      initialExpanded: false,
       maxWidth: layout.maxCardWidth,
       horizontalPadding: layout.horizontalPadding,
       compactTitle:
@@ -2949,8 +3053,8 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
         style: ElevatedButton.styleFrom(
           backgroundColor: AppTheme.primaryBlue,
           foregroundColor: Colors.white,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          minimumSize: const Size(0, 36),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          minimumSize: const Size(0, 38),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
           ),
@@ -2965,8 +3069,8 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                 ),
               )
             : const Text(
-                'Confirm',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                'Book',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
               ),
       ),
       onHeightChanged: (h) {
@@ -3798,19 +3902,10 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
     required LocationProvider locProv,
   }) {
     final displayFare = ride.acceptedFare ?? ride.offeredFare;
-    final subtitle = ride.status == RideStatus.requested
-        ? 'PIN: ${ride.pin} • ${offers.length} offer(s)'
-        : ride.dropoff.address;
-
     if (ride.status == RideStatus.requested) {
       if (offers.length > _lastOfferCount) {
         _lastOfferCount = offers.length;
         HapticFeedback.selectionClick();
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
-            setState(() => _offerExpandNonce++);
-          }
-        });
       } else if (offers.length < _lastOfferCount) {
         _lastOfferCount = offers.length;
       }
@@ -3818,16 +3913,36 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
       _lastOfferCount = 0;
     }
 
+    final etaMin = _viewModel.selectedRoute != null
+        ? _viewModel.selectedRoute!.durationMin.round()
+        : ride.durationMin.round();
+
+    final String compactTitle;
+    final String subtitle;
+    if (ride.status == RideStatus.requested) {
+      if (offers.isNotEmpty) {
+        final lowestOfferFare =
+            offers.map((o) => o.counterFare).reduce((a, b) => a < b ? a : b);
+        compactTitle =
+            '${offers.length} Driver Offer${offers.length > 1 ? 's' : ''} • From ${CurrencyFormatter.format(lowestOfferFare)}';
+        subtitle = 'Drag up to view & accept';
+      } else {
+        compactTitle = 'Finding Drivers • PIN ${ride.pin}';
+        subtitle = 'Offered ${CurrencyFormatter.format(displayFare)} • Drag up for details';
+      }
+    } else {
+      compactTitle = '${ride.status.displayName} • $etaMin min';
+      subtitle = 'PIN ${ride.pin} • Drag up for details';
+    }
+
     return RepaintBoundary(
       child: CollapsibleRouteSheet(
         resetKey: 'rider_active_${ride.id}_${ride.status.name}',
-      initialExpanded: ride.status == RideStatus.requested || offers.isNotEmpty,
-      expandNonce: _offerExpandNonce,
+      initialExpanded: false,
       dragUpCue: 'Drag up for ride details',
       maxWidth: layout.maxCardWidth,
       horizontalPadding: layout.horizontalPadding,
-      compactTitle:
-          '${ride.status.displayName} • ${CurrencyFormatter.format(displayFare)}',
+      compactTitle: compactTitle,
       compactTitleLiveRegion: true,
       compactTitleSemanticsLabel: 'Trip status: ${ride.status.displayName}',
       compactSubtitle: subtitle,
@@ -4950,7 +5065,9 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
         ),
         const SizedBox(height: 10),
         Row(
-          children: VehicleType.values.map((type) {
+          children: VehicleType.values.asMap().entries.map((entry) {
+            final idx = entry.key;
+            final type = entry.value;
             final isSelected = type == selectedType;
             final fare = fares[type] ?? type.calculateFare(_viewModel.suggestedFare);
 
@@ -4959,35 +5076,38 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                 padding: EdgeInsets.only(
                   right: type == VehicleType.values.last ? 0 : 8,
                 ),
-                child: InkWell(
-                  onTap: () => _viewModel.selectVehicleType(type),
-                  borderRadius: BorderRadius.circular(16),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? AppTheme.primaryBlue.withValues(alpha: 0.12)
-                          : c.surfaceRaised,
+                child: StaggeredCardReveal(
+                  index: idx,
+                  child: TactilePressScale(
+                    child: InkWell(
+                      onTap: () => _viewModel.selectVehicleType(type),
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: isSelected
-                            ? AppTheme.primaryBlue
-                            : Colors.grey.withValues(alpha: 0.25),
-                        width: isSelected ? 2.0 : 1.0,
-                      ),
-                      boxShadow: isSelected
-                          ? [
-                              BoxShadow(
-                                color: AppTheme.primaryBlue.withValues(alpha: 0.22),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ]
-                          : null,
-                    ),
-                    child: Column(
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? AppTheme.primaryBlue.withValues(alpha: 0.12)
+                              : c.surfaceRaised,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: isSelected
+                                ? AppTheme.primaryBlue
+                                : Colors.grey.withValues(alpha: 0.25),
+                            width: isSelected ? 2.0 : 1.0,
+                          ),
+                          boxShadow: isSelected
+                              ? [
+                                  BoxShadow(
+                                    color: AppTheme.primaryBlue.withValues(alpha: 0.22),
+                                    blurRadius: 10,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ]
+                              : null,
+                        ),
+                        child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Stack(
@@ -5091,6 +5211,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                                 color: isSelected
                                     ? Colors.white
                                     : c.textPrimary,
+                                fontFeatures: const [FontFeature.tabularFigures()],
                               ),
                             ),
                           ),
@@ -5099,6 +5220,8 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                     ),
                   ),
                 ),
+              ),
+              ),
               ),
             );
           }).toList(),

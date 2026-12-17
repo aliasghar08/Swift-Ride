@@ -116,9 +116,6 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
     if (widget.resetKey != oldWidget.resetKey) {
       _isDragging = false;
       _controller.value = _defaultExpanded ? 1.0 : 0.0;
-    } else if (widget.expandNonce != oldWidget.expandNonce) {
-      _isDragging = false;
-      _controller.forward();
     }
   }
 
@@ -232,170 +229,100 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            // Centered drag pill (40x4dp)
+                            // Centered drag pill (36x4dp)
                             Center(
                               child: Container(
-                                width: 40,
+                                width: 36,
                                 height: 4,
                                 decoration: BoxDecoration(
                                   color: isDark
-                                      ? Colors.white.withValues(alpha: 0.28)
-                                      : Colors.black.withValues(alpha: 0.22),
+                                      ? Colors.white.withValues(alpha: 0.24)
+                                      : Colors.black.withValues(alpha: 0.24),
                                   borderRadius: BorderRadius.circular(2),
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 5),
-                            // Up/down chevron + explicit instruction cue
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  isExpandedVisual
-                                      ? Icons.keyboard_arrow_down_rounded
-                                      : Icons.keyboard_arrow_up_rounded,
-                                  size: 16,
-                                  color: AppTheme.accentCyan,
-                                ),
-                                const SizedBox(width: 4),
-                                Flexible(
-                                  child: Text(
-                                    isExpandedVisual
-                                        ? 'Drag down to collapse'
-                                        : widget.dragUpCue,
+                            const SizedBox(height: 6),
+                            if (isExpandedVisual)
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    size: 18,
+                                    color: AppTheme.accentCyan,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Drag down to collapse',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       color: c.textMuted,
-                                      fontSize: 11,
+                                      fontSize: 11.5,
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                                ),
-                              ],
-                            ),
-                            if (collapsedOpacity > 0.01)
-                              ClipRect(
-                                child: Align(
-                                  alignment: Alignment.topCenter,
-                                  heightFactor: (1.0 - t).clamp(0.0, 1.0),
-                                  child: collapsedOpacity >= 0.99
-                                      ? Padding(
-                                          padding: const EdgeInsets.only(top: 6),
-                                          child: Row(
-                                            children: [
-                                              Expanded(
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  children: [
-                                                    Semantics(
-                                                      liveRegion: widget
-                                                          .compactTitleLiveRegion,
-                                                      label: widget
-                                                          .compactTitleSemanticsLabel,
-                                                      child: Text(
-                                                        widget.compactTitle,
-                                                        maxLines: 1,
-                                                        overflow:
-                                                            TextOverflow.ellipsis,
-                                                        style: TextStyle(
-                                                          color: c.textPrimary,
-                                                          fontWeight:
-                                                              FontWeight.w800,
-                                                          fontSize: 13.5,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                    if (widget.compactSubtitle !=
-                                                            null &&
-                                                        widget.compactSubtitle!
-                                                            .isNotEmpty) ...[
-                                                      const SizedBox(height: 1),
-                                                      Text(
-                                                        widget.compactSubtitle!,
-                                                        maxLines: 1,
-                                                        overflow:
-                                                            TextOverflow.ellipsis,
-                                                        style: TextStyle(
-                                                          color: c.textMuted,
-                                                          fontSize: 11,
-                                                          fontWeight:
-                                                              FontWeight.w500,
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ],
-                                                ),
+                                ],
+                              )
+                            else
+                              Opacity(
+                                opacity: collapsedOpacity,
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Semantics(
+                                            liveRegion:
+                                                widget.compactTitleLiveRegion,
+                                            label: widget
+                                                .compactTitleSemanticsLabel,
+                                            child: Text(
+                                              widget.compactTitle,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: c.textPrimary,
+                                                fontWeight: FontWeight.w800,
+                                                fontSize: 14.5,
                                               ),
-                                              if (widget.compactAction != null) ...[
-                                                const SizedBox(width: 10),
-                                                widget.compactAction!,
-                                              ],
-                                            ],
-                                          ),
-                                        )
-                                      : Opacity(
-                                          opacity: collapsedOpacity,
-                                          child: Padding(
-                                            padding: const EdgeInsets.only(top: 6),
-                                            child: Row(
-                                              children: [
-                                                Expanded(
-                                                  child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment.start,
-                                                    mainAxisSize: MainAxisSize.min,
-                                                    children: [
-                                                      Semantics(
-                                                        liveRegion: widget
-                                                            .compactTitleLiveRegion,
-                                                        label: widget
-                                                            .compactTitleSemanticsLabel,
-                                                        child: Text(
-                                                          widget.compactTitle,
-                                                          maxLines: 1,
-                                                          overflow:
-                                                              TextOverflow.ellipsis,
-                                                          style: TextStyle(
-                                                            color: c.textPrimary,
-                                                            fontWeight:
-                                                                FontWeight.w800,
-                                                            fontSize: 13.5,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                      if (widget.compactSubtitle !=
-                                                              null &&
-                                                          widget.compactSubtitle!
-                                                              .isNotEmpty) ...[
-                                                        const SizedBox(height: 1),
-                                                        Text(
-                                                          widget.compactSubtitle!,
-                                                          maxLines: 1,
-                                                          overflow:
-                                                              TextOverflow.ellipsis,
-                                                          style: TextStyle(
-                                                            color: c.textMuted,
-                                                            fontSize: 11,
-                                                            fontWeight:
-                                                                FontWeight.w500,
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ],
-                                                  ),
-                                                ),
-                                                if (widget.compactAction != null) ...[
-                                                  const SizedBox(width: 10),
-                                                  widget.compactAction!,
-                                                ],
-                                              ],
                                             ),
                                           ),
-                                        ),
+                                          if (widget.compactSubtitle != null &&
+                                              widget.compactSubtitle!
+                                                  .isNotEmpty) ...[
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              widget.compactSubtitle!,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: c.textMuted,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    const Icon(
+                                      Icons.keyboard_arrow_up_rounded,
+                                      size: 20,
+                                      color: AppTheme.accentCyan,
+                                    ),
+                                    if (widget.compactAction != null) ...[
+                                      const SizedBox(width: 8),
+                                      widget.compactAction!,
+                                    ],
+                                  ],
                                 ),
                               ),
                           ],

@@ -44,6 +44,21 @@ class SocialSessionResult {
 /// Production-ready Firebase Phone Authentication service.
 /// Supports OTP verification, auto-retrieval, resend token management,
 /// and graceful fallback for uninitialized Firebase environments (e.g. unit/widget tests).
+/// Typed exception thrown when an authenticated Firebase session is required
+/// (e.g., split-brain stale local profile with no live FirebaseAuth user).
+class AuthSessionRequiredException implements Exception {
+  final String message;
+  final String? expectedUid;
+
+  const AuthSessionRequiredException(
+    this.message, {
+    this.expectedUid,
+  });
+
+  @override
+  String toString() => message;
+}
+
 class AuthService {
   /// User-facing SMS failure message. Only mentions Apple sign-in on Apple
   /// platforms, since Sign in with Apple is not offered on Android.
@@ -97,62 +112,100 @@ class AuthService {
     return user != null && !user.isAnonymous;
   }
 
+  /// Ensures a live, non-anonymous Firebase Auth user is hydrated and its ID
+  /// token is force-refreshed before protected operations.
+  ///
+  /// Throws [AuthSessionRequiredException] if no active session exists after
+  /// awaiting `authStateChanges()` for up to 4 seconds, invoking [onRequiresReauth]
+  /// when a stale [expectedUid] was cached locally.
+  static Future<User> ensureAuthenticatedUser({
+    String? phoneNumber,
+    String? expectedUid,
+    String actionLabel = 'continue',
+    void Function(bool)? onRequiresReauth,
+    FirebaseAuth? authOverride,
+  }) async {
+    if (authOverride == null && Firebase.apps.isEmpty) {
+      throw AuthSessionRequiredException(
+        'Sign in required to $actionLabel.',
+        expectedUid: expectedUid,
+      );
+    }
+    final auth = authOverride ?? FirebaseAuth.instance;
+    var user = auth.currentUser;
+    if (user == null) {
+      try {
+        user = await auth
+            .authStateChanges()
+            .firstWhere((u) => u != null)
+            .timeout(
+              const Duration(seconds: 4),
+              onTimeout: () => auth.currentUser,
+            );
+      } catch (_) {
+        user = auth.currentUser;
+      }
+    }
+
+    if (user == null) {
+      if (expectedUid != null && expectedUid.isNotEmpty) {
+        debugPrint(
+          '[AuthService] No active FirebaseAuth session for cached uid=$expectedUid',
+        );
+        onRequiresReauth?.call(true);
+      }
+      throw AuthSessionRequiredException(
+        'Sign in required to $actionLabel.',
+        expectedUid: expectedUid,
+      );
+    }
+
+    try {
+      await user.getIdToken(true);
+    } catch (tokenErr) {
+      debugPrint(
+        '[AuthService] Force token refresh failed, checking cached token: $tokenErr',
+      );
+      try {
+        final cachedToken = await user.getIdToken(false);
+        if (cachedToken == null || cachedToken.isEmpty) {
+          onRequiresReauth?.call(true);
+          throw AuthSessionRequiredException(
+            'Sign in required to $actionLabel.',
+            expectedUid: expectedUid,
+          );
+        }
+      } on AuthSessionRequiredException {
+        rethrow;
+      } catch (_) {
+        onRequiresReauth?.call(true);
+        throw AuthSessionRequiredException(
+          'Sign in required to $actionLabel.',
+          expectedUid: expectedUid,
+        );
+      }
+    }
+
+    onRequiresReauth?.call(false);
+    return user;
+  }
+
   /// Ensures a live Firebase Auth user is hydrated and its ID token is force-refreshed
   /// before sensitive cloud operations (e.g. KYC Storage upload / `verifyDriverDocument`).
-  ///
-  /// 1. Awaits `authStateChanges().firstWhere((u) => u != null)` (up to 4s) if
-  ///    `currentUser` is momentarily null during cold-start session restoration.
-  /// 2. Logs a diagnostic if still null despite a cached [expectedUid].
-  /// 3. Force-refreshes the ID token (`getIdToken(true)`), falling back to a cached
-  ///    non-expired token on transient network errors.
   static Future<User?> ensureFirebaseUserForUpload({
     String? phoneNumber,
     String? expectedUid,
     @visibleForTesting FirebaseAuth? authOverride,
   }) async {
     try {
-      if (authOverride == null && Firebase.apps.isEmpty) return null;
-      final auth = authOverride ?? FirebaseAuth.instance;
-      var user = auth.currentUser;
-      if (user == null) {
-        try {
-          user = await auth
-              .authStateChanges()
-              .firstWhere((u) => u != null)
-              .timeout(
-                const Duration(seconds: 4),
-                onTimeout: () => auth.currentUser,
-              );
-        } catch (_) {
-          user = auth.currentUser;
-        }
-      }
-
-      if (user == null) {
-        if (expectedUid != null && expectedUid.isNotEmpty) {
-          debugPrint(
-            '[AuthService] No active FirebaseAuth session for cached uid=$expectedUid',
-          );
-        }
-        return null;
-      }
-
-      try {
-        await user.getIdToken(true);
-      } catch (tokenErr) {
-        debugPrint(
-          '[AuthService] Force token refresh failed, checking cached token: $tokenErr',
-        );
-        try {
-          final cachedToken = await user.getIdToken(false);
-          if (cachedToken == null || cachedToken.isEmpty) {
-            return null;
-          }
-        } catch (_) {
-          return null;
-        }
-      }
-      return user;
+      return await ensureAuthenticatedUser(
+        phoneNumber: phoneNumber,
+        expectedUid: expectedUid,
+        actionLabel: 'upload documents',
+        authOverride: authOverride,
+      );
+    } on AuthSessionRequiredException {
+      return null;
     } catch (_) {
       return null;
     }
@@ -368,7 +421,14 @@ class AuthService {
       await _storage.setString(keyLastVerifiedPhone, phone);
 
       if (Firebase.apps.isNotEmpty && auth?.currentUser != null) {
-        await auth!.currentUser!.getIdToken(true);
+        final verifiedPhone = auth!.currentUser!.phoneNumber;
+        if (verifiedPhone == null || verifiedPhone.isEmpty) {
+          debugPrint(
+            '[AuthService] Skipping registerTrustedDevice: active Firebase session lacks phone_number claim.',
+          );
+          return;
+        }
+        await auth.currentUser!.getIdToken(true);
         final res = await CloudFunctionsClient.instance.call<JsonMap>(
           'registerTrustedDevice',
           {
@@ -574,6 +634,9 @@ class AuthService {
     final auth = _auth;
 
     if (auth == null) {
+      if (Firebase.apps.isNotEmpty) {
+        throw StateError('FirebaseAuth is unavailable while Firebase is initialized.');
+      }
       debugPrint(
         '[AuthService] Firebase uninitialized: Simulating Google sign-in',
       );
@@ -756,6 +819,9 @@ class AuthService {
     final auth = _auth;
 
     if (auth == null) {
+      if (Firebase.apps.isNotEmpty) {
+        throw StateError('FirebaseAuth is unavailable while Firebase is initialized.');
+      }
       debugPrint(
         '[AuthService] Firebase uninitialized: Simulating Apple sign-in',
       );

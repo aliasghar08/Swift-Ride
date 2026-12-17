@@ -18,9 +18,9 @@ import '../services/push_notification_service.dart';
 class AuthProvider extends ChangeNotifier {
   static const String _cachedProfileKey = 'cached_user_profile';
 
-  final NativeStorageService _storage = NativeStorageService();
-  final AuthService _authService = AuthService();
-  final FirestoreUserService _firestoreUserService = FirestoreUserService();
+  final NativeStorageService _storage;
+  final AuthService _authService;
+  final FirestoreUserService _firestoreUserService;
 
   AppUser _currentUser;
   UserRole _activeRole;
@@ -40,8 +40,14 @@ class AuthProvider extends ChangeNotifier {
   AuthProvider({
     AppUser? initialUser,
     UserRole initialRole = UserRole.passenger,
+    AuthService? authService,
+    FirestoreUserService? userService,
+    NativeStorageService? storage,
   }) : _currentUser = initialUser ?? AppUser.guest(),
-       _activeRole = initialRole {
+       _activeRole = initialRole,
+       _authService = authService ?? AuthService(),
+       _firestoreUserService = userService ?? FirestoreUserService(),
+       _storage = storage ?? NativeStorageService() {
     _loadPersistedRole();
     _initAuthListener();
   }
@@ -71,6 +77,12 @@ class AuthProvider extends ChangeNotifier {
   bool get needsPhoneVerification => _needsPhoneVerification;
   bool _requiresReauth = false;
   bool get requiresReauth => _requiresReauth;
+  bool _hasSeenFirebaseUser = false;
+  Timer? _coldStartNullTimer;
+  @visibleForTesting
+  Duration coldStartNullGrace = const Duration(seconds: 4);
+  @visibleForTesting
+  bool enableColdStartDebounceInTests = false;
   String? get verificationMaskedPhone => _verificationMaskedPhone;
   String? get verificationTargetUid => _verificationTargetUid;
 
@@ -107,7 +119,14 @@ class AuthProvider extends ChangeNotifier {
             (restored.id.isNotEmpty && !restored.id.startsWith('guest'))) {
           _currentUser = restored;
           _activeRole = restored.role;
-          unawaited(_firestoreUserService.saveUser(restored));
+          final activeFbUser = Firebase.apps.isNotEmpty
+              ? FirebaseAuth.instance.currentUser
+              : null;
+          if (activeFbUser != null &&
+              !activeFbUser.isAnonymous &&
+              activeFbUser.uid == restored.id) {
+            unawaited(_firestoreUserService.saveUser(restored));
+          }
           notifyListeners();
         }
       }
@@ -141,6 +160,10 @@ class AuthProvider extends ChangeNotifier {
   void _initAuthListener() {
     _authSubscription = _authService.authStateChanges.listen((user) async {
       if (user != null && !user.isAnonymous) {
+        _hasSeenFirebaseUser = true;
+        _coldStartNullTimer?.cancel();
+        _coldStartNullTimer = null;
+        _requiresReauth = false;
         try {
           final profile = await _firestoreUserService.getUser(user.uid);
           if (profile != null &&
@@ -183,6 +206,36 @@ class AuthProvider extends ChangeNotifier {
           debugPrint(
             '[AuthProvider] Error loading user profile on auth change: $e',
           );
+        }
+      } else {
+        final hasCachedProfile = _currentUser.phone.isNotEmpty ||
+            (_currentUser.id.isNotEmpty && !_currentUser.id.startsWith('guest'));
+        if (!hasCachedProfile) return;
+
+        if (_hasSeenFirebaseUser) {
+          _coldStartNullTimer?.cancel();
+          _coldStartNullTimer = null;
+          if (!_requiresReauth) {
+            debugPrint(
+              '[AUTH_DIAG] STALE_CACHE_NO_SESSION reason=session_lost cachedUid=${_currentUser.id}',
+            );
+            _requiresReauth = true;
+            notifyListeners();
+          }
+        } else if (Firebase.apps.isNotEmpty || enableColdStartDebounceInTests) {
+          _coldStartNullTimer ??= Timer(coldStartNullGrace, () {
+            _coldStartNullTimer = null;
+            final stillNoUser = Firebase.apps.isEmpty
+                ? _authService.currentFirebaseUser == null
+                : FirebaseAuth.instance.currentUser == null;
+            if (stillNoUser && !_requiresReauth) {
+              debugPrint(
+                '[AUTH_DIAG] STALE_CACHE_NO_SESSION reason=cold_start_timeout cachedUid=${_currentUser.id}',
+              );
+              _requiresReauth = true;
+              notifyListeners();
+            }
+          });
         }
       }
     });
@@ -329,11 +382,19 @@ class AuthProvider extends ChangeNotifier {
 
       // Resolve valid UID from credential, active session, or phone identity (tests only)
       final cleanDigits = phoneNumber.replaceAll(RegExp(r'[^0-9]'), '');
-      final fallbackUid = cleanDigits.isNotEmpty
-          ? 'user_$cleanDigits'
-          : 'user_${DateTime.now().millisecondsSinceEpoch}';
+      final fallbackUid = Firebase.apps.isEmpty
+          ? (cleanDigits.isNotEmpty
+              ? 'user_$cleanDigits'
+              : 'user_${DateTime.now().millisecondsSinceEpoch}')
+          : '';
 
       final uid = signedInUser?.uid ?? fallbackUid;
+      if (uid.isEmpty) {
+        throw FirebaseAuthException(
+          code: 'unauthenticated',
+          message: 'Verification did not create an active Firebase session. Please request a new OTP.',
+        );
+      }
 
       final resolvedRole = role ?? _activeRole;
       final resolvedEmail = (email != null && email.trim().isNotEmpty)
@@ -779,7 +840,9 @@ class AuthProvider extends ChangeNotifier {
     _currentUser = _currentUser.copyWith(
       id: _currentUser.id.isNotEmpty
           ? _currentUser.id
-          : 'user_${nextPhone.replaceAll(RegExp(r'\D'), '')}',
+          : (Firebase.apps.isEmpty
+              ? 'user_${nextPhone.replaceAll(RegExp(r'\D'), '')}'
+              : (FirebaseAuth.instance.currentUser?.uid ?? '')),
       fullName: nextName,
       phone: nextPhone,
       email: nextEmail,
@@ -814,6 +877,7 @@ class AuthProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _coldStartNullTimer?.cancel();
     _authSubscription?.cancel();
     super.dispose();
   }

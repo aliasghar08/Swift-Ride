@@ -2,6 +2,14 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/material.dart';
 import 'theme_provider.dart';
 
+/// Four-level elevation hierarchy for SwiftRide surfaces.
+enum SwiftElevationLevel {
+  flat,
+  card,
+  elevated,
+  modal,
+}
+
 /// Spacing scale on a 4pt baseline.
 ///
 /// Screens previously used bare literals (`16`, `13`, `18`) inconsistently.

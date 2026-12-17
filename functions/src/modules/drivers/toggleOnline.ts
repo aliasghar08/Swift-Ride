@@ -19,47 +19,72 @@ const ToggleOnlineSchema = z.object({
     .optional(),
 });
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 export const toggleOnline = onCall(
-  { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
+  {
+    region: APP_CONSTANTS.REGION,
+    enforceAppCheck: false,
+    timeoutSeconds: 60,
+    memory: '512MiB',
+  },
   async (request) => {
     const caller = await assertAuthenticated(request);
     const data = validateInput(ToggleOnlineSchema, request.data);
 
+    const userRef = db.collection(APP_CONSTANTS.COLLECTIONS.USERS).doc(caller.uid);
+    const driverRef = db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).doc(caller.uid);
+    const [userDoc, driverDoc] = await Promise.all([userRef.get(), driverRef.get()]);
+
     // 1. Permanently promote to dual-role ('both') + hasBeenOnlineAsDriver: true
     //    without ever downgrading existing 'both' or 'admin' accounts.
-    const userRef = db.collection(APP_CONSTANTS.COLLECTIONS.USERS).doc(caller.uid);
-    const userDoc = await userRef.get();
     if (!userDoc.exists) {
-      await userRef.set({
-        phone: request.auth?.token?.phone_number || '',
-        fullName: 'SwiftRide Driver',
-        role: 'both',
-        hasBeenOnlineAsDriver: true,
-        rating: 5.0,
-        totalRides: 0,
-        fcmTokens: [],
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-      await auth.setCustomUserClaims(caller.uid, { role: 'both', hasBeenOnlineAsDriver: true }).catch(() => {});
+      await Promise.allSettled([
+        userRef.set({
+          phone: request.auth?.token?.phone_number || '',
+          fullName: 'SwiftRide Driver',
+          role: 'both',
+          hasBeenOnlineAsDriver: true,
+          rating: 5.0,
+          totalRides: 0,
+          fcmTokens: [],
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        }),
+        auth.setCustomUserClaims(caller.uid, { role: 'both', hasBeenOnlineAsDriver: true }),
+      ]);
     } else {
       const existingRole = userDoc.data()?.role;
       const nextRole = existingRole === 'admin' ? 'admin' : 'both';
       if (existingRole !== nextRole || userDoc.data()?.hasBeenOnlineAsDriver !== true) {
-        await userRef.update({
-          role: nextRole,
-          hasBeenOnlineAsDriver: true,
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-        if (existingRole !== 'admin') {
-          await auth.setCustomUserClaims(caller.uid, { role: 'both', hasBeenOnlineAsDriver: true }).catch(() => {});
-        }
+        await Promise.allSettled([
+          userRef.update({
+            role: nextRole,
+            hasBeenOnlineAsDriver: true,
+            updatedAt: FieldValue.serverTimestamp(),
+          }),
+          existingRole !== 'admin'
+            ? auth.setCustomUserClaims(caller.uid, { role: 'both', hasBeenOnlineAsDriver: true })
+            : Promise.resolve(),
+        ]);
       }
     }
 
     // 2. Ensure driver profile exists, has registered vehicle details, and is verified
-    const driverRef = db.collection(APP_CONSTANTS.COLLECTIONS.DRIVERS).doc(caller.uid);
-    const driverDoc = await driverRef.get();
 
     if (!driverDoc.exists) {
       if (data.isOnline) {
@@ -189,7 +214,7 @@ export const toggleOnline = onCall(
       }
     }
 
-    await driverRef.update({
+    const firestoreUpdate = driverRef.update({
       isOnline: data.isOnline,
       ...(data.isOnline && !driverData?.firstOnlineAt ? { firstOnlineAt: FieldValue.serverTimestamp() } : {}),
       ...(data.femalePassengersOnly !== undefined ? { femalePassengersOnly: data.femalePassengersOnly } : {}),
@@ -204,18 +229,30 @@ export const toggleOnline = onCall(
       updatedAt: FieldValue.serverTimestamp(),
     });
 
-    // 3. Update RTDB live driver locations
-    if (data.isOnline && data.currentLocation) {
-      await rtdb.ref(`${APP_CONSTANTS.RTDB_NODES.DRIVER_LOCATIONS}/${caller.uid}`).set({
-        lat: data.currentLocation.lat,
-        lng: data.currentLocation.lng,
-        heading: 0,
-        speed: 0,
-        isOnline: true,
-        timestamp: Date.now(),
-      });
-    } else {
-      await rtdb.ref(`${APP_CONSTANTS.RTDB_NODES.DRIVER_LOCATIONS}/${caller.uid}/isOnline`).set(false);
+    // 3. Update RTDB live driver locations (bounded timeout so RTDB blips never stall Firestore)
+    const rtdbUpdate = (
+      data.isOnline && data.currentLocation
+        ? rtdb.ref(`${APP_CONSTANTS.RTDB_NODES.DRIVER_LOCATIONS}/${caller.uid}`).set({
+            lat: data.currentLocation.lat,
+            lng: data.currentLocation.lng,
+            heading: 0,
+            speed: 0,
+            isOnline: true,
+            timestamp: Date.now(),
+          })
+        : rtdb.ref(`${APP_CONSTANTS.RTDB_NODES.DRIVER_LOCATIONS}/${caller.uid}/isOnline`).set(false)
+    );
+
+    const [fsRes, rtdbRes] = await Promise.allSettled([
+      firestoreUpdate,
+      withTimeout(rtdbUpdate, 4000, 'RTDB driver_locations update'),
+    ]);
+
+    if (fsRes.status === 'rejected') {
+      throw fsRes.reason;
+    }
+    if (rtdbRes.status === 'rejected') {
+      console.warn('[toggleOnline] Non-fatal RTDB sync warning:', rtdbRes.reason);
     }
 
     return {

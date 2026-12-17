@@ -77,10 +77,17 @@ export const persistLocations = onSchedule(
   {
     schedule: 'every 1 minutes',
     region: APP_CONSTANTS.REGION,
+    timeoutSeconds: 60,
+    memory: '512MiB',
   },
   async () => {
     try {
-      const snapshot = await rtdb.ref(APP_CONSTANTS.RTDB_NODES.DRIVER_LOCATIONS).get();
+      const snapshot = await Promise.race([
+        rtdb.ref(APP_CONSTANTS.RTDB_NODES.DRIVER_LOCATIONS).get(),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('RTDB driver_locations read timed out after 8000ms')), 8000)
+        ),
+      ]);
       if (!snapshot.exists()) return;
 
       const locations = snapshot.val();

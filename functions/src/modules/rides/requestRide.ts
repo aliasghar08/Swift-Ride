@@ -1,5 +1,5 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { randomBytes } from 'crypto';
 import { db, rtdb } from '../../config/firebase';
 import { APP_CONSTANTS, calculateSuggestedFare } from '../../config/constants';
@@ -56,7 +56,7 @@ const RequestRideSchema = z.object({
 });
 
 export const requestRide = onCall(
-  { region: APP_CONSTANTS.REGION, enforceAppCheck: true },
+  { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
   async (request) => {
     const caller = await assertAuthenticated(request);
     const data = validateInput(RequestRideSchema, request.data);
@@ -200,7 +200,11 @@ export const requestRide = onCall(
         : {}),
       ...(normalizedStops.length > 0
         ? { stops: normalizedStops, currentStopIndex: 0, isShared: false }
-        : {}),
+        : { isShared: false }),
+      ttlSeconds: 180,
+      expiresAt: Timestamp.fromMillis(Date.now() + 180 * 1000),
+      declinedByDrivers: [],
+      viewedByDrivers: [],
       createdAt: FieldValue.serverTimestamp(),
       completedAt: null,
     };

@@ -59,6 +59,7 @@ class DefaultFirebaseOptions {
     messagingSenderId: '113634488038',
     projectId: 'swift-ride-5ab75',
     authDomain: 'swift-ride-5ab75.firebaseapp.com',
+    databaseURL: 'https://swift-ride-5ab75-default-rtdb.asia-southeast1.firebasedatabase.app',
     storageBucket: 'swift-ride-5ab75.firebasestorage.app',
   );
 

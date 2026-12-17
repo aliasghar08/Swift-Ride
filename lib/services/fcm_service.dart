@@ -83,7 +83,9 @@ class FcmService {
     final isSos = type == 'SOS';
     final isRideRequest = type == 'NEW_RIDE_REQUEST' || type == 'RIDE_REQUEST';
 
-    if (isRideRequest || type == 'AVAILABLE_RIDE' || type == 'NEW_RIDE') {
+    final isSharedOffer = message.data['isShared']?.toString() == 'true' ||
+        message.data['isPool']?.toString() == 'true';
+    if (isSharedOffer && (isRideRequest || type == 'AVAILABLE_RIDE' || type == 'NEW_RIDE')) {
       final emptySeatsVal = message.data['emptySeats'];
       final bookedSeatsVal = message.data['bookedSeats'];
       final totalSeatsVal = message.data['totalSeats'];

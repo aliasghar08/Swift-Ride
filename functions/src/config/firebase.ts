@@ -1,14 +1,32 @@
 import * as admin from 'firebase-admin';
 import Stripe from 'stripe';
 
-if (!process.env.FIREBASE_CONFIG && !process.env.FIREBASE_DATABASE_URL) {
-  process.env.FIREBASE_DATABASE_URL = 'https://swiftride-default-rtdb.firebaseio.com';
+const DEFAULT_RTDB_URL = 'https://swift-ride-5ab75-default-rtdb.asia-southeast1.firebasedatabase.app';
+
+function resolveDatabaseUrl(): string {
+  if (process.env.FIREBASE_DATABASE_URL) {
+    return process.env.FIREBASE_DATABASE_URL;
+  }
+  if (process.env.FIREBASE_CONFIG) {
+    try {
+      const parsed = JSON.parse(process.env.FIREBASE_CONFIG) as { databaseURL?: string };
+      if (parsed.databaseURL) return parsed.databaseURL;
+    } catch {
+      // Ignore malformed FIREBASE_CONFIG and fall back to project RTDB URL.
+    }
+  }
+  return DEFAULT_RTDB_URL;
+}
+
+const resolvedDatabaseUrl = resolveDatabaseUrl();
+if (!process.env.FIREBASE_DATABASE_URL) {
+  process.env.FIREBASE_DATABASE_URL = resolvedDatabaseUrl;
 }
 
 if (!admin.apps.length) {
   admin.initializeApp({
-    projectId: process.env.GCLOUD_PROJECT || 'swiftride-production',
-    databaseURL: process.env.FIREBASE_DATABASE_URL || 'https://swiftride-default-rtdb.firebaseio.com',
+    projectId: process.env.GCLOUD_PROJECT || 'swift-ride-5ab75',
+    databaseURL: resolvedDatabaseUrl,
   });
 }
 

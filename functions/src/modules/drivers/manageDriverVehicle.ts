@@ -113,7 +113,7 @@ async function assertNoActiveRide(driverId: string): Promise<void> {
 }
 
 export const manageDriverVehicle = onCall(
-  { region: APP_CONSTANTS.REGION, enforceAppCheck: true },
+  { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
   async (request) => {
     const caller = await assertRole(request, ['driver', 'both', 'admin']);
     const data = validateInput(ManageDriverVehicleSchema, request.data);

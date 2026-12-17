@@ -524,6 +524,8 @@ class DriverViewModel extends ChangeNotifier {
     return false;
   }
 
+  final Set<String> _autoAcceptingInFlight = <String>{};
+
   /// Automatically evaluates open requests and submits driver bids for any qualifying ride.
   Future<void> evaluateIncomingRidesForAutoAccept({
     required List<RideModel> requests,
@@ -531,49 +533,58 @@ class DriverViewModel extends ChangeNotifier {
     required DriverProfile? driver,
     required String driverName,
   }) async {
-    if (_autoAcceptMode == AutoAcceptMode.off || driver == null) return;
+    if (_autoAcceptMode == AutoAcceptMode.off || driver == null || _isBiddingBusy) return;
 
     for (final req in requests) {
-      if (_autoAcceptedRideIds.contains(req.id)) continue;
+      if (_autoAcceptedRideIds.contains(req.id) ||
+          _autoAcceptingInFlight.contains(req.id)) {
+        continue;
+      }
       if (req.status != RideStatus.requested) continue;
 
-      final vType = VehicleTypeX.fromString(req.vehicleType);
-      final econ = TripEconomics.calculate(
-        vehicleType: vType,
-        distanceKm: req.distanceKm,
-        durationMin: req.durationMin,
-        fare: req.offeredFare,
-        bookedSeats: req.bookedSeats,
-        isAiPredicted: true,
-        platformFeeRate: driver.effectivePlatformFeeRate,
-      );
-      final costFloor = econ.costFloor;
-
-      final aiFare = await getOrCalculateAiValuation(req);
-      if (shouldAutoAccept(
-        offeredFare: req.offeredFare,
-        aiValuation: aiFare,
-        costFloor: costFloor,
-      )) {
-        // Under downward competitive rules, auto-accept at req.offeredFare to win instantly
-        final fareToOffer = req.offeredFare;
-
-        final error = await submitCounterOffer(
-          rideProv: rideProv,
-          driver: driver,
-          driverName: driverName,
-          rideId: req.id,
-          fare: fareToOffer,
+      _autoAcceptingInFlight.add(req.id);
+      try {
+        final vType = VehicleTypeX.fromString(req.vehicleType);
+        final econ = TripEconomics.calculate(
+          vehicleType: vType,
+          distanceKm: req.distanceKm,
+          durationMin: req.durationMin,
+          fare: req.offeredFare,
+          bookedSeats: req.bookedSeats,
+          isAiPredicted: true,
+          platformFeeRate: driver.effectivePlatformFeeRate,
         );
-        if (error == null) {
-          _autoAcceptedRideIds.add(req.id);
-          _audioService.playAlertTone('success');
-          _notificationService.showNotification(
-            id: 305,
-            title: 'Ride Auto-Accepted',
-            body: 'Auto-accepted ride to ${req.dropoff.address} at PKR ${fareToOffer.toInt()}.',
+        final costFloor = econ.costFloor;
+
+        final aiFare = await getOrCalculateAiValuation(req);
+        if (_isBiddingBusy || _autoAcceptedRideIds.contains(req.id)) continue;
+        if (shouldAutoAccept(
+          offeredFare: req.offeredFare,
+          aiValuation: aiFare,
+          costFloor: costFloor,
+        )) {
+          // Under downward competitive rules, auto-accept at req.offeredFare to win instantly
+          final fareToOffer = req.offeredFare;
+
+          final error = await submitCounterOffer(
+            rideProv: rideProv,
+            driver: driver,
+            driverName: driverName,
+            rideId: req.id,
+            fare: fareToOffer,
           );
+          if (error == null) {
+            _autoAcceptedRideIds.add(req.id);
+            _audioService.playAlertTone('success');
+            _notificationService.showNotification(
+              id: 305,
+              title: 'Ride Auto-Accepted',
+              body: 'Auto-accepted ride to ${req.dropoff.address} at PKR ${fareToOffer.toInt()}.',
+            );
+          }
         }
+      } finally {
+        _autoAcceptingInFlight.remove(req.id);
       }
     }
   }

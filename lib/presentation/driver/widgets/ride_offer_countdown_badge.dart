@@ -10,12 +10,14 @@ import '../../../domain/models/ride_model.dart';
 class RideOfferCountdownBadge extends StatefulWidget {
   final RideModel ride;
   final int clockOffsetMs;
+  final bool isPaused;
   final VoidCallback onExpired;
 
   const RideOfferCountdownBadge({
     super.key,
     required this.ride,
     this.clockOffsetMs = 0,
+    this.isPaused = false,
     required this.onExpired,
   });
 
@@ -43,10 +45,18 @@ class _RideOfferCountdownBadgeState extends State<RideOfferCountdownBadge> {
         oldWidget.clockOffsetMs != widget.clockOffsetMs) {
       _notifiedExpired = false;
       _syncRemaining();
+    } else if (oldWidget.isPaused != widget.isPaused) {
+      if (widget.isPaused) {
+        _ticker?.cancel();
+      } else {
+        _syncRemaining();
+        _startTicker();
+      }
     }
   }
 
   void _syncRemaining() {
+    if (widget.isPaused) return;
     final rem = widget.ride.remainingMs(clockOffsetMs: widget.clockOffsetMs);
     _remainingMs = rem;
     if (rem <= 0 && !_notifiedExpired) {
@@ -62,9 +72,9 @@ class _RideOfferCountdownBadgeState extends State<RideOfferCountdownBadge> {
 
   void _startTicker() {
     _ticker?.cancel();
-    if (_remainingMs <= 0) return;
+    if (widget.isPaused || _remainingMs <= 0) return;
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
+      if (!mounted || widget.isPaused) return;
       final rem = widget.ride.remainingMs(clockOffsetMs: widget.clockOffsetMs);
       setState(() {
         _remainingMs = rem;

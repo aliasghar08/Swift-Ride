@@ -6,6 +6,7 @@ import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import '../../core/network/network_connectivity_service.dart';
 import '../../core/services/app_diagnostic_log_service.dart';
 
 /// Typed exception thrown when a Firebase Cloud Function returns an error
@@ -105,8 +106,17 @@ class CloudFunctionsClient {
 
   HttpClient? _sharedClient;
 
-  HttpClient get _httpClient =>
-      _sharedClient ??= (HttpClient()..idleTimeout = const Duration(seconds: 15));
+  HttpClient get _httpClient => _sharedClient ??= (HttpClient()
+    ..connectionTimeout = const Duration(seconds: 10)
+    ..idleTimeout = const Duration(seconds: 15));
+
+  void _resetHttpClient() {
+    final existing = _sharedClient;
+    _sharedClient = null;
+    try {
+      existing?.close(force: true);
+    } catch (_) {}
+  }
 
   /// Invokes a Firebase Callable Cloud Function and returns its `result` payload.
   /// When targeting `asia-south1`, automatically falls back to `us-central1`
@@ -114,14 +124,18 @@ class CloudFunctionsClient {
   Future<T> call<T>(
     String functionName, [
     Map<String, dynamic>? payload,
-    Duration timeout = const Duration(seconds: 20),
+    Duration? timeout,
     String region = defaultRegion,
   ]) async {
+    final effectiveTimeout = timeout ??
+        (authenticatedDispatchCallables.contains(functionName)
+            ? const Duration(seconds: 30)
+            : const Duration(seconds: 25));
     try {
       return await _invokeRegion<T>(
         functionName,
         payload,
-        timeout,
+        effectiveTimeout,
         region,
       );
     } on AppFunctionException catch (e) {
@@ -130,7 +144,7 @@ class CloudFunctionsClient {
               e.code == 'unimplemented' ||
               e.httpStatus == 404);
       if (canFallback) {
-        return _invokeRegion<T>(functionName, payload, timeout, defaultRegion);
+        return _invokeRegion<T>(functionName, payload, effectiveTimeout, defaultRegion);
       }
       rethrow;
     }
@@ -151,16 +165,34 @@ class CloudFunctionsClient {
       'Accept': 'application/json',
     };
 
+    final totalStopwatch = Stopwatch()..start();
+    if (authenticatedDispatchCallables.contains(functionName)) {
+      final definitelyOffline =
+          await NetworkConnectivityService.instance.isDefinitelyOffline();
+      if (definitelyOffline) {
+        throw AppFunctionException(
+          code: 'unavailable',
+          message:
+              'You appear to be offline. Please check your internet connection and try again.',
+          details: 'phase=connectivity_preflight',
+        );
+      }
+    }
+
+    final authStopwatch = Stopwatch()..start();
     final idToken = await _resolveIdToken(
-      forceRefresh: true,
+      forceRefresh: false,
       requireAuthenticated: authenticatedDispatchCallables.contains(functionName),
       functionName: functionName,
     );
+    authStopwatch.stop();
     if (idToken != null && idToken.isNotEmpty) {
       headers['Authorization'] = 'Bearer $idToken';
     }
 
+    final appCheckStopwatch = Stopwatch()..start();
     final appCheckToken = await _resolveAppCheckToken(functionName: functionName);
+    appCheckStopwatch.stop();
     if (appCheckToken != null && appCheckToken.isNotEmpty) {
       headers['X-Firebase-AppCheck'] = appCheckToken;
     }
@@ -168,8 +200,25 @@ class CloudFunctionsClient {
     final encodedBody = jsonEncode({'data': payload ?? <String, dynamic>{}});
 
     final stopwatch = Stopwatch()..start();
-    CloudFunctionsHttpResponse response =
-        await _sendPost(uri, headers, encodedBody, timeout, functionName);
+    CloudFunctionsHttpResponse response;
+    try {
+      response =
+          await _sendPost(uri, headers, encodedBody, timeout, functionName);
+    } on AppFunctionException catch (e) {
+      if (e.code == 'deadline-exceeded' || e.code == 'unavailable') {
+        throw AppFunctionException(
+          code: e.code,
+          message: e.message,
+          httpStatus: e.httpStatus,
+          details:
+              'region=$region tokenMs=${authStopwatch.elapsedMilliseconds} '
+              'appCheckMs=${appCheckStopwatch.elapsedMilliseconds} '
+              'httpMs=${stopwatch.elapsedMilliseconds} '
+              'totalMs=${totalStopwatch.elapsedMilliseconds}',
+        );
+      }
+      rethrow;
+    }
 
     Map<String, dynamic>? decoded = _tryDecodeJsonMap(response.body);
 
@@ -335,11 +384,13 @@ class CloudFunctionsClient {
       }
       return await _postJson(uri, headers, encodedBody, timeout);
     } on TimeoutException {
+      if (_transport == null) _resetHttpClient();
       throw AppFunctionException(
         code: 'deadline-exceeded',
         message: 'Cloud Function $functionName timed out after ${timeout.inSeconds}s.',
       );
     } on SocketException catch (e) {
+      if (_transport == null) _resetHttpClient();
       throw AppFunctionException(
         code: 'unavailable',
         message: 'Network error calling $functionName: ${e.message}',

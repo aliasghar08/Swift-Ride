@@ -303,10 +303,6 @@ class RideDispatchService {
         return RideAcceptOutcome.expired;
       }
 
-      try {
-        await _auth?.currentUser?.getIdToken(true);
-      } catch (_) {}
-
       final resolvedFare =
           acceptedFare ?? (data['offeredFare'] as num?)?.toDouble() ?? 50.0;
 
@@ -318,6 +314,7 @@ class RideDispatchService {
           'offeredFare': resolvedFare,
           'driverName': driverName,
         },
+        const Duration(seconds: 30),
       );
       final serverStatus = (res['status'] ?? '').toString().toUpperCase();
       if (serverStatus == 'ACCEPTED') {

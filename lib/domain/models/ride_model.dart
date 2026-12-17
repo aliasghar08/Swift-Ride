@@ -358,6 +358,10 @@ class RideModel {
 
   final DateTime? expiresAt;
   final int ttlSeconds;
+  final DateTime? lastPassengerActivityAt;
+  final DateTime? lastDriverActivityAt;
+  final int inactivityTimeoutSec;
+  final DateTime? maxExpiresAt;
   final List<String> declinedByDrivers;
   final List<String> viewedByDrivers;
   final String? discardReason;
@@ -395,9 +399,31 @@ class RideModel {
   /// Number of unique captains who have viewed this ride request.
   int get viewedDriverCount => viewedByDrivers.length;
 
-  /// Effective expiration timestamp (falls back to `createdAt + ttlSeconds` for legacy docs).
-  DateTime get effectiveExpiresAt =>
-      expiresAt ?? createdAt.add(Duration(seconds: ttlSeconds));
+  /// Effective expiration timestamp incorporating activity-lease extensions
+  /// up to [maxExpiresAt] (falls back to `createdAt + ttlSeconds` for legacy docs).
+  DateTime get effectiveExpiresAt {
+    final base = expiresAt ?? createdAt.add(Duration(seconds: ttlSeconds));
+    final leaseSec = inactivityTimeoutSec > 0 ? inactivityTimeoutSec : ttlSeconds;
+    DateTime candidate = base;
+    DateTime? latestActivity;
+    if (lastPassengerActivityAt != null && lastDriverActivityAt != null) {
+      latestActivity = lastPassengerActivityAt!.isAfter(lastDriverActivityAt!)
+          ? lastPassengerActivityAt
+          : lastDriverActivityAt;
+    } else {
+      latestActivity = lastPassengerActivityAt ?? lastDriverActivityAt;
+    }
+    if (latestActivity != null) {
+      final activityLease = latestActivity.add(Duration(seconds: leaseSec));
+      if (activityLease.isAfter(candidate)) {
+        candidate = activityLease;
+      }
+    }
+    if (maxExpiresAt != null && candidate.isAfter(maxExpiresAt!)) {
+      return maxExpiresAt!;
+    }
+    return candidate;
+  }
 
   /// Remaining milliseconds before this ride expires, calibrated by [clockOffsetMs].
   int remainingMs({int clockOffsetMs = 0}) {
@@ -480,6 +506,10 @@ class RideModel {
     this.pickupNote,
     this.expiresAt,
     this.ttlSeconds = defaultTtlSeconds,
+    this.lastPassengerActivityAt,
+    this.lastDriverActivityAt,
+    this.inactivityTimeoutSec = defaultTtlSeconds,
+    this.maxExpiresAt,
     this.declinedByDrivers = const [],
     this.viewedByDrivers = const [],
     this.discardReason,
@@ -551,6 +581,10 @@ class RideModel {
     String? pickupNote,
     DateTime? expiresAt,
     int? ttlSeconds,
+    DateTime? lastPassengerActivityAt,
+    DateTime? lastDriverActivityAt,
+    int? inactivityTimeoutSec,
+    DateTime? maxExpiresAt,
     List<String>? declinedByDrivers,
     List<String>? viewedByDrivers,
     String? discardReason,
@@ -619,6 +653,11 @@ class RideModel {
       pickupNote: pickupNote ?? this.pickupNote,
       expiresAt: expiresAt ?? this.expiresAt,
       ttlSeconds: ttlSeconds ?? this.ttlSeconds,
+      lastPassengerActivityAt:
+          lastPassengerActivityAt ?? this.lastPassengerActivityAt,
+      lastDriverActivityAt: lastDriverActivityAt ?? this.lastDriverActivityAt,
+      inactivityTimeoutSec: inactivityTimeoutSec ?? this.inactivityTimeoutSec,
+      maxExpiresAt: maxExpiresAt ?? this.maxExpiresAt,
       declinedByDrivers: declinedByDrivers ?? this.declinedByDrivers,
       viewedByDrivers: viewedByDrivers ?? this.viewedByDrivers,
       discardReason: discardReason ?? this.discardReason,
@@ -682,6 +721,12 @@ class RideModel {
         if (pickupNote != null && pickupNote!.trim().isNotEmpty) 'pickupNote': pickupNote!.trim(),
         if (expiresAt != null) 'expiresAt': expiresAt!.toIso8601String(),
         'ttlSeconds': ttlSeconds,
+        if (lastPassengerActivityAt != null)
+          'lastPassengerActivityAt': lastPassengerActivityAt!.toIso8601String(),
+        if (lastDriverActivityAt != null)
+          'lastDriverActivityAt': lastDriverActivityAt!.toIso8601String(),
+        'inactivityTimeoutSec': inactivityTimeoutSec,
+        if (maxExpiresAt != null) 'maxExpiresAt': maxExpiresAt!.toIso8601String(),
         if (declinedByDrivers.isNotEmpty) 'declinedByDrivers': declinedByDrivers,
         if (viewedByDrivers.isNotEmpty) 'viewedByDrivers': viewedByDrivers,
         if (discardReason != null) 'discardReason': discardReason,
@@ -836,6 +881,12 @@ class RideModel {
       pickupNote: map['pickupNote']?.toString(),
       expiresAt: _parseNullableDateTime(map['expiresAt']),
       ttlSeconds: _parseInt(map['ttlSeconds'], defaultTtlSeconds),
+      lastPassengerActivityAt:
+          _parseNullableDateTime(map['lastPassengerActivityAt']),
+      lastDriverActivityAt: _parseNullableDateTime(map['lastDriverActivityAt']),
+      inactivityTimeoutSec:
+          _parseInt(map['inactivityTimeoutSec'], defaultTtlSeconds),
+      maxExpiresAt: _parseNullableDateTime(map['maxExpiresAt']),
       declinedByDrivers: (map['declinedByDrivers'] as List<dynamic>?)
               ?.map((e) => e.toString())
               .toList() ??

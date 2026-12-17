@@ -1,6 +1,6 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/v2';
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { randomBytes } from 'crypto';
 import { db, rtdb } from '../../config/firebase';
 import { APP_CONSTANTS, REQUIRE_DRIVER_VERIFICATION } from '../../config/constants';
@@ -13,6 +13,12 @@ import { assertRole } from '../../middleware/auth';
 import { validateInput } from '../../middleware/validation';
 import { sendPushToUser } from '../notifications';
 import { resolveOrMigrateActiveVehicle } from '../drivers/activeVehicleHelper';
+import {
+  DEFAULT_INACTIVITY_TIMEOUT_SEC,
+  HARD_MAX_RIDE_LIFETIME_MS,
+  computeNextExpiresAtMs,
+  parseTimestampMillis,
+} from './inactivityTimeout';
 import { z } from 'zod';
 
 const SubmitOfferSchema = z
@@ -28,9 +34,38 @@ const SubmitOfferSchema = z
     message: 'counterFare (or offeredFare/fare) >= 50 is required.',
   });
 
+function withBoundedTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<T>((resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms`));
+    }, ms);
+    promise.then(
+      (value) => {
+        if (timer) clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        if (timer) clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 export const submitOffer = onCall(
-  { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
+  {
+    region: APP_CONSTANTS.REGION,
+    enforceAppCheck: false,
+    memory: '512MiB',
+    timeoutSeconds: 60,
+  },
   async (request) => {
+    const startMs = Date.now();
     try {
     const driver = await assertRole(request, ['driver', 'admin']);
     const data = validateInput(SubmitOfferSchema, request.data);
@@ -63,7 +98,25 @@ export const submitOffer = onCall(
         'You cannot bid on your own passenger request. Use a second account to test.'
       );
     }
-    if (String(rideData?.status || '').toUpperCase() !== 'REQUESTED') {
+    const initialRideStatus = String(rideData?.status || '').toUpperCase();
+    if (initialRideStatus === 'ACCEPTED' && rideData?.driverId === driver.uid) {
+      const agreed = Number(rideData?.acceptedFare ?? offeredFare);
+      logger.info('[submitOffer] pre-tx idempotent retry satisfied', {
+        rideId: data.rideId,
+        driverId: driver.uid,
+        totalMs: Date.now() - startMs,
+      });
+      return {
+        success: true,
+        status: 'ACCEPTED',
+        rideId: data.rideId,
+        offerId: existingOfferQuery.empty ? null : existingOfferQuery.docs[0].id,
+        agreedFare: agreed,
+        acceptedFare: agreed,
+        idempotentRetry: true,
+      };
+    }
+    if (initialRideStatus !== 'REQUESTED') {
       throw new HttpsError('failed-precondition', 'Ride is no longer open for offers.');
     }
 
@@ -200,13 +253,22 @@ export const submitOffer = onCall(
         (rideData?.shareToken as string | undefined) ||
         randomBytes(16).toString('hex');
 
+      let alreadyAcceptedBySelf = false;
+      let resolvedAcceptedFare = offeredFare;
+
       await db.runTransaction(async (transaction) => {
         const freshRideDoc = await transaction.get(rideRef);
         if (!freshRideDoc.exists) {
           throw new HttpsError('not-found', 'Ride not found.');
         }
         const freshRideData = freshRideDoc.data()!;
-        if (String(freshRideData.status || '').toUpperCase() !== 'REQUESTED' || freshRideData.driverId) {
+        const freshStatus = String(freshRideData.status || '').toUpperCase();
+        if (freshStatus === 'ACCEPTED' && freshRideData.driverId === driver.uid) {
+          alreadyAcceptedBySelf = true;
+          resolvedAcceptedFare = Number(freshRideData.acceptedFare ?? offeredFare);
+          return;
+        }
+        if (freshStatus !== 'REQUESTED' || freshRideData.driverId) {
           throw new HttpsError('failed-precondition', 'Ride is no longer open for offers.');
         }
 
@@ -252,6 +314,23 @@ export const submitOffer = onCall(
         );
       });
 
+      if (alreadyAcceptedBySelf) {
+        logger.info('[submitOffer] idempotent retry satisfied', {
+          rideId: data.rideId,
+          driverId: driver.uid,
+          totalMs: Date.now() - startMs,
+        });
+        return {
+          success: true,
+          status: 'ACCEPTED',
+          rideId: data.rideId,
+          offerId: offerRef.id,
+          agreedFare: resolvedAcceptedFare,
+          acceptedFare: resolvedAcceptedFare,
+          idempotentRetry: true,
+        };
+      }
+
       // Expire other PENDING offers outside transaction
       const otherOffers = await db
         .collection(APP_CONSTANTS.COLLECTIONS.RIDE_OFFERS)
@@ -268,38 +347,74 @@ export const submitOffer = onCall(
         await batch.commit();
       }
 
-      await rtdb.ref(`${APP_CONSTANTS.RTDB_NODES.RIDE_TRACKING}/${data.rideId}`).set({
-        driverId: driver.uid,
-        status: 'ACCEPTED',
-        timestamp: Date.now(),
-        heading: 0,
-        speed: 0,
-      });
-
-      await rtdb
-        .ref(`public_tracking/${trackingToken}`)
-        .update({
-          status: 'ACCEPTED',
-          driverName: resolvedDriverName,
-          vehicleModel: `${(effectiveDriverData.vehicleMake as string) || ''} ${(effectiveDriverData.vehicleModel as string) || ''}`.trim(),
-          vehiclePlate: (effectiveDriverData.vehiclePlate as string) || '',
-          etaMinutes: data.etaMinutes || 5,
-          updatedAt: Date.now(),
-        })
-        .catch(() => {});
+      const sideEffects: Array<{ label: string; promise: Promise<unknown> }> = [
+        {
+          label: 'rtdb_ride_tracking',
+          promise: withBoundedTimeout(
+            rtdb.ref(`${APP_CONSTANTS.RTDB_NODES.RIDE_TRACKING}/${data.rideId}`).set({
+              driverId: driver.uid,
+              status: 'ACCEPTED',
+              timestamp: Date.now(),
+              heading: 0,
+              speed: 0,
+            }),
+            3500,
+            'rtdb_ride_tracking'
+          ),
+        },
+        {
+          label: 'rtdb_public_tracking',
+          promise: withBoundedTimeout(
+            rtdb.ref(`public_tracking/${trackingToken}`).update({
+              status: 'ACCEPTED',
+              driverName: resolvedDriverName,
+              vehicleModel: `${(effectiveDriverData.vehicleMake as string) || ''} ${(effectiveDriverData.vehicleModel as string) || ''}`.trim(),
+              vehiclePlate: (effectiveDriverData.vehiclePlate as string) || '',
+              etaMinutes: data.etaMinutes || 5,
+              updatedAt: Date.now(),
+            }),
+            3500,
+            'rtdb_public_tracking'
+          ),
+        },
+      ];
 
       if (rideData?.riderId) {
-        await sendPushToUser(rideData.riderId, {
-          title: 'Captain Matched!',
-          body: `${resolvedDriverName} accepted your ride at PKR ${offeredFare.toFixed(0)}.`,
-          type: 'OFFER_ACCEPTED',
-          rideId: data.rideId,
-          extraData: {
-            offerId: offerRef.id,
-            agreedFare: offeredFare.toString(),
-          },
+        sideEffects.push({
+          label: 'fcm_offer_accepted',
+          promise: withBoundedTimeout(
+            sendPushToUser(rideData.riderId as string, {
+              title: 'Captain Matched!',
+              body: `${resolvedDriverName} accepted your ride at PKR ${offeredFare.toFixed(0)}.`,
+              type: 'OFFER_ACCEPTED',
+              rideId: data.rideId,
+              extraData: {
+                offerId: offerRef.id,
+                agreedFare: offeredFare.toString(),
+              },
+            }),
+            3500,
+            'fcm_offer_accepted'
+          ),
         });
       }
+
+      const settled = await Promise.allSettled(sideEffects.map((s) => s.promise));
+      settled.forEach((outcome, index) => {
+        if (outcome.status === 'rejected') {
+          logger.warn('[submitOffer] non-critical side effect failed/timed out', {
+            rideId: data.rideId,
+            label: sideEffects[index].label,
+            reason: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason),
+          });
+        }
+      });
+
+      logger.info('[submitOffer] accepted', {
+        rideId: data.rideId,
+        offerId: offerRef.id,
+        totalMs: Date.now() - startMs,
+      });
 
       return {
         success: true,
@@ -320,6 +435,25 @@ export const submitOffer = onCall(
         etaMinutes: data.etaMinutes || 5,
         updatedAt: FieldValue.serverTimestamp(),
       });
+      const nowMs = Date.now();
+      const createdMs = parseTimestampMillis(rideData?.createdAt) ?? nowMs;
+      const maxExpiresMs =
+        parseTimestampMillis(rideData?.maxExpiresAt) ??
+        createdMs + HARD_MAX_RIDE_LIFETIME_MS;
+      const leaseSec = Number(
+        rideData?.inactivityTimeoutSec ?? DEFAULT_INACTIVITY_TIMEOUT_SEC
+      );
+      const nextExpiresMs = computeNextExpiresAtMs({
+        nowMs,
+        inactivityTimeoutSec: leaseSec,
+        maxExpiresAtMs: maxExpiresMs,
+      });
+      await rideRef
+        .update({
+          lastDriverActivityAt: FieldValue.serverTimestamp(),
+          expiresAt: Timestamp.fromMillis(nextExpiresMs),
+        })
+        .catch(() => {});
       return {
         success: true,
         status: 'PENDING',
@@ -356,17 +490,46 @@ export const submitOffer = onCall(
       updatedAt: FieldValue.serverTimestamp(),
     });
 
+    const nowMs = Date.now();
+    const createdMs = parseTimestampMillis(rideData?.createdAt) ?? nowMs;
+    const maxExpiresMs =
+      parseTimestampMillis(rideData?.maxExpiresAt) ??
+      createdMs + HARD_MAX_RIDE_LIFETIME_MS;
+    const leaseSec = Number(
+      rideData?.inactivityTimeoutSec ?? DEFAULT_INACTIVITY_TIMEOUT_SEC
+    );
+    const nextExpiresMs = computeNextExpiresAtMs({
+      nowMs,
+      inactivityTimeoutSec: leaseSec,
+      maxExpiresAtMs: maxExpiresMs,
+    });
+    await rideRef
+      .update({
+        lastDriverActivityAt: FieldValue.serverTimestamp(),
+        expiresAt: Timestamp.fromMillis(nextExpiresMs),
+      })
+      .catch(() => {});
+
     // Notify rider of incoming driver offer/counter-offer
     if (rideData?.riderId) {
-      await sendPushToUser(rideData.riderId, {
-        title: 'New Offer Received!',
-        body: `${effectiveDriverData.vehicleMake ? String(effectiveDriverData.vehicleMake) + ' Captain' : 'A driver'} offered PKR ${offeredFare.toFixed(0)} for your ride.`,
-        type: 'COUNTER_OFFER',
-        rideId: data.rideId,
-        extraData: {
-          offerId: offerRef.id,
-          counterFare: offeredFare.toString(),
-        },
+      await withBoundedTimeout(
+        sendPushToUser(rideData.riderId, {
+          title: 'New Offer Received!',
+          body: `${effectiveDriverData.vehicleMake ? String(effectiveDriverData.vehicleMake) + ' Captain' : 'A driver'} offered PKR ${offeredFare.toFixed(0)} for your ride.`,
+          type: 'COUNTER_OFFER',
+          rideId: data.rideId,
+          extraData: {
+            offerId: offerRef.id,
+            counterFare: offeredFare.toString(),
+          },
+        }),
+        3500,
+        'fcm_counter_offer'
+      ).catch((err) => {
+        logger.warn('[submitOffer] counter-offer push timed out/failed', {
+          rideId: data.rideId,
+          reason: err instanceof Error ? err.message : String(err),
+        });
       });
     }
 

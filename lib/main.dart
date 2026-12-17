@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 import 'core/provider/custom_provider.dart';
 import 'core/routing/app_router.dart';
 import 'core/services/app_diagnostic_log_service.dart';
+import 'services/presence_service.dart';
 import 'core/services/runtime_device_profiler.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_provider.dart';
 import 'providers/admin_provider.dart';
 import 'providers/auth_provider.dart';
+import 'domain/models/ride_status.dart';
 import 'providers/driver_provider.dart';
 import 'providers/location_provider.dart';
 import 'providers/ride_provider.dart';
@@ -234,6 +236,11 @@ class _SwiftRideAppState extends State<SwiftRideApp> with WidgetsBindingObserver
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    unawaited(PresenceService.instance.onAppLifecycleChanged(state));
+  }
+
   bool _isAllowedExternalDeepLink(String? routeName) {
     if (routeName == null || routeName.isEmpty) return false;
     final uri = Uri.tryParse(routeName);
@@ -264,6 +271,23 @@ class _SwiftRideAppState extends State<SwiftRideApp> with WidgetsBindingObserver
     return CustomConsumer<AuthProvider>(
       builder: (context, auth, _) {
         final effectiveRoute = widget.initialRoute ?? AppRouter.initialRoute;
+        final currentUid = auth.currentUser.id;
+        final rideProv = CustomChangeNotifierProvider.maybeOf<RideProvider>(context);
+        final activeRide = rideProv?.currentRide;
+        final isActiveTrip = activeRide != null &&
+            (activeRide.status == RideStatus.accepted ||
+                activeRide.status == RideStatus.driverArrived ||
+                activeRide.status == RideStatus.inProgress);
+        if (currentUid.isNotEmpty) {
+          unawaited(
+            PresenceService.instance.startForUser(
+              currentUid,
+              activeRideId: isActiveTrip ? activeRide.id : null,
+            ),
+          );
+        } else if (PresenceService.instance.currentUid != null) {
+          unawaited(PresenceService.instance.stop());
+        }
 
         if (auth.signOutGeneration != _handledSignOutGen) {
           _handledSignOutGen = auth.signOutGeneration;

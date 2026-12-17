@@ -25,6 +25,7 @@ if (!process.env.FIREBASE_DATABASE_URL) {
 
 if (!admin.apps.length) {
   admin.initializeApp({
+    credential: admin.credential.applicationDefault(),
     projectId: process.env.GCLOUD_PROJECT || 'swift-ride-5ab75',
     databaseURL: resolvedDatabaseUrl,
   });

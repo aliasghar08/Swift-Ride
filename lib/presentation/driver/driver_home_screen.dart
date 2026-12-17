@@ -16,6 +16,7 @@ import '../common/adaptive_ask_ai_button.dart';
 import '../common/ai_consent_dialog.dart';
 import '../common/collapsible_route_sheet.dart';
 import '../common/confirm_action.dart';
+import '../common/counterparty_presence_banner.dart';
 import '../common/in_scaffold_error_log_banner.dart';
 import '../../core/services/runtime_device_profiler.dart';
 import '../../core/utils/binary_heap.dart';
@@ -117,6 +118,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
   double _bottomCardHeight = 0.0;
   bool _isBottomSheetMinimized = false;
   String? _lastOfferRideId;
+  String? _interactingRideId;
   final Set<String> _seenRequestIds = <String>{};
   final Set<String> _recordedViewedRideIds = <String>{};
   String? _selectedRequestId;
@@ -1015,6 +1017,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
     var isSubmitting = false;
     String? inlineError;
 
+    if (mounted) {
+      setState(() => _interactingRideId = rideId);
+    }
+    unawaited(rideProv.touchRideActivity(rideId, asDriver: true));
     showModalBottomSheet(
       context: context,
       useRootNavigator: true,
@@ -1391,7 +1397,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
           },
         );
       },
-    );
+    ).whenComplete(() {
+      if (mounted && _interactingRideId == rideId) {
+        setState(() => _interactingRideId = null);
+      }
+    });
   }
 
   @override
@@ -3780,6 +3790,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                 RideOfferCountdownBadge(
                                   ride: request,
                                   clockOffsetMs: rideProv.clockOffsetMs,
+                                  isPaused:
+                                      _sendingOfferRideIds.contains(request.id) ||
+                                          _interactingRideId == request.id,
                                   onExpired: () {
                                     rideProv.declineIncomingRide(
                                       request.id,
@@ -3996,13 +4009,18 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                                   color: Colors.transparent,
                                   child: InkWell(
                                     borderRadius: BorderRadius.circular(8),
-                                    onTap: () => TripEconomicsSheet.show(
-                                      context,
-                                      economics: econ,
-                                      isDriverView: true,
-                                      carEngineTier: carEngineTier,
-                                      acEnabled: isCar,
-                                    ),
+                                    onTap: () {
+                                      unawaited(rideProv.touchRideActivity(
+                                          request.id,
+                                          asDriver: true));
+                                      TripEconomicsSheet.show(
+                                        context,
+                                        economics: econ,
+                                        isDriverView: true,
+                                        carEngineTier: carEngineTier,
+                                        acEnabled: isCar,
+                                      );
+                                    },
                                     child: Container(
                                       margin: const EdgeInsets.only(top: 6),
                                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -4317,6 +4335,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                     RideOfferCountdownBadge(
                       ride: ride,
                       clockOffsetMs: rideProv.clockOffsetMs,
+                      isPaused: _sendingOfferRideIds.contains(ride.id) ||
+                          _interactingRideId == ride.id,
                       onExpired: () {
                         rideProv.declineIncomingRide(
                           ride.id,
@@ -5095,6 +5115,19 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
             },
           ),
         ] else if (ride.status == RideStatus.accepted) ...[
+          if (ride.riderId.isNotEmpty)
+            CounterpartyPresenceBanner(
+              counterpartyUid: ride.riderId,
+              counterpartyLabel: 'Passenger',
+              onCallPressed: _riderPhone == null
+                  ? null
+                  : () => _viewModel.callRider(_riderPhone!),
+              onCancelPressed: () => _showCancelActiveRideSheet(
+                rideProv: rideProv,
+                driver: driverProv.driverProfile,
+                rideId: ride.id,
+              ),
+            ),
           _buildPickupCuePill(ride.pickupNote, layout),
           () {
             final locProv = CustomChangeNotifierProvider.maybeOf<LocationProvider>(context);

@@ -560,6 +560,7 @@ class RideProvider extends ChangeNotifier {
         'offeredFare': newFare,
         'commissionAmount': updated.commissionAmount,
       });
+      unawaited(touchRideActivity(ride.id, asDriver: false));
     } catch (e) {
       debugPrint('[RideProvider.boostActiveRideFare] notice: $e');
     }
@@ -867,7 +868,7 @@ class RideProvider extends ChangeNotifier {
     final vehicleInfo =
         '${driver.vehicle.model} (${driver.vehicle.plate})'.trim();
 
-    final outcome = await _dispatchService.acceptRide(
+    var outcome = await _dispatchService.acceptRide(
       rideId: rideId,
       driverName: driverName,
       vehicleInfo: vehicleInfo,
@@ -877,8 +878,51 @@ class RideProvider extends ChangeNotifier {
       onRequiresReauth: onRequiresReauth,
     );
 
+    final resolvedDriverId = _dispatchService.resolveDriverId(fallbackDemoId: fallbackId);
+
+    // Post-timeout Firestore reconciliation: if the HTTP call timed out
+    // (deadline-exceeded) after the server transaction already committed,
+    // adopt the server state instead of leaving the driver on the request card.
+    if (outcome == RideAcceptOutcome.error &&
+        _dispatchService.lastAcceptErrorCode == 'deadline-exceeded') {
+      try {
+        final reconciled = await _firestore
+            .getRide(rideId)
+            .timeout(const Duration(seconds: 3));
+        if (reconciled != null) {
+          if (reconciled.status == RideStatus.accepted &&
+              reconciled.driverId == resolvedDriverId) {
+            _currentRide = reconciled;
+            _availableRides =
+                _availableRides.where((r) => r.id != rideId).toList();
+            _subscribeToRide(rideId, asDriverId: resolvedDriverId);
+            AppDiagnosticLogService.instance.logInfo(
+              tag: DiagnosticTag.ride,
+              code: 'timeout-reconciled-accepted',
+              shortMessage:
+                  'Ride accepted on server after client timeout; synced state.',
+              rideId: rideId,
+            );
+            notifyListeners();
+            return RideAcceptOutcome.accepted;
+          }
+          if (reconciled.status == RideStatus.cancelled) {
+            outcome = RideAcceptOutcome.alreadyCancelled;
+          } else if (reconciled.status == RideStatus.expired) {
+            outcome = RideAcceptOutcome.expired;
+          } else if (reconciled.status != RideStatus.requested ||
+              (reconciled.driverId != null &&
+                  reconciled.driverId!.isNotEmpty &&
+                  reconciled.driverId != resolvedDriverId)) {
+            outcome = RideAcceptOutcome.alreadyTaken;
+          }
+        }
+      } catch (_) {
+        // Keep original timeout error outcome if reconciliation fails.
+      }
+    }
+
     if (outcome == RideAcceptOutcome.accepted) {
-      final resolvedDriverId = _dispatchService.resolveDriverId(fallbackDemoId: fallbackId);
       final idx = _availableRides.indexWhere((r) => r.id == rideId);
       final base = idx >= 0 ? _availableRides[idx] : _currentRide;
       if (base != null && base.id == rideId) {
@@ -995,6 +1039,39 @@ class RideProvider extends ChangeNotifier {
     }
   }
 
+  final Map<String, DateTime> _lastActivityTouchByKey = <String, DateTime>{};
+
+  /// Throttled (max once per 15s per ride+role) activity-lease update.
+  Future<void> touchRideActivity(
+    String rideId, {
+    required bool asDriver,
+  }) async {
+    if (rideId.isEmpty) return;
+    final key = '$rideId:${asDriver ? 'driver' : 'passenger'}';
+    final now = DateTime.now();
+    final prev = _lastActivityTouchByKey[key];
+    if (prev != null && now.difference(prev) < const Duration(seconds: 15)) {
+      return;
+    }
+    _lastActivityTouchByKey[key] = now;
+
+    RideModel? target;
+    if (_currentRide?.id == rideId) {
+      target = _currentRide;
+    } else {
+      final idx = _availableRides.indexWhere((r) => r.id == rideId);
+      if (idx >= 0) target = _availableRides[idx];
+    }
+    await _firestore.touchRideActivity(
+      rideId: rideId,
+      asDriver: asDriver,
+      maxExpiresAt: target?.maxExpiresAt ??
+          target?.createdAt.add(const Duration(minutes: 15)),
+      inactivityTimeoutSec:
+          target?.inactivityTimeoutSec ?? RideModel.defaultTtlSeconds,
+    );
+  }
+
   /// Records that the current driver viewed an incoming `REQUESTED` ride.
   Future<void> recordRideViewed(String rideId, {String? driverId}) async {
     if (rideId.isEmpty) return;
@@ -1023,6 +1100,7 @@ class RideProvider extends ChangeNotifier {
     }
 
     await _firestore.recordRideViewed(rideId, resolvedDriverId);
+    unawaited(touchRideActivity(rideId, asDriver: true));
   }
 
   /// Immediately evicts an expired ride on the client and transitions it in Firestore if still pending.
@@ -1209,6 +1287,10 @@ class RideProvider extends ChangeNotifier {
     _dismissedOfferIds.add(offerId);
     _activeOffers = _activeOffers.where((o) => o.id != offerId).toList();
     notifyListeners();
+    final activeRide = _currentRide;
+    if (activeRide != null && activeRide.status == RideStatus.requested) {
+      unawaited(touchRideActivity(activeRide.id, asDriver: false));
+    }
     try {
       if (Firebase.apps.isNotEmpty) {
         await FirebaseFirestore.instance

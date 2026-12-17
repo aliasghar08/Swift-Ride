@@ -674,7 +674,12 @@ service cloud.firestore {
            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['declinedByDrivers']) &&
            request.resource.data.declinedByDrivers is list &&
            request.resource.data.declinedByDrivers.size() <= 100) ||
-          // Non-passenger viewing a REQUESTED ride (append only own UID to viewedByDrivers)
+          // Passenger updating throttled activity lease on their REQUESTED ride
+          (resource.data.riderId == request.auth.uid &&
+           resource.data.status == 'REQUESTED' &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastPassengerActivityAt', 'expiresAt']) &&
+           (!('maxExpiresAt' in resource.data) || resource.data.maxExpiresAt == null || request.resource.data.expiresAt <= resource.data.maxExpiresAt)) ||
+          // Non-passenger viewing a REQUESTED ride (append only own UID to viewedByDrivers, optional activity lease)
           (request.auth.uid != resource.data.riderId &&
            resource.data.status == 'REQUESTED' &&
            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewedByDrivers']) &&
@@ -683,12 +688,17 @@ service cloud.firestore {
            request.resource.data.viewedByDrivers.hasAll(resource.data.get('viewedByDrivers', [])) &&
            request.resource.data.viewedByDrivers.size() <= resource.data.get('viewedByDrivers', []).size() + 1 &&
            request.resource.data.viewedByDrivers.size() <= 100) ||
+          (request.auth.uid != resource.data.riderId &&
+           resource.data.status == 'REQUESTED' &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastDriverActivityAt', 'expiresAt']) &&
+           (!('maxExpiresAt' in resource.data) || resource.data.maxExpiresAt == null || request.resource.data.expiresAt <= resource.data.maxExpiresAt)) ||
           // Idempotent TTL expiration transition
           (resource.data.status == 'REQUESTED' &&
            request.resource.data.status == 'EXPIRED' &&
            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'discardReason', 'expiredAt']) &&
            (!('discardReason' in request.resource.data) || request.resource.data.discardReason == null || (request.resource.data.discardReason is string && request.resource.data.discardReason.size() <= 100)) &&
-           (!('expiresAt' in resource.data) || resource.data.expiresAt == null || request.time >= resource.data.expiresAt)) ||
+           (!('expiresAt' in resource.data) || resource.data.expiresAt == null || request.time >= resource.data.expiresAt ||
+            ('maxExpiresAt' in resource.data && resource.data.maxExpiresAt != null && request.time >= resource.data.maxExpiresAt))) ||
           // General ride update (rider, assigned driver after REQUESTED, or admin)
           (isValidRide(request.resource.data) &&
            isValidStatusTransition(resource.data.status, request.resource.data.status) &&

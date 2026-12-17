@@ -50,6 +50,45 @@ class NetworkConnectivityService {
     }
   }
 
+  /// Returns `true` only when the device is definitely offline (explicit
+  /// override or [SocketException]). Does NOT fail on slow-link [TimeoutException]
+  /// so valid requests on spotty 2G/3G/LTE connections are never rejected early.
+  Future<bool> isDefinitelyOffline() async {
+    if (_testOverride != null) {
+      return !_testOverride!;
+    }
+    if (_probe != null) {
+      try {
+        final ok = await _probe().timeout(const Duration(seconds: 2));
+        _updateStatus(ok);
+        return !ok;
+      } on TimeoutException {
+        return false;
+      } catch (_) {
+        _updateStatus(false);
+        return true;
+      }
+    }
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      return false;
+    }
+    try {
+      final result = await InternetAddress.lookup('dns.google')
+          .timeout(const Duration(seconds: 2));
+      final ok = result.isNotEmpty && result.first.rawAddress.isNotEmpty;
+      _updateStatus(ok);
+      return !ok;
+    } on SocketException {
+      _updateStatus(false);
+      return true;
+    } on TimeoutException {
+      // Slow DNS on spotty mobile data: let the 30s RPC attempt proceed.
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Verifies live internet reachability with a 3-second timeout so captive
   /// portals or dead Wi-Fi links without internet return `false`.
   Future<bool> hasInternetConnection() async {

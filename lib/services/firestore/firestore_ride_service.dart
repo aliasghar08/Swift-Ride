@@ -895,6 +895,41 @@ class FirestoreRideService {
     }
   }
 
+  /// Extends the activity lease on a REQUESTED ride, clamped by [maxExpiresAt].
+  Future<void> touchRideActivity({
+    required String rideId,
+    required bool asDriver,
+    DateTime? maxExpiresAt,
+    int inactivityTimeoutSec = RideModel.defaultTtlSeconds,
+  }) async {
+    if (rideId.isEmpty) return;
+    final now = DateTime.now();
+    final rawNext = now.add(Duration(seconds: inactivityTimeoutSec));
+    final nextExpires =
+        (maxExpiresAt != null && rawNext.isAfter(maxExpiresAt))
+            ? maxExpiresAt
+            : rawNext;
+    final mem = _memoryRides[rideId];
+    if (mem != null && mem.status == RideStatus.requested) {
+      _memoryRides[rideId] = mem.copyWith(
+        lastPassengerActivityAt: asDriver ? null : now,
+        lastDriverActivityAt: asDriver ? now : null,
+        expiresAt: nextExpires,
+      );
+    }
+    final fs = _firestore;
+    if (fs == null) return;
+    try {
+      await fs.collection(AppConstants.ridesCollection).doc(rideId).update({
+        asDriver ? 'lastDriverActivityAt' : 'lastPassengerActivityAt':
+            FieldValue.serverTimestamp(),
+        'expiresAt': Timestamp.fromDate(nextExpires),
+      });
+    } catch (e) {
+      debugPrint('[FirestoreRideService] touchRideActivity notice: $e');
+    }
+  }
+
   /// Cancels active ride request.
   Future<void> cancelRide(String rideId, String reason) async {
     final cur = _memoryRides[rideId];

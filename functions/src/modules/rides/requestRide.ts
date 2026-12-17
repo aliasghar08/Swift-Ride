@@ -1,4 +1,5 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { logger } from 'firebase-functions/v2';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { randomBytes } from 'crypto';
 import { db, rtdb } from '../../config/firebase';
@@ -6,6 +7,10 @@ import { APP_CONSTANTS, calculateSuggestedFare } from '../../config/constants';
 import { assertAuthenticated } from '../../middleware/auth';
 import { validateInput, GeoLocationSchema } from '../../middleware/validation';
 import { getVehiclePoolingProfile } from './recalculateSharedFares';
+import {
+  DEFAULT_INACTIVITY_TIMEOUT_SEC,
+  HARD_MAX_RIDE_LIFETIME_MS,
+} from './inactivityTimeout';
 import { z } from 'zod';
 
 const RideStopSchema = z.object({
@@ -55,9 +60,38 @@ const RequestRideSchema = z.object({
   pickupNote: z.string().max(120).nullable().optional(),
 });
 
+function withBoundedTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<T>((resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms`));
+    }, ms);
+    promise.then(
+      (value) => {
+        if (timer) clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        if (timer) clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 export const requestRide = onCall(
-  { region: APP_CONSTANTS.REGION, enforceAppCheck: false },
+  {
+    region: APP_CONSTANTS.REGION,
+    enforceAppCheck: false,
+    memory: '512MiB',
+    timeoutSeconds: 60,
+  },
   async (request) => {
+    const startMs = Date.now();
     const caller = await assertAuthenticated(request);
     const data = validateInput(RequestRideSchema, request.data);
 
@@ -159,6 +193,7 @@ export const requestRide = onCall(
     const cleanPickupNote = data.pickupNote?.trim().slice(0, 80) || '';
     const trackingToken = randomBytes(16).toString('hex');
     const rideRef = db.collection(APP_CONSTANTS.COLLECTIONS.RIDES).doc();
+    const nowMs = Date.now();
     const ridePayload = {
       riderId: caller.uid,
       driverId: null,
@@ -201,8 +236,12 @@ export const requestRide = onCall(
       ...(normalizedStops.length > 0
         ? { stops: normalizedStops, currentStopIndex: 0, isShared: false }
         : { isShared: false }),
-      ttlSeconds: 180,
-      expiresAt: Timestamp.fromMillis(Date.now() + 180 * 1000),
+      ttlSeconds: DEFAULT_INACTIVITY_TIMEOUT_SEC,
+      inactivityTimeoutSec: DEFAULT_INACTIVITY_TIMEOUT_SEC,
+      expiresAt: Timestamp.fromMillis(nowMs + DEFAULT_INACTIVITY_TIMEOUT_SEC * 1000),
+      maxExpiresAt: Timestamp.fromMillis(nowMs + HARD_MAX_RIDE_LIFETIME_MS),
+      lastPassengerActivityAt: FieldValue.serverTimestamp(),
+      lastDriverActivityAt: null,
       notifiedDriverCount: 0,
       dispatchTier: 1,
       dispatchRadiusKm: 5,
@@ -215,29 +254,46 @@ export const requestRide = onCall(
 
     await rideRef.set(ridePayload);
 
-    await rtdb
-      .ref(`public_tracking/${trackingToken}`)
-      .set({
-        status: 'REQUESTED',
-        bookingType: data.bookingType,
-        pickupAddress: data.pickup.address,
-        dropoffAddress: data.dropoff.address,
-        stops: normalizedStops.map((s) => ({
-          stopIndex: s.stopIndex,
-          address: s.location.address,
-          status: s.status,
-        })),
-        cargoSummary:
-          data.bookingType === 'cargo' && data.cargoDetails
-            ? `${data.cargoDetails.weightKg} kg • ${data.cargoDetails.category}${data.cargoDetails.isFragile ? ' (Fragile)' : ''}`
-            : null,
-        isBatched:
-          data.bookingType === 'cargo' &&
-          data.cargoDetails?.speedMode === 'ROUTE_SAVER_BATCH',
-        etaMinutes: Math.max(1, Math.round(data.durationMin)),
-        updatedAt: Date.now(),
-      })
-      .catch(() => {});
+    const [rtdbOutcome] = await Promise.allSettled([
+      withBoundedTimeout(
+        rtdb.ref(`public_tracking/${trackingToken}`).set({
+          status: 'REQUESTED',
+          bookingType: data.bookingType,
+          pickupAddress: data.pickup.address,
+          dropoffAddress: data.dropoff.address,
+          stops: normalizedStops.map((s) => ({
+            stopIndex: s.stopIndex,
+            address: s.location.address,
+            status: s.status,
+          })),
+          cargoSummary:
+            data.bookingType === 'cargo' && data.cargoDetails
+              ? `${data.cargoDetails.weightKg} kg • ${data.cargoDetails.category}${data.cargoDetails.isFragile ? ' (Fragile)' : ''}`
+              : null,
+          isBatched:
+            data.bookingType === 'cargo' &&
+            data.cargoDetails?.speedMode === 'ROUTE_SAVER_BATCH',
+          etaMinutes: Math.max(1, Math.round(data.durationMin)),
+          updatedAt: Date.now(),
+        }),
+        3500,
+        'rtdb_public_tracking'
+      ),
+    ]);
+    if (rtdbOutcome.status === 'rejected') {
+      logger.warn('[requestRide] non-critical RTDB write failed/timed out', {
+        rideId: rideRef.id,
+        reason:
+          rtdbOutcome.reason instanceof Error
+            ? rtdbOutcome.reason.message
+            : String(rtdbOutcome.reason),
+      });
+    }
+
+    logger.info('[requestRide] created', {
+      rideId: rideRef.id,
+      totalMs: Date.now() - startMs,
+    });
 
     return {
       success: true,

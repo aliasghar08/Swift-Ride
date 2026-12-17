@@ -27,6 +27,7 @@ import '../../services/firestore/firestore_user_service.dart';
 import '../../services/location_models.dart';
 import '../../services/map_service.dart';
 import '../../services/coordinate_parser.dart';
+import '../common/counterparty_presence_banner.dart';
 
 import '../common/prominent_disclosure_dialog.dart';
 import '../common/adaptive_ask_ai_button.dart';
@@ -1581,6 +1582,36 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   ),
                   );
                 }(),
+                if (currentRide.driverId != null &&
+                    currentRide.driverId!.isNotEmpty)
+                  SafeArea(
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          layout.horizontalPadding,
+                          layout.scale(72),
+                          layout.horizontalPadding,
+                          0,
+                        ),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: layout.maxCardWidth,
+                          ),
+                          child: CounterpartyPresenceBanner(
+                            counterpartyUid: currentRide.driverId!,
+                            counterpartyLabel: 'Captain',
+                            onCancelPressed: () => _showCancelRideSheet(
+                              context,
+                              currentRide,
+                              rideProv,
+                              layout,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
 
               if (currentRide == null && !_isPinningOnMap && !_viewModel.isPinMode)

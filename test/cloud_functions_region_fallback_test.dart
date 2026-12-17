@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swiftride/services/native/cloud_functions_client.dart';
@@ -35,6 +36,60 @@ void main() {
         'https://asia-south1-swift-ride-5ab75.cloudfunctions.net/submitOffer',
         'https://us-central1-swift-ride-5ab75.cloudfunctions.net/submitOffer',
       ]);
+    });
+
+    test('uses cached token (forceRefresh=false) first and only force-refreshes on 401 retry', () async {
+      final forceRefreshCalls = <bool>[];
+      var attempt = 0;
+      final client = CloudFunctionsClient.forTesting(
+        refreshingIdTokenProvider: ({bool forceRefresh = false}) async {
+          forceRefreshCalls.add(forceRefresh);
+          return forceRefresh ? 'fresh-token' : 'cached-token';
+        },
+        appCheckTokenProvider: () async => null,
+        transport: (uri, headers, body, timeout) async {
+          attempt++;
+          if (attempt == 1) {
+            expect(headers['Authorization'], 'Bearer cached-token');
+            return const CloudFunctionsHttpResponse(
+              statusCode: 401,
+              body: '{"error":{"status":"UNAUTHENTICATED","message":"Expired"}}',
+            );
+          }
+          expect(headers['Authorization'], 'Bearer fresh-token');
+          return CloudFunctionsHttpResponse(
+            statusCode: 200,
+            body: jsonEncode({'result': {'ok': true}}),
+          );
+        },
+      );
+
+      final res = await client.call<Map<String, dynamic>>('submitOffer', {'rideId': 'r1'});
+      expect(res['ok'], isTrue);
+      expect(forceRefreshCalls, [false, true]);
+    });
+
+    test('uses 30s default timeout for dispatch callables and attaches phase timings on timeout', () async {
+      Duration? observedTimeout;
+      final client = CloudFunctionsClient.forTesting(
+        idTokenProvider: () async => 'test-token',
+        appCheckTokenProvider: () async => null,
+        transport: (uri, headers, body, timeout) async {
+          observedTimeout = timeout;
+          throw TimeoutException('simulated timeout');
+        },
+      );
+
+      await expectLater(
+        () => client.call<Map<String, dynamic>>('submitOffer', {'rideId': 'r1'}),
+        throwsA(
+          isA<AppFunctionException>()
+              .having((e) => e.code, 'code', 'deadline-exceeded')
+              .having((e) => e.details?.toString(), 'details', contains('tokenMs='))
+              .having((e) => e.details?.toString(), 'details', contains('httpMs=')),
+        ),
+      );
+      expect(observedTimeout, const Duration(seconds: 30));
     });
   });
 }

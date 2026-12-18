@@ -1,6 +1,6 @@
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { FieldValue } from 'firebase-admin/firestore';
-import { db } from '../config/firebase';
+import { db, rtdb } from '../config/firebase';
 import { APP_CONSTANTS, REQUIRE_DRIVER_VERIFICATION } from '../config/constants';
 import { isDriverCnicCleared } from '../config/verificationPolicy';
 import {
@@ -46,6 +46,37 @@ export const onRideCreated = onDocumentCreated(
     const rideId = event.params.rideId;
 
     if (rideData.status !== 'REQUESTED') return;
+
+    const trackingToken =
+      typeof rideData.trackingToken === 'string' && rideData.trackingToken.trim()
+        ? rideData.trackingToken.trim()
+        : null;
+    if (trackingToken) {
+      // Await bounded RTDB seeding so Cloud Run Gen 2 does not throttle the
+      // container before public_tracking/{trackingToken} finishes writing.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const rtdbWrite = rtdb
+        .ref(`public_tracking/${trackingToken}`)
+        .set({
+          status: 'REQUESTED',
+          bookingType: rideData.bookingType ?? 'ride',
+          pickupAddress: rideData.pickup?.address ?? '',
+          dropoffAddress: rideData.dropoff?.address ?? '',
+          etaMinutes: Math.max(1, Math.round(Number(rideData.durationMin ?? 5))),
+          updatedAt: Date.now(),
+        });
+      rtdbWrite.catch(() => {});
+      await Promise.allSettled([
+        Promise.race([
+          rtdbWrite.finally(() => {
+            if (timer) clearTimeout(timer);
+          }),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 3500);
+          }),
+        ]),
+      ]);
+    }
 
     const pickupGeo = rideData.pickup?.geopoint;
     const dropoffGeo = rideData.dropoff?.geopoint;

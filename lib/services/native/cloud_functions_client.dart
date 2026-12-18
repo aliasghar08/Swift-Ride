@@ -360,8 +360,13 @@ class CloudFunctionsClient {
       AppDiagnosticLogService.instance.logWarning(
         tag: DiagnosticTag.http,
         code: 'slow-call',
-        shortMessage: '$functionName took ${stopwatch.elapsedMilliseconds}ms.',
-        details: 'region=$region',
+        shortMessage:
+            '$functionName took ${stopwatch.elapsedMilliseconds}ms (total ${totalStopwatch.elapsedMilliseconds}ms).',
+        details:
+            'region=$region tokenMs=${authStopwatch.elapsedMilliseconds} '
+            'appCheckMs=${appCheckStopwatch.elapsedMilliseconds} '
+            'httpMs=${stopwatch.elapsedMilliseconds} '
+            'totalMs=${totalStopwatch.elapsedMilliseconds}',
       );
     }
 

@@ -2,7 +2,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/v2';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { randomBytes } from 'crypto';
-import { db, rtdb } from '../../config/firebase';
+import { db } from '../../config/firebase';
 import { APP_CONSTANTS, calculateSuggestedFare } from '../../config/constants';
 import { assertAuthenticated } from '../../middleware/auth';
 import { validateInput, GeoLocationSchema } from '../../middleware/validation';
@@ -60,28 +60,7 @@ const RequestRideSchema = z.object({
   pickupNote: z.string().max(120).nullable().optional(),
 });
 
-function withBoundedTimeout<T>(
-  promise: Promise<T>,
-  ms: number,
-  label: string
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return new Promise<T>((resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(new Error(`${label} timed out after ${ms}ms`));
-    }, ms);
-    promise.then(
-      (value) => {
-        if (timer) clearTimeout(timer);
-        resolve(value);
-      },
-      (err) => {
-        if (timer) clearTimeout(timer);
-        reject(err);
-      }
-    );
-  });
-}
+let isWarmInstance = false;
 
 export const requestRide = onCall(
   {
@@ -92,7 +71,12 @@ export const requestRide = onCall(
   },
   async (request) => {
     const startMs = Date.now();
+    const coldStart = !isWarmInstance;
+    isWarmInstance = true;
+
+    const authStartMs = Date.now();
     const caller = await assertAuthenticated(request);
+    const authMs = Date.now() - authStartMs;
     const data = validateInput(RequestRideSchema, request.data);
 
     let parsedScheduledAt: Date | null = null;
@@ -149,7 +133,9 @@ export const requestRide = onCall(
     }
 
     // Fetch user profile to verify gender if femaleDriverOnly is requested
+    const readsStartMs = Date.now();
     const userDoc = await db.collection(APP_CONSTANTS.COLLECTIONS.USERS).doc(caller.uid).get();
+    const readsMs = Date.now() - readsStartMs;
     const userProfileGender = userDoc.data()?.gender?.toLowerCase();
 
     if (data.femaleDriverOnly) {
@@ -252,46 +238,16 @@ export const requestRide = onCall(
       completedAt: null,
     };
 
+    const writeStartMs = Date.now();
     await rideRef.set(ridePayload);
+    const writeMs = Date.now() - writeStartMs;
 
-    const [rtdbOutcome] = await Promise.allSettled([
-      withBoundedTimeout(
-        rtdb.ref(`public_tracking/${trackingToken}`).set({
-          status: 'REQUESTED',
-          bookingType: data.bookingType,
-          pickupAddress: data.pickup.address,
-          dropoffAddress: data.dropoff.address,
-          stops: normalizedStops.map((s) => ({
-            stopIndex: s.stopIndex,
-            address: s.location.address,
-            status: s.status,
-          })),
-          cargoSummary:
-            data.bookingType === 'cargo' && data.cargoDetails
-              ? `${data.cargoDetails.weightKg} kg • ${data.cargoDetails.category}${data.cargoDetails.isFragile ? ' (Fragile)' : ''}`
-              : null,
-          isBatched:
-            data.bookingType === 'cargo' &&
-            data.cargoDetails?.speedMode === 'ROUTE_SAVER_BATCH',
-          etaMinutes: Math.max(1, Math.round(data.durationMin)),
-          updatedAt: Date.now(),
-        }),
-        3500,
-        'rtdb_public_tracking'
-      ),
-    ]);
-    if (rtdbOutcome.status === 'rejected') {
-      logger.warn('[requestRide] non-critical RTDB write failed/timed out', {
-        rideId: rideRef.id,
-        reason:
-          rtdbOutcome.reason instanceof Error
-            ? rtdbOutcome.reason.message
-            : String(rtdbOutcome.reason),
-      });
-    }
-
-    logger.info('[requestRide] created', {
+    logger.info('[requestRide] timing', {
       rideId: rideRef.id,
+      coldStart,
+      authMs,
+      readsMs,
+      writeMs,
       totalMs: Date.now() - startMs,
     });
 

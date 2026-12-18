@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:swiftride/core/services/app_diagnostic_log_service.dart';
 import 'package:swiftride/services/native/cloud_functions_client.dart';
 
 void main() {
@@ -90,6 +91,33 @@ void main() {
         ),
       );
       expect(observedTimeout, const Duration(seconds: 30));
+    });
+
+    test('slow-call warning includes tokenMs, appCheckMs, httpMs, totalMs, and region', () async {
+      AppDiagnosticLogService.instance.clear();
+      final client = CloudFunctionsClient.forTesting(
+        idTokenProvider: () async => 'test-token',
+        appCheckTokenProvider: () async => null,
+        transport: (uri, headers, body, timeout) async {
+          await Future<void>.delayed(const Duration(milliseconds: 5050));
+          return CloudFunctionsHttpResponse(
+            statusCode: 200,
+            body: jsonEncode({'result': {'ok': true}}),
+          );
+        },
+      );
+
+      final res = await client.call<Map<String, dynamic>>('requestRide', {'rideId': 'r_slow'});
+      expect(res['ok'], isTrue);
+      final slowLog = AppDiagnosticLogService.instance.entries
+          .where((e) => e.code == 'slow-call')
+          .toList();
+      expect(slowLog, isNotEmpty);
+      expect(slowLog.last.details, contains('tokenMs='));
+      expect(slowLog.last.details, contains('appCheckMs='));
+      expect(slowLog.last.details, contains('httpMs='));
+      expect(slowLog.last.details, contains('totalMs='));
+      expect(slowLog.last.details, contains('region=us-central1'));
     });
   });
 }

@@ -93,11 +93,11 @@ void main() {
       expect(balanced.maxPolylinePoints, 200);
 
       final survival = NativeMapController.navigationCameraConfig(DevicePerformanceTier.survival);
-      expect(survival.tilt, 0.0);
+      expect(survival.tilt, 32.0);
       expect(survival.buildingsEnabled, isFalse);
       expect(survival.indoorEnabled, isFalse);
-      expect(survival.tiltGesturesEnabled, isFalse);
-      expect(survival.rotateGesturesEnabled, isFalse);
+      expect(survival.tiltGesturesEnabled, isTrue);
+      expect(survival.rotateGesturesEnabled, isTrue);
       expect(survival.maxPolylinePoints, 100);
     });
   });

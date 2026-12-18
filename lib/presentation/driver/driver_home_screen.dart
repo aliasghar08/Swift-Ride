@@ -126,6 +126,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
   final Set<String> _sendingOfferRideIds = <String>{};
   final OffRouteTracker _offRouteTracker = OffRouteTracker();
   String? _lastNavRideStageKey;
+  String? _lastNavEnteredStageKey;
   String? _autoArrivedNotifiedRideId;
   double _smoothedHeading = 0.0;
   final double _bottomAdHeight = 0.0;
@@ -332,11 +333,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
 
     if (!_isMapPanned && _mapController != null) {
       if (activeRide != null && _is3DNavigationMode) {
-        _mapController?.followNavigation(
-          target: snappedPoint,
-          bearing: _smoothedHeading,
-          zoom: 17.5,
-          tilt: 50.0,
+        _enterDrivingModeCamera(
+          locProv: _locProv,
+          lat: snappedPoint.latitude,
+          lng: snappedPoint.longitude,
+          activeRide: activeRide,
         );
       } else {
         _mapController?.animateCamera(
@@ -351,6 +352,66 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
         );
       }
     }
+  }
+
+  double _resolveDrivingBearing({
+    LocationProvider? locProv,
+    RideModel? activeRide,
+  }) {
+    final speedKmh = ((locProv?.speed ?? 0.0) * 3.6).clamp(0.0, 200.0);
+    if (speedKmh >= 4.0) return _smoothedHeading;
+    if (activeRide != null && locProv != null) {
+      final pts = _viewModel
+          .getCachedRoutePlan(activeRide.id)
+          ?.routes
+          .firstOrNull
+          ?.polylinePoints;
+      if (pts != null && pts.isNotEmpty) {
+        final lookAhead = NativeMapController.computeLookAheadBearing(
+          LatLng(locProv.latitude, locProv.longitude),
+          pts,
+        );
+        if (lookAhead != null) {
+          _smoothedHeading = lookAhead;
+          return lookAhead;
+        }
+      }
+    }
+    return _smoothedHeading != 0.0
+        ? _smoothedHeading
+        : (locProv?.heading ?? 0.0);
+  }
+
+  void _enterDrivingModeCamera({
+    LocationProvider? locProv,
+    double? lat,
+    double? lng,
+    RideModel? activeRide,
+    bool force = false,
+  }) {
+    final targetLat = lat ?? locProv?.latitude ?? 0.0;
+    final targetLng = lng ?? locProv?.longitude ?? 0.0;
+    if (targetLat == 0.0 && targetLng == 0.0) return;
+    final tierCfg =
+        NativeMapController.navigationCameraConfig(RuntimeDeviceProfiler.instance.tier);
+    final drivingTilt = math.max(30.0, tierCfg.tilt);
+    final speedKmh = ((locProv?.speed ?? 0.0) * 3.6).clamp(0.0, 200.0);
+    final drivingZoom = speedKmh > 60.0 ? 16.5 : 17.5;
+    final bottomPad = _bottomCardHeight > 0 ? _bottomCardHeight + 16.0 : 120.0;
+    final screenHeight = mounted ? MediaQuery.sizeOf(context).height : 800.0;
+    final topPad = NativeMapController.computeDrivingTopPadding(
+      screenHeight: screenHeight,
+      bottomPadding: bottomPad,
+    );
+    _mapController?.followNavigation(
+      target: LatLng(targetLat, targetLng),
+      bearing: _resolveDrivingBearing(locProv: locProv, activeRide: activeRide),
+      zoom: drivingZoom,
+      tilt: drivingTilt,
+      topPadding: topPad,
+      bottomPadding: bottomPad,
+      force: force,
+    );
   }
 
   /// Loads (once per rider) the phone number to dial for the active trip.
@@ -1446,7 +1507,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                 !_lastNavRideStageKey!.startsWith('${currentRide.id}_accepted'));
         _lastNavRideStageKey = stageKey;
         _offRouteTracker.reset();
-        WidgetsBinding.instance.addPostFrameCallback((_) {
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
           if (!mounted) return;
           if (wasAcceptedTransition) {
             Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
@@ -1457,22 +1518,42 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                 duration: Duration(seconds: 2),
               ),
             );
-            _mapController?.followNavigation(
-              target: LatLng(locProv.latitude, locProv.longitude),
-              bearing: locProv.heading,
-              zoom: 17.5,
-              tilt: 48.0,
+          }
+          if (!_isMapPanned && _is3DNavigationMode) {
+            _enterDrivingModeCamera(
+              locProv: locProv,
+              activeRide: currentRide,
+              force: true,
             );
           }
-          unawaited(
-            _viewModel.getOrFetchRoute(
-              currentRide,
-              driverLat: locProv.latitude,
-              driverLng: locProv.longitude,
-            ),
+          await _viewModel.getOrFetchRoute(
+            currentRide,
+            driverLat: locProv.latitude,
+            driverLng: locProv.longitude,
           );
+          if (mounted && !_isMapPanned && _is3DNavigationMode) {
+            _enterDrivingModeCamera(
+              locProv: locProv,
+              activeRide: currentRide,
+              force: true,
+            );
+          }
         });
       } else {
+        if (!_isMapPanned &&
+            _is3DNavigationMode &&
+            _lastNavEnteredStageKey != stageKey &&
+            _mapController != null) {
+          _lastNavEnteredStageKey = stageKey;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || _isMapPanned || !_is3DNavigationMode) return;
+            _enterDrivingModeCamera(
+              locProv: locProv,
+              activeRide: currentRide,
+              force: true,
+            );
+          });
+        }
         final activePts =
             _viewModel.getCachedRoutePlan(currentRide.id)?.routes.firstOrNull?.polylinePoints;
         if (activePts != null &&
@@ -1523,22 +1604,30 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
           body: Stack(
             children: [
               // 1. Dark Mode Real Google Maps View with Live Navigation
-              Listener(
-                onPointerDown: (_) {
-                  if (!_isMapPanned) {
-                    setState(() => _isMapPanned = true);
-                  }
-                },
-                child: GoogleMapView(
+              GoogleMapView(
                   initialCenter: LatLng(locProv.latitude, locProv.longitude),
                   initialZoom: 15,
+                  mode: currentRide != null
+                      ? MapMode.navigation
+                      : MapMode.viewOnly,
                   mapPadding: EdgeInsets.only(
+                    top: currentRide != null
+                        ? NativeMapController.computeDrivingTopPadding(
+                            screenHeight: screenHeight,
+                            bottomPadding:
+                                _bottomCardHeight > 0 ? _bottomCardHeight + 16 : 120.0,
+                          )
+                        : 0.0,
                     bottom: _bottomCardHeight > 0 ? _bottomCardHeight + 16 : 0,
                   ),
+                  onCameraMoveStarted: (isGesture) {
+                    if (isGesture && !_isMapPanned) {
+                      setState(() => _isMapPanned = true);
+                    }
+                  },
                   semanticsLabel: currentRide == null
                       ? 'Map of your area. You are online and awaiting requests.'
                       : 'Navigation map. Trip status: ${currentRide.status.displayName}.',
-                  mode: MapMode.navigation,
                   darkMode: true,
                   showTraffic: _showTraffic,
                   circles: _buildDemandCircles(),
@@ -1685,7 +1774,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                     ],
                   },
                 ),
-              ),
 
               // 1b. Active emergency alert banner
               if (rideProv.activeSos != null)
@@ -1744,11 +1832,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                     onRecenter: () {
                       setState(() => _isMapPanned = false);
                       if (_is3DNavigationMode) {
-                        _mapController?.followNavigation(
-                          target: LatLng(locProv.latitude, locProv.longitude),
-                          bearing: locProv.heading,
-                          zoom: 17.5,
-                          tilt: 50.0,
+                        _enterDrivingModeCamera(
+                          locProv: locProv,
+                          activeRide: currentRide,
+                          force: true,
                         );
                       } else {
                         _mapController?.animateCamera(
@@ -1767,11 +1854,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
                     onToggle3D: (is3D) {
                       setState(() => _is3DNavigationMode = is3D);
                       if (_is3DNavigationMode) {
-                        _mapController?.followNavigation(
-                          target: LatLng(locProv.latitude, locProv.longitude),
-                          bearing: locProv.heading,
-                          zoom: 17.5,
-                          tilt: 50.0,
+                        _enterDrivingModeCamera(
+                          locProv: locProv,
+                          activeRide: currentRide,
+                          force: true,
                         );
                       } else {
                         _mapController?.animateCamera(

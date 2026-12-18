@@ -31,6 +31,9 @@ class RealMapView extends StatefulWidget {
   /// Fires when camera position moves / drags.
   final ValueChanged<LatLng>? onCameraMove;
 
+  /// Fires when camera movement starts (`isGesture` is true only for user drags).
+  final ValueChanged<bool>? onCameraMoveStarted;
+
   /// Fires on map tap.
   final ValueChanged<LatLng>? onMapTap;
 
@@ -62,6 +65,7 @@ class RealMapView extends StatefulWidget {
     this.onPinChanged,
     this.onCameraIdle,
     this.onCameraMove,
+    this.onCameraMoveStarted,
     this.onMapTap,
     this.onPoiTap,
     this.showCenterPin = true,
@@ -309,6 +313,7 @@ class _RealMapViewState extends State<RealMapView> {
               onPoiTap: widget.onPoiTap,
               onCameraIdle: _onCameraIdle,
               onCameraMove: (pos) => _onPositionChanged(pos, true),
+              onCameraMoveStarted: widget.onCameraMoveStarted,
               onMapCreated: (ctrl) {
                 _controller = ctrl;
                 ctrl.setPadding(widget.mapPadding);

@@ -45,6 +45,8 @@ class NativeMapView(
     private val poiService = AndroidMapPoiService(context, channel)
 
     private var googleMap: GoogleMap? = null
+    private var currentPadTopPx: Int = 0
+    private var currentPadBottomPx: Int = 0
     private val markers = mutableMapOf<String, Marker>()
     private val markerHues = mutableMapOf<String, Float>()
     private val markerIconCache = mutableMapOf<Float, BitmapDescriptor>()
@@ -179,6 +181,13 @@ class NativeMapView(
             )
         }
 
+        map.setOnCameraMoveStartedListener { reason ->
+            channel.invokeMethod(
+                "onCameraMoveStarted",
+                mapOf("isGesture" to (reason == GoogleMap.OnCameraMoveStartedListener.REASON_GESTURE))
+            )
+        }
+
         channel.invokeMethod("onMapReady", null)
     }
 
@@ -191,14 +200,19 @@ class NativeMapView(
                 val zoom = (call.argument<Number>("zoom"))?.toFloat()
                 val bearing = (call.argument<Number>("bearing"))?.toFloat()
                 val tilt = (call.argument<Number>("tilt"))?.toFloat()
+                val paddingTop = (call.argument<Number>("paddingTop"))?.toInt()
                 val paddingBottom = (call.argument<Number>("paddingBottom"))?.toInt()
                 val durationMs = (call.argument<Number>("durationMs"))?.toInt()
                 val target = LatLng(lat, lng)
 
                 if (map != null) {
-                    if (paddingBottom != null) {
+                    if (paddingTop != null || paddingBottom != null) {
                         val density = containerView.resources.displayMetrics.density
-                        map.setPadding(0, 0, 0, (paddingBottom * density).toInt().coerceAtLeast(0))
+                        val topPx = paddingTop?.let { (it * density).toInt().coerceAtLeast(0) } ?: currentPadTopPx
+                        val bottomPx = paddingBottom?.let { (it * density).toInt().coerceAtLeast(0) } ?: currentPadBottomPx
+                        currentPadTopPx = topPx
+                        currentPadBottomPx = bottomPx
+                        map.setPadding(0, topPx, 0, bottomPx)
                     }
                     val cameraBuilder = com.google.android.gms.maps.model.CameraPosition.builder()
                         .target(target)
@@ -223,12 +237,9 @@ class NativeMapView(
                 val bottom = (call.argument<Number>("bottom"))?.toFloat() ?: 0f
                 if (map != null) {
                     val density = containerView.resources.displayMetrics.density
-                    map.setPadding(
-                        0,
-                        (top * density).toInt().coerceAtLeast(0),
-                        0,
-                        (bottom * density).toInt().coerceAtLeast(0)
-                    )
+                    currentPadTopPx = (top * density).toInt().coerceAtLeast(0)
+                    currentPadBottomPx = (bottom * density).toInt().coerceAtLeast(0)
+                    map.setPadding(0, currentPadTopPx, 0, currentPadBottomPx)
                     result.success(true)
                 } else {
                     result.success(false)
@@ -341,6 +352,7 @@ class NativeMapView(
                                 .title(title)
                                 .icon(cachedIcon)
                                 .rotation(rotation)
+                                .flat(rotation != 0f || id.contains("driver"))
                                 .zIndex(zIndex)
                                 .anchor(0.5f, 0.5f)
 

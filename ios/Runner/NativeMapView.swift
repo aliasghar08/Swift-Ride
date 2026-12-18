@@ -130,6 +130,12 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
     ])
   }
 
+  func mapView(_ mapView: GMSMapView, willMove gesture: Bool) {
+    channel.invokeMethod("onCameraMoveStarted", arguments: [
+      "isGesture": gesture
+    ])
+  }
+
   func mapView(_ mapView: GMSMapView, didChange position: GMSCameraPosition) {
     channel.invokeMethod("onCameraMove", arguments: [
       "latitude": position.target.latitude,
@@ -153,11 +159,13 @@ class NativeMapView: NSObject, FlutterPlatformView, GMSMapViewDelegate {
       let lng = (args["longitude"] as? NSNumber)?.doubleValue ?? initialLng
       let target = CLLocationCoordinate2D(latitude: lat, longitude: lng)
 
-      if let paddingBottom = (args["paddingBottom"] as? NSNumber)?.doubleValue {
+      let paddingTop = (args["paddingTop"] as? NSNumber)?.doubleValue
+      let paddingBottom = (args["paddingBottom"] as? NSNumber)?.doubleValue
+      if paddingTop != nil || paddingBottom != nil {
         mapView.padding = UIEdgeInsets(
-          top: mapView.padding.top,
+          top: CGFloat(max(0.0, paddingTop ?? Double(mapView.padding.top))),
           left: 0,
-          bottom: CGFloat(max(0.0, paddingBottom)),
+          bottom: CGFloat(max(0.0, paddingBottom ?? Double(mapView.padding.bottom))),
           right: 0
         )
       }

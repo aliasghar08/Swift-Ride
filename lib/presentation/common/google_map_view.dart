@@ -18,6 +18,7 @@ class GoogleMapView extends StatelessWidget {
   final ValueChanged<LatLng>? onPinChanged;
   final ValueChanged<LatLng>? onCameraIdle;
   final ValueChanged<LatLng>? onCameraMove;
+  final ValueChanged<bool>? onCameraMoveStarted;
   final ValueChanged<LatLng>? onMapTap;
   final ValueChanged<MapPoi>? onPoiTap;
   final bool showCenterPin;
@@ -42,6 +43,7 @@ class GoogleMapView extends StatelessWidget {
     this.onPinChanged,
     this.onCameraIdle,
     this.onCameraMove,
+    this.onCameraMoveStarted,
     this.onMapTap,
     this.onPoiTap,
     this.showCenterPin = true,
@@ -66,6 +68,7 @@ class GoogleMapView extends StatelessWidget {
       onPinChanged: onPinChanged,
       onCameraIdle: onCameraIdle,
       onCameraMove: onCameraMove,
+      onCameraMoveStarted: onCameraMoveStarted,
       onMapTap: onMapTap,
       onPoiTap: onPoiTap,
       showCenterPin: showCenterPin,

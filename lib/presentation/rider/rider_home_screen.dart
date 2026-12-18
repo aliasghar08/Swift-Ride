@@ -121,6 +121,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
   int _poiGeocodeSeq = 0;
   String? _lastRouteId;
   bool _is3DNavigationMode = false;
+  String? _lastNavStageKey;
   bool _showTraffic = true;
 
   void _fitSelectedRoute() {
@@ -930,7 +931,16 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
           final ctrl = _mapController;
           if (ctrl == null) return;
           if (currentRide != null) {
-            if (!_userMovedMap && _is3DNavigationMode) {
+            final stageKey = '${currentRide.id}_${currentRide.status.name}';
+            final isStageTransition = _lastNavStageKey != stageKey;
+            _lastNavStageKey = stageKey;
+            if (!_userMovedMap &&
+                (_is3DNavigationMode ||
+                    currentRide.status == RideStatus.inProgress)) {
+              if (!_is3DNavigationMode &&
+                  currentRide.status == RideStatus.inProgress) {
+                _is3DNavigationMode = true;
+              }
               final lat = (driverTelemetry != null && !driverTelemetry.isStale)
                   ? driverTelemetry.latitude
                   : currentRide.pickup.latitude;
@@ -938,15 +948,26 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   ? driverTelemetry.longitude
                   : currentRide.pickup.longitude;
               final heading = driverTelemetry?.heading ?? 0.0;
+              final bottomPad =
+                  _bottomSheetHeight > 0 ? _bottomSheetHeight + 16 : 120.0;
+              final screenH = mounted ? MediaQuery.sizeOf(context).height : 800.0;
+              final topPad = NativeMapController.computeDrivingTopPadding(
+                screenHeight: screenH,
+                bottomPadding: bottomPad,
+              );
               ctrl.followNavigation(
                 target: LatLng(lat, lng),
                 bearing: heading,
                 zoom: 17.5,
                 tilt: 48.0,
+                topPadding: topPad,
+                bottomPadding: bottomPad,
+                force: isStageTransition,
               );
             }
             return;
           }
+          _lastNavStageKey = null;
           final sel = _viewModel.selectedRoute;
           if (sel != null && sel.polylinePoints.isNotEmpty) {
             final routeId =
@@ -1262,19 +1283,28 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
         return Scaffold(
           body: Stack(
             children: [
-              Listener(
-                onPointerDown: (_) {
-                  if (!_userMovedMap && !_isPinningOnMap && !_viewModel.isPinMode) {
-                    setState(() => _userMovedMap = true);
-                  }
-                },
-                child: GoogleMapView(
+                GoogleMapView(
                   initialCenter: LatLng(locProv.latitude, locProv.longitude),
                   initialZoom: 15,
                   showCenterPin: false,
                   mapPadding: EdgeInsets.only(
+                    top: currentRide != null
+                        ? NativeMapController.computeDrivingTopPadding(
+                            screenHeight: MediaQuery.sizeOf(context).height,
+                            bottomPadding:
+                                _bottomSheetHeight > 0 ? _bottomSheetHeight + 16 : 120.0,
+                          )
+                        : 0.0,
                     bottom: _bottomSheetHeight > 0 ? _bottomSheetHeight + 16 : 0,
                   ),
+                  onCameraMoveStarted: (isGesture) {
+                    if (isGesture &&
+                        !_userMovedMap &&
+                        !_isPinningOnMap &&
+                        !_viewModel.isPinMode) {
+                      setState(() => _userMovedMap = true);
+                    }
+                  },
                   semanticsLabel: (_isPinningOnMap || _viewModel.isPinMode)
                       ? 'Map with a pin at the centre. Drag to choose a location.'
                       : (currentRide != null
@@ -1479,7 +1509,6 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                   }(),
                   polylines: polylines,
                 ),
-              ),
 
               // 1c. Live Navigation HUD for Rider
               if (currentRide != null &&
@@ -1535,11 +1564,18 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                     onRecenter: () {
                       setState(() => _userMovedMap = false);
                       if (_is3DNavigationMode) {
+                        final bottomPad = _bottomSheetHeight > 0 ? _bottomSheetHeight + 16 : 120.0;
                         _mapController?.followNavigation(
                           target: LatLng(anchorLat, anchorLng),
                           bearing: anchorHeading,
                           zoom: 17.5,
                           tilt: 48.0,
+                          topPadding: NativeMapController.computeDrivingTopPadding(
+                            screenHeight: MediaQuery.sizeOf(context).height,
+                            bottomPadding: bottomPad,
+                          ),
+                          bottomPadding: bottomPad,
+                          force: true,
                         );
                       } else {
                         _mapController?.animateCamera(
@@ -1557,11 +1593,18 @@ class _RiderHomeScreenState extends State<RiderHomeScreen>
                     onToggle3D: (is3D) {
                       setState(() => _is3DNavigationMode = is3D);
                       if (_is3DNavigationMode) {
+                        final bottomPad = _bottomSheetHeight > 0 ? _bottomSheetHeight + 16 : 120.0;
                         _mapController?.followNavigation(
                           target: LatLng(anchorLat, anchorLng),
                           bearing: anchorHeading,
                           zoom: 17.5,
                           tilt: 48.0,
+                          topPadding: NativeMapController.computeDrivingTopPadding(
+                            screenHeight: MediaQuery.sizeOf(context).height,
+                            bottomPadding: bottomPad,
+                          ),
+                          bottomPadding: bottomPad,
+                          force: true,
                         );
                       } else {
                         _mapController?.animateCamera(

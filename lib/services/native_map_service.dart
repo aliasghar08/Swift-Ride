@@ -625,15 +625,117 @@ class NativeMapController {
         double bearing,
         double zoom,
         double tilt,
+        double? topPadding,
         double? bottomPadding,
+        int durationMs,
       }),
       bool> _followCameraSlot = ConflatedTaskSlot();
+
+  bool _isMapReady = false;
+  ({
+    LatLng target,
+    double bearing,
+    double zoom,
+    double? tilt,
+    double? topPadding,
+    double? bottomPadding,
+    int durationMs,
+    bool force,
+  })? _pendingFollowPose;
 
   LatLng? _lastFollowTarget;
   double? _lastFollowBearing;
   double? _lastFollowZoom;
   double? _lastFollowTilt;
+  double? _lastFollowTopPadding;
   double? _lastFollowBottomPadding;
+
+  /// Marks the underlying native map ready and replays any queued Driving Mode camera.
+  void markMapReady() {
+    _isMapReady = true;
+    final pending = _pendingFollowPose;
+    _pendingFollowPose = null;
+    if (pending != null) {
+      unawaited(
+        followNavigation(
+          target: pending.target,
+          bearing: pending.bearing,
+          zoom: pending.zoom,
+          tilt: pending.tilt,
+          topPadding: pending.topPadding,
+          bottomPadding: pending.bottomPadding,
+          durationMs: pending.durationMs,
+          force: pending.force,
+        ),
+      );
+    }
+  }
+
+  /// Computes driving-mode `topPadding` from [screenHeight] and [bottomPadding]
+  /// so Google Maps' padded center places the vehicle puck in the lower third
+  /// (~62-66% down in portrait) while clamping safely on short/landscape screens.
+  static double computeDrivingTopPadding({
+    required double screenHeight,
+    required double bottomPadding,
+  }) {
+    if (screenHeight < 420.0) return 0.0;
+    final maxTop = math.max(110.0, screenHeight - bottomPadding - 180.0);
+    return (bottomPadding + screenHeight * 0.24).clamp(110.0, maxTop);
+  }
+
+  /// Computes initial look-ahead bearing along [polylinePoints] from [origin]
+  /// so stationary drivers entering Driving Mode align along the road ahead.
+  static double? computeLookAheadBearing(
+    LatLng origin,
+    List<LatLng> polylinePoints, {
+    double minAheadMeters = 25.0,
+  }) {
+    if (polylinePoints.isEmpty) return null;
+    var bestIdx = 0;
+    var bestDist = double.infinity;
+    for (var i = 0; i < polylinePoints.length; i++) {
+      final d = GeohashUtil.distanceKm(
+        origin.latitude,
+        origin.longitude,
+        polylinePoints[i].latitude,
+        polylinePoints[i].longitude,
+      );
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    LatLng? ahead;
+    for (var i = bestIdx; i < polylinePoints.length; i++) {
+      final dMeters = GeohashUtil.distanceKm(
+            origin.latitude,
+            origin.longitude,
+            polylinePoints[i].latitude,
+            polylinePoints[i].longitude,
+          ) *
+          1000.0;
+      if (dMeters >= minAheadMeters) {
+        ahead = polylinePoints[i];
+        break;
+      }
+    }
+    ahead ??= polylinePoints.last;
+    final distMeters = GeohashUtil.distanceKm(
+          origin.latitude,
+          origin.longitude,
+          ahead.latitude,
+          ahead.longitude,
+        ) *
+        1000.0;
+    if (distMeters < 2.0) return null;
+    final lat1 = origin.latitude * math.pi / 180.0;
+    final lat2 = ahead.latitude * math.pi / 180.0;
+    final dLng = (ahead.longitude - origin.longitude) * math.pi / 180.0;
+    final y = math.sin(dLng) * math.cos(lat2);
+    final x = math.cos(lat1) * math.sin(lat2) -
+        math.sin(lat1) * math.cos(lat2) * math.cos(dLng);
+    return ((math.atan2(y, x) * 180.0 / math.pi) + 360.0) % 360.0;
+  }
 
   /// Returns adaptive 3D camera, building, gesture, and polyline vertex budgets
   /// for the active [DevicePerformanceTier].
@@ -663,11 +765,11 @@ class NativeMapController {
           maxPolylinePoints: 200,
         ),
       DevicePerformanceTier.survival => (
-          tilt: 0.0,
+          tilt: 32.0,
           buildingsEnabled: false,
           indoorEnabled: false,
-          tiltGesturesEnabled: false,
-          rotateGesturesEnabled: false,
+          tiltGesturesEnabled: true,
+          rotateGesturesEnabled: true,
           maxPolylinePoints: 100,
         ),
     };
@@ -695,22 +797,38 @@ class NativeMapController {
   }
 
   /// 3D navigation perspective follow camera with movement/bearing deadband
-  /// (`< 3.0 m` AND `< 4.0°`) and single-slot conflation so rapid GPS ticks never
-  /// flood or cancel in-flight MethodChannel animations.
+  /// (`< 3.0 m` AND `< 4.0°`, bypassed when [force] is true) and single-slot
+  /// conflation so rapid GPS ticks never flood or cancel in-flight animations.
   Future<bool> followNavigation({
     required LatLng target,
     required double bearing,
     double zoom = 17.5,
     double? tilt,
+    double? topPadding,
     double? bottomPadding,
     int durationMs = 280,
+    bool force = false,
   }) async {
+    if (!_isMapReady && !Platform.environment.containsKey('FLUTTER_TEST')) {
+      _pendingFollowPose = (
+        target: target,
+        bearing: bearing,
+        zoom: zoom,
+        tilt: tilt,
+        topPadding: topPadding,
+        bottomPadding: bottomPadding,
+        durationMs: durationMs,
+        force: force,
+      );
+      return true;
+    }
+
     final effectiveTilt =
         tilt ?? navigationCameraConfig(RuntimeDeviceProfiler.instance.tier).tilt;
 
     final prevTarget = _lastFollowTarget;
     final prevBearing = _lastFollowBearing;
-    if (prevTarget != null && prevBearing != null) {
+    if (!force && prevTarget != null && prevBearing != null) {
       final movedMeters = GeohashUtil.distanceKm(
             prevTarget.latitude,
             prevTarget.longitude,
@@ -721,8 +839,14 @@ class NativeMapController {
       final bearingDelta = _shortestBearingDeltaDeg(prevBearing, bearing);
       final sameZoom = _lastFollowZoom == zoom;
       final sameTilt = _lastFollowTilt == effectiveTilt;
+      final sameTopPad = _lastFollowTopPadding == topPadding;
       final samePad = _lastFollowBottomPadding == bottomPadding;
-      if (movedMeters < 3.0 && bearingDelta < 4.0 && sameZoom && sameTilt && samePad) {
+      if (movedMeters < 3.0 &&
+          bearingDelta < 4.0 &&
+          sameZoom &&
+          sameTilt &&
+          sameTopPad &&
+          samePad) {
         return false;
       }
     }
@@ -734,13 +858,16 @@ class NativeMapController {
           bearing: bearing,
           zoom: zoom,
           tilt: effectiveTilt,
+          topPadding: topPadding,
           bottomPadding: bottomPadding,
+          durationMs: durationMs,
         ),
         (pose) async {
           _lastFollowTarget = pose.target;
           _lastFollowBearing = pose.bearing;
           _lastFollowZoom = pose.zoom;
           _lastFollowTilt = pose.tilt;
+          _lastFollowTopPadding = pose.topPadding;
           _lastFollowBottomPadding = pose.bottomPadding;
 
           final args = <String, dynamic>{
@@ -749,7 +876,9 @@ class NativeMapController {
             'zoom': pose.zoom,
             'tilt': pose.tilt,
             'bearing': pose.bearing,
-            'durationMs': durationMs,
+            'durationMs': pose.durationMs,
+            if (pose.topPadding != null)
+              'paddingTop': pose.topPadding!.round(),
             if (pose.bottomPadding != null)
               'paddingBottom': pose.bottomPadding!.round(),
           };

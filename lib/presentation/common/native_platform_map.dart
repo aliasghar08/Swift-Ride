@@ -22,6 +22,7 @@ class NativePlatformMap extends StatefulWidget {
   final ValueChanged<MapPoi>? onPoiTap;
   final ValueChanged<LatLng>? onCameraIdle;
   final ValueChanged<LatLng>? onCameraMove;
+  final ValueChanged<bool>? onCameraMoveStarted;
   final ValueChanged<NativeMapController>? onMapCreated;
   final VoidCallback? onMapReady;
 
@@ -38,6 +39,7 @@ class NativePlatformMap extends StatefulWidget {
     this.onPoiTap,
     this.onCameraIdle,
     this.onCameraMove,
+    this.onCameraMoveStarted,
     this.onMapCreated,
     this.onMapReady,
   });
@@ -104,13 +106,19 @@ class _NativePlatformMapState extends State<NativePlatformMap> with WidgetsBindi
         .setMethodCallHandler((call) async {
       switch (call.method) {
         case 'onMapReady':
-          widget.onMapReady?.call();
           if (widget.markers.isNotEmpty) {
             ctrl.setMarkers(widget.markers);
           }
           if (widget.polylines.isNotEmpty) {
             ctrl.setPolylines(widget.polylines);
           }
+          ctrl.markMapReady();
+          widget.onMapReady?.call();
+          break;
+        case 'onCameraMoveStarted':
+          final args = call.arguments;
+          final isGesture = args is Map && args['isGesture'] == true;
+          widget.onCameraMoveStarted?.call(isGesture);
           break;
         case 'onMapTap':
           final lat = ((call.arguments as Map)['latitude'] as num?)?.toDouble();

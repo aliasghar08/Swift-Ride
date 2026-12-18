@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'core/provider/custom_provider.dart';
 import 'core/routing/app_router.dart';
 import 'core/services/app_diagnostic_log_service.dart';
+import 'presentation/driver/widgets/global_incoming_ride_overlay.dart';
 import 'services/presence_service.dart';
 import 'core/services/runtime_device_profiler.dart';
 import 'core/theme/app_theme.dart';
@@ -320,7 +321,14 @@ class _SwiftRideAppState extends State<SwiftRideApp> with WidgetsBindingObserver
             if (child == null) return const SizedBox.shrink();
             return Column(
               children: [
-                Expanded(child: child),
+                Expanded(
+                  child: Stack(
+                    children: [
+                      child,
+                      const GlobalIncomingRideOverlay(),
+                    ],
+                  ),
+                ),
                 const ReservedBottomAdBar(),
               ],
             );

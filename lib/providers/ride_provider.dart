@@ -806,6 +806,12 @@ class RideProvider extends ChangeNotifier {
     );
   }
 
+  @visibleForTesting
+  void putAvailableRidesForTesting(List<RideModel> rides) {
+    _availableRides = List<RideModel>.from(rides);
+    notifyListeners();
+  }
+
   static const int maxErrorLogs = 15;
   final List<RideErrorLogEntry> _errorLogs = [];
   List<RideErrorLogEntry> get errorLogs => List.unmodifiable(_errorLogs);

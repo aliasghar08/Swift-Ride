@@ -28,6 +28,16 @@ import '../../presentation/profile/profile_screen.dart';
 class MainShellScreen extends StatefulWidget {
   const MainShellScreen({super.key});
 
+  /// True while [DriverHomeScreen] Cockpit is mounted so [GlobalIncomingRideOverlay]
+  /// avoids rendering a duplicate incoming ride card.
+  static final ValueNotifier<bool> isDriverCockpitVisible =
+      ValueNotifier<bool>(false);
+
+  /// Allows [GlobalIncomingRideOverlay] to switch the Driver bottom nav tab
+  /// (e.g., to `0` Cockpit on Accept) from any screen.
+  static final ValueNotifier<int?> requestedDriverTab =
+      ValueNotifier<int?>(null);
+
   @override
   State<MainShellScreen> createState() => _MainShellScreenState();
 }
@@ -43,6 +53,21 @@ class _MainShellScreenState extends State<MainShellScreen> {
   String? _lastPassengerRideLifecycleKey;
   String? _seenOffersForRideId;
   final Set<String> _seenOfferIds = <String>{};
+
+  void _onRequestedDriverTabChanged() {
+    final target = MainShellScreen.requestedDriverTab.value;
+    if (target == null) return;
+    MainShellScreen.requestedDriverTab.value = null;
+    if (mounted && _driverTabIndex != target) {
+      setState(() => _driverTabIndex = target);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    MainShellScreen.requestedDriverTab.addListener(_onRequestedDriverTabChanged);
+  }
 
   @override
   void didChangeDependencies() {
@@ -94,16 +119,16 @@ class _MainShellScreenState extends State<MainShellScreen> {
         );
       }
 
+      driverProv.loadForUser(auth.currentUser.id);
       if (asDriver) {
         PushNotificationService.instance.ensurePermissionAndSyncToken(
           userId: auth.currentUser.id,
         );
         rideProv.watchAvailableRides();
-        // Load the real driver profile and earnings. The cockpit previously
-        // showed a fabricated driver with invented takings.
-        driverProv.loadForUser(auth.currentUser.id);
+      } else if (driverProv.isOnline) {
+        // Keep incoming ride stream alive when an online driver browses Passenger mode.
+        rideProv.watchAvailableRides();
       } else {
-        // Cancel active driver snapshot streams immediately when in Rider mode
         rideProv.stopWatchingAvailableRides();
       }
       // Restore an in-flight trip after a relaunch, so backgrounding the app
@@ -114,6 +139,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
 
   @override
   void dispose() {
+    MainShellScreen.requestedDriverTab.removeListener(_onRequestedDriverTabChanged);
     _fcm.dispose();
     super.dispose();
   }

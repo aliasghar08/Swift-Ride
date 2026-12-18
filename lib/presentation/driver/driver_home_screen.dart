@@ -8,6 +8,7 @@ import '../../services/ride_dispatch_service.dart';
 import 'widgets/ride_offer_countdown_badge.dart';
 import '../../core/config/app_config.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/routing/app_router.dart';
 
 import '../../core/provider/custom_provider.dart';
 import '../../core/theme/app_theme.dart';
@@ -135,6 +136,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) MainShellScreen.isDriverCockpitVisible.value = true;
+    });
     WidgetsBinding.instance.addObserver(this);
     _viewModel = DriverViewModel();
     NativeStorageService().getBool('promo_dismissed_women_driver_mode_v1').then((val) {
@@ -687,6 +691,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      MainShellScreen.isDriverCockpitVisible.value = false;
+    });
     WidgetsBinding.instance.removeObserver(this);
     _hotspotSub?.cancel();
     _locProv?.onLocationUpdate = null;

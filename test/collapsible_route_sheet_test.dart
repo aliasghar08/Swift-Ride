@@ -214,5 +214,98 @@ void main() {
       expect(find.text('Incoming Driver Offer Card'), findsNothing);
       expect(find.byIcon(Icons.keyboard_arrow_up_rounded), findsOneWidget);
     });
+
+    testWidgets(
+      'supports full-card opaque drag from empty margin/chevron, flicks, scroll-body downward handoff, and compactAction tap',
+      (tester) async {
+        var accepted = false;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: CollapsibleRouteSheet(
+                      resetKey: 'drag_physics_1',
+                      compactTitle: 'Bike • PKR 110',
+                      compactSubtitle: '4.2 km • Aspire College',
+                      compactAction: ElevatedButton(
+                        onPressed: () => accepted = true,
+                        child: const Text('Accept'),
+                      ),
+                      expandedChild: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: List.generate(
+                          12,
+                          (i) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: Text('Expanded Item $i'),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Tapping compactAction fires immediately without opening the sheet
+        await tester.tap(find.text('Accept'));
+        await tester.pumpAndSettle();
+        expect(accepted, isTrue);
+        expect(find.text('Expanded Item 0'), findsNothing);
+
+        // 2. Dragging upward from empty margin beside the drag pill opens the sheet
+        final sheetBox = tester.getRect(find.byType(CollapsibleRouteSheet));
+        await tester.dragFrom(
+          Offset(sheetBox.left + 20, sheetBox.top + 12),
+          const Offset(0, -140),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Expanded Item 0'), findsOneWidget);
+
+        // 3. Dragging downward from inside expanded scroll body (offset == 0) collapses it
+        await tester.drag(find.text('Expanded Item 0'), const Offset(0, 180));
+        await tester.pumpAndSettle();
+        expect(find.text('Expanded Item 0'), findsNothing);
+
+        // 4. Short upward flick on chevron snaps open
+        await tester.fling(
+          find.byIcon(Icons.keyboard_arrow_up_rounded),
+          const Offset(0, -80),
+          600,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Expanded Item 0'), findsOneWidget);
+
+        // 5. Short downward flick snaps closed
+        await tester.fling(
+          find.text('Drag down to collapse'),
+          const Offset(0, 80),
+          600,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Expanded Item 0'), findsNothing);
+
+        // 6. Re-open, then verify horizontal swipe / sub-slop wobble does NOT collapse
+        await tester.fling(
+          find.byIcon(Icons.keyboard_arrow_up_rounded),
+          const Offset(0, -80),
+          600,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Expanded Item 0'), findsOneWidget);
+
+        await tester.drag(find.text('Expanded Item 0'), const Offset(48, 5));
+        await tester.pumpAndSettle();
+        expect(find.text('Expanded Item 0'), findsOneWidget);
+      },
+    );
   });
 }

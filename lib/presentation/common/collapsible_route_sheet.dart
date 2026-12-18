@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/theme/app_theme.dart';
@@ -85,8 +88,16 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final CurvedAnimation _curved;
+  final ScrollController _scrollController = ScrollController();
+
   bool _isDragging = false;
   double _dragStartValue = 0.0;
+
+  // Scroll-to-collapse handoff state when expanded body is at offset <= 0.
+  bool _handoffDragging = false;
+  Offset _handoffDownPos = Offset.zero;
+  double _lastPointerY = 0.0;
+  VelocityTracker? _handoffVelocityTracker;
 
   bool get _defaultExpanded => widget.initialExpanded || widget.initiallyExpanded;
 
@@ -115,12 +126,14 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
     super.didUpdateWidget(oldWidget);
     if (widget.resetKey != oldWidget.resetKey) {
       _isDragging = false;
+      _handoffDragging = false;
       _controller.value = _defaultExpanded ? 1.0 : 0.0;
     }
   }
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _curved.dispose();
     _controller.dispose();
     super.dispose();
@@ -128,6 +141,7 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
 
   void _toggleExpanded() {
     _isDragging = false;
+    _handoffDragging = false;
     HapticFeedback.selectionClick();
     if (_controller.value >= 0.5) {
       _controller.reverse();
@@ -143,7 +157,8 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
   }
 
   void _handleDragUpdate(DragUpdateDetails details, double dragRange) {
-    final next = (_controller.value - details.delta.dy / dragRange).clamp(0.0, 1.0);
+    final next =
+        (_controller.value - details.delta.dy / dragRange).clamp(0.0, 1.0);
     _controller.value = next;
   }
 
@@ -152,16 +167,72 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
     setState(() => _isDragging = false);
     HapticFeedback.selectionClick();
     final isOpeningDrag = _controller.value >= _dragStartValue;
-    final shouldExpand = velocity < -150.0 ||
-        (velocity <= 150.0 &&
+    final shouldExpand = velocity < -250.0 ||
+        (velocity <= 250.0 &&
             (isOpeningDrag
-                ? _controller.value >= 0.4
-                : _controller.value > 0.65));
+                ? _controller.value >= 0.25
+                : _controller.value > 0.75));
     if (shouldExpand) {
       _controller.forward();
     } else {
       _controller.reverse();
     }
+  }
+
+  void _onBodyPointerDown(PointerDownEvent event) {
+    _handoffDownPos = event.position;
+    _lastPointerY = event.position.dy;
+    _handoffDragging = false;
+    _handoffVelocityTracker = VelocityTracker.withKind(event.kind)
+      ..addPosition(event.timeStamp, event.position);
+  }
+
+  void _onBodyPointerMove(PointerMoveEvent event, double dragRange) {
+    _handoffVelocityTracker?.addPosition(event.timeStamp, event.position);
+    final dy = event.position.dy - _lastPointerY;
+    _lastPointerY = event.position.dy;
+
+    final hasSingleScrollPos =
+        _scrollController.hasClients && _scrollController.positions.length == 1;
+    final atTop = !hasSingleScrollPos || _scrollController.offset <= 0.5;
+    if (!_handoffDragging) {
+      final totalDx = event.position.dx - _handoffDownPos.dx;
+      final totalDy = event.position.dy - _handoffDownPos.dy;
+      if (_controller.value >= 0.99 &&
+          atTop &&
+          totalDy > 8.0 &&
+          totalDy.abs() > totalDx.abs()) {
+        _handoffDragging = true;
+        if (!_isDragging) {
+          _controller.stop();
+          _dragStartValue = _controller.value;
+          setState(() => _isDragging = true);
+        }
+      }
+    }
+    if (_handoffDragging) {
+      _controller.value =
+          (_controller.value - dy / dragRange).clamp(0.0, 1.0);
+      if (hasSingleScrollPos && _scrollController.offset != 0.0) {
+        _scrollController.jumpTo(0.0);
+      }
+    }
+  }
+
+  void _onBodyPointerUpOrCancel() {
+    if (!_handoffDragging) {
+      _handoffVelocityTracker = null;
+      return;
+    }
+    _handoffDragging = false;
+    final vy = _handoffVelocityTracker?.getVelocity().pixelsPerSecond.dy ?? 0.0;
+    _handoffVelocityTracker = null;
+    _handleDragEnd(
+      DragEndDetails(
+        velocity: Velocity(pixelsPerSecond: Offset(0, vy)),
+        primaryVelocity: vy,
+      ),
+    );
   }
 
   @override
@@ -190,6 +261,29 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
               final isExpandedVisual = t >= 0.5;
               final collapsedOpacity = (1.0 - t * 2.5).clamp(0.0, 1.0);
 
+              final expandedScrollView = ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: effectiveMaxHeight - 52,
+                ),
+                child: Listener(
+                  onPointerDown: _onBodyPointerDown,
+                  onPointerMove: (e) => _onBodyPointerMove(e, dragRange),
+                  onPointerUp: (_) => _onBodyPointerUpOrCancel(),
+                  onPointerCancel: (_) => _onBodyPointerUpOrCancel(),
+                  child: SingleChildScrollView(
+                    controller: _scrollController,
+                    physics: const ClampingScrollPhysics(),
+                    padding: EdgeInsets.fromLTRB(
+                      widget.horizontalPadding,
+                      0,
+                      widget.horizontalPadding,
+                      12,
+                    ),
+                    child: widget.expandedChild,
+                  ),
+                ),
+              );
+
               return Container(
                 decoration: BoxDecoration(
                   color: isDark
@@ -212,12 +306,13 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Drag & tap handle header
+                    // Full-card opaque drag & tap header surface
                     GestureDetector(
-                      behavior: HitTestBehavior.deferToChild,
+                      behavior: HitTestBehavior.opaque,
                       onTap: _toggleExpanded,
                       onVerticalDragStart: _handleDragStart,
-                      onVerticalDragUpdate: (d) => _handleDragUpdate(d, dragRange),
+                      onVerticalDragUpdate: (d) =>
+                          _handleDragUpdate(d, dragRange),
                       onVerticalDragEnd: _handleDragEnd,
                       child: Padding(
                         padding: EdgeInsets.fromLTRB(
@@ -229,16 +324,16 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            // Centered drag pill (36x4dp)
+                            // Centered crisp drag pill (44x4.5dp)
                             Center(
                               child: Container(
-                                width: 36,
-                                height: 4,
+                                width: 44,
+                                height: 4.5,
                                 decoration: BoxDecoration(
                                   color: isDark
-                                      ? Colors.white.withValues(alpha: 0.24)
-                                      : Colors.black.withValues(alpha: 0.24),
-                                  borderRadius: BorderRadius.circular(2),
+                                      ? Colors.white.withValues(alpha: 0.38)
+                                      : Colors.black.withValues(alpha: 0.38),
+                                  borderRadius: BorderRadius.circular(2.5),
                                 ),
                               ),
                             ),
@@ -313,10 +408,13 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
                                       ),
                                     ),
                                     const SizedBox(width: 6),
-                                    const Icon(
-                                      Icons.keyboard_arrow_up_rounded,
-                                      size: 20,
-                                      color: AppTheme.accentCyan,
+                                    Transform.rotate(
+                                      angle: t * math.pi,
+                                      child: const Icon(
+                                        Icons.keyboard_arrow_up_rounded,
+                                        size: 20,
+                                        color: AppTheme.accentCyan,
+                                      ),
                                     ),
                                     if (widget.compactAction != null) ...[
                                       const SizedBox(width: 8),
@@ -336,38 +434,10 @@ class _CollapsibleRouteSheetState extends State<CollapsibleRouteSheet>
                           alignment: Alignment.topCenter,
                           heightFactor: t.clamp(0.0, 1.0),
                           child: t >= 0.99
-                              ? ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    maxHeight: effectiveMaxHeight - 52,
-                                  ),
-                                  child: SingleChildScrollView(
-                                    physics: const BouncingScrollPhysics(),
-                                    padding: EdgeInsets.fromLTRB(
-                                      widget.horizontalPadding,
-                                      0,
-                                      widget.horizontalPadding,
-                                      12,
-                                    ),
-                                    child: widget.expandedChild,
-                                  ),
-                                )
+                              ? expandedScrollView
                               : Opacity(
                                   opacity: t.clamp(0.0, 1.0),
-                                  child: ConstrainedBox(
-                                    constraints: BoxConstraints(
-                                      maxHeight: effectiveMaxHeight - 52,
-                                    ),
-                                    child: SingleChildScrollView(
-                                      physics: const BouncingScrollPhysics(),
-                                      padding: EdgeInsets.fromLTRB(
-                                        widget.horizontalPadding,
-                                        0,
-                                        widget.horizontalPadding,
-                                        12,
-                                      ),
-                                      child: widget.expandedChild,
-                                    ),
-                                  ),
+                                  child: expandedScrollView,
                                 ),
                         ),
                       ),
